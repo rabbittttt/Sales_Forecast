@@ -128,8 +128,9 @@ async function checkLayout(page, frame, {singleCampaign}) {
             el.matches('.forecast-score-methodology,.forecast-score-summary,.forecast-score-detail')));
         }
         assert.equal(await scores.locator('.forecast-score-methodology').count(), 1);
-        const methodology = scores.first().locator(':scope > details.forecast-score-methodology:first-child');
-        assert(await methodology.evaluate(el => el.open));
+        const methodology = scores.first().locator(':scope > section.forecast-score-methodology:first-child');
+        assert.equal(await methodology.getByRole('heading', {name:'评分规则与缺失处理', exact:true}).count(), 1);
+        assert.equal(await methodology.locator('summary').count(), 0);
         const formulas = methodology.locator('.forecast-score-formula');
         assert.equal(await formulas.count(), stage === 'small' ? 2 : 1);
         for (const formula of await formulas.all()) assert(await formula.isVisible());
@@ -137,7 +138,7 @@ async function checkLayout(page, frame, {singleCampaign}) {
         assert.equal(await candidateDetails.locator('xpath=self::*[not(@open)]').count(), 0);
         assert.equal(await scores.locator('.forecast-score-detail-table .forecast-score-part-rule').count(), 0);
         for (const list of await scores.locator('.forecast-score-detail-table').all()) {
-          assert(await list.locator('.forecast-score-row-details').count() <= 5);
+          assert(await list.locator('.forecast-score-row-details').count() <= 4);
         }
         const ledger = scores.locator('.score-ledger:visible').first();
         if (await ledger.count()) {

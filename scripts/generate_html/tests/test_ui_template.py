@@ -649,7 +649,7 @@ assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small
         self.assertIn("renderScorePart(label,part,part?.contribution)", script)
         self.assertIn("const scoreRuleText=", script)
         self.assertIn("const scoreRuleFor=", script)
-        self.assertIn("为什么这样打分", script)
+        self.assertNotIn("为什么这样打分", script)
         self.assertIn("相似度计算规则", script)
         self.assertIn("缺失处理", script)
         self.assertIn("实际对比与得分贡献", script)

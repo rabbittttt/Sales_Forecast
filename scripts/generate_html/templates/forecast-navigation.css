@@ -945,7 +945,7 @@ details[open] > summary > .forecast-score-toggle::after {content:' ▾'}
   background:white; border:1px solid var(--score-line); border-radius:14px; padding:12px 14px;
   box-shadow:0 1px 3px rgb(0 0 0 / 3%);
 }
-.forecast-studio .forecast-score-page :is(h4,b,strong,.forecast-score-methodology>summary,.forecast-score-section-head select) {color:var(--score-ink)}
+.forecast-studio .forecast-score-page :is(h4,b,strong,.forecast-score-methodology>h3,.forecast-score-section-head select) {color:var(--score-ink)}
 .forecast-studio .forecast-score-page :is(p,small,em,label,.forecast-score-section-head>span,.forecast-score-formula i) {color:var(--score-muted)}
 .forecast-studio .forecast-score-page :is(.forecast-score-table,.forecast-score-section-head select) {background:white; border-color:var(--score-line)}
 .forecast-studio .forecast-score-page .forecast-score-table table {color:var(--score-ink)}

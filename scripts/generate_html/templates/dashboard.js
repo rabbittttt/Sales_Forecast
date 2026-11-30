@@ -1192,9 +1192,8 @@
   function compactForecastScorePage(container){
     const pages=[...container.querySelectorAll('.forecast-score-page')].filter(page=>!page.dataset.compactScore);
     if(!pages.length)return;
-    const methodology=document.createElement('details');methodology.className='forecast-score-methodology';
-    methodology.open=true;
-    const summary=document.createElement('summary');summary.textContent='评分规则与缺失处理';methodology.append(summary);
+    const methodology=document.createElement('section');methodology.className='forecast-score-methodology';
+    const title=document.createElement('h3');title.textContent='评分规则与缺失处理';methodology.append(title);
     for(const page of pages){
       page.dataset.compactScore='true';
       for(const table of page.querySelectorAll('.forecast-score-detail-table table,.forecast-score-summary-table table')){
@@ -1240,7 +1239,7 @@
     compactForecastScorePage(container);
     return container.innerHTML;
   }
-  const scoreCandidateLimit = 5;
+  const scoreCandidateLimit = 4;
   function renderScoreLedger(parts) {
     const headings = ['评分指标','当前车型 ↔ 参考车型','相似度','单项打分','贡献分'];
     return `<div class="score-ledger" role="table" aria-label="指标评分"><div class="score-ledger-head" role="row">${headings.map(text=>`<span role="columnheader">${text}</span>`).join('')}</div>${parts}</div>`;
@@ -1260,7 +1259,7 @@
       const contribution=part?part.value*(weighted?part.weight:1)/Math.max(totalWeight,.001)*100:0;
       return renderScorePart(rule.label,part,contribution);
     }).join('');return `<tr><td>${index+1}</td><td><b>${esc(row.item.model)}</b><em class="forecast-score-status ${role==='候选'?'':'selected'}">${role}</em>${row.meta?`<small>${esc(row.meta)}</small>`:''}</td><td>${scoreBar(row.score,`${row.item.model}有效总分`)}</td><td>${effective}/${rules.length}项</td><td>${renderScoreLedger(parts)}</td></tr>`}).join('');
-    const markup=`<div class="forecast-score-page"><div class="forecast-score-formula"><span>${weighted?'有效相似度 × 对应权重之和':'有效单项相似度之和'}</span><i>÷</i><span>${weighted?'有效权重之和':'有效项数'}</span><strong>= 有效总分</strong></div><p data-score-explanation>${esc(description)} 自动推荐至少需 ${minimumEvidence} 项有效证据，证据不足的车型仍可人工选择。</p><section class="forecast-score-detail"><div class="forecast-score-section-head"><div><small>候选车型排名</small><h4>${esc(title)}</h4>${referenceScope?`<p class="forecast-score-scope">${esc(referenceScope)}</p>`:''}</div><span>TOP 5 · ${esc(orderLabel)}</span></div><div class="forecast-score-rule-box"><div class="forecast-score-rule-head"><div><small>评分口径</small><b>为什么这样打分</b></div><span>${rules.length}个候选指标 · 自动推荐至少${minimumEvidence}项</span></div><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div><p>各项贡献相加即为有效总分。</p></div><div class="forecast-score-table forecast-score-detail-table"><table><thead><tr><th>排名</th><th>候选车型</th><th>有效总分</th><th>有效项</th><th>实际对比与得分贡献</th></tr></thead><tbody>${detailRows||`<tr><td colspan="5">${esc(empty)}</td></tr>`}</tbody></table></div></section></div>`;
+    const markup=`<div class="forecast-score-page"><div class="forecast-score-formula"><span>${weighted?'有效相似度 × 对应权重之和':'有效单项相似度之和'}</span><i>÷</i><span>${weighted?'有效权重之和':'有效项数'}</span><strong>= 有效总分</strong></div><p data-score-explanation>${esc(description)} 自动推荐至少需 ${minimumEvidence} 项有效证据，证据不足的车型仍可人工选择。</p><section class="forecast-score-detail"><div class="forecast-score-section-head"><div><small>候选车型排名</small><h4>${esc(title)}</h4>${referenceScope?`<p class="forecast-score-scope">${esc(referenceScope)}</p>`:''}</div><span>TOP ${scoreCandidateLimit} · ${esc(orderLabel)}</span></div><div class="forecast-score-rule-box"><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div></div><div class="forecast-score-table forecast-score-detail-table"><table><thead><tr><th>排名</th><th>候选车型</th><th>有效总分</th><th>有效项</th><th>实际对比与得分贡献</th></tr></thead><tbody>${detailRows||`<tr><td colspan="5">${esc(empty)}</td></tr>`}</tbody></table></div></section></div>`;
     return markup;
   }
   const observedDailyPrefix=values=>{const gap=values.findIndex(value=>value===null||value===undefined||value===''||!Number.isFinite(Number(value))||Number(value)<0);return gap<0?values:values.slice(0,gap)};
