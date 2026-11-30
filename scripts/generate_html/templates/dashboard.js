@@ -548,7 +548,7 @@
         const rateNote=showRate?(validRate?'锁单预测 = 总大定 × '+(lockRate*100).toFixed(1)+'%':'锁单率缺失或无效，无法换算'):'';
         node.innerHTML='<p><b>外部预测合计：'+(known.length?fmt(Math.round(total)):'—')+' 单（'+unit+'）</b>'+(rateNote?' · '+esc(rateNote):'')+'</p>'+renderLifecycleLineChart({
           series:[{label:'实际'+unit+(actualMap.has(today)?'（今日未结束）':''),values:dates.map(date=>actualMap.get(date)??null),color:'#2859f5',role:'actual'},{label:'外部预测',values:values.map(v=>v==null?null:Math.round(v)),color:'#7C3AED',role:'reference',dashed:true}],
-          labels:dates,unit:'number',compact:true,table:false,readoutHint:'',ariaLabel:stages[stage][0]+'外部逐日预测折线图'
+          labels:dates,stageStart:{small:target.smallStartDate,launch:target.launchDate,steady:target.steadyStartDate}[stage],unit:'number',compact:true,table:false,readoutHint:'',ariaLabel:stages[stage][0]+'外部逐日预测折线图'
         })+'<details><summary>查看逐日预测</summary><div class="forecast-score-table"><table><thead><tr><th>日期</th><th>实际'+unit+'</th><th>外部预测'+unit+'</th>'+(stage==='steady'?'<th>导入总大定</th>':'')+'<th>来源文件</th></tr></thead><tbody>'+dates.map(date=>'<tr><td>'+esc(date)+(date===today?'（当日未结束）':'')+'</td><td>'+fmt(actualMap.get(date)??null)+'</td><td>'+displayCount(forecasts.get(date)?.value)+'</td>'+(stage==='steady'?'<td>'+displayCount(metricOf(forecasts.get(date)||{})==='gross'?forecasts.get(date)?.quantity:null)+'</td>':'')+'<td>'+esc(forecasts.get(date)?.source||'')+'</td></tr>').join('')+'</tbody></table></div></details>';
       }
     }
@@ -1066,11 +1066,20 @@
 
   // All stages share chart geometry, actual/forecast styling, legend and data access.
   // Adapters select existing fields only; no forecast or aggregation is performed here.
+  function forecastStageDay(date,startDate){
+    const day=1+(Date.parse(date)-Date.parse(startDate))/86400000;
+    return Number.isInteger(day)&&day>0?`D${day}`:'';
+  }
   function renderForecastQuantityChart(rows,{valueKey,labelKey='label',metric='销量',method='parameter',launch=false}={}){
     if(!rows.length)return '<div class="empty-image">暂无可绘制数据</div>';
     const known=value=>typeof value==='number'&&Number.isFinite(value),values=rows.map(row=>row[valueKey]),showDaily=launch&&valueKey!=='daily_gross';
-    const label=row=>String(row[labelKey]||row.date||''),shortLabel=row=>label(row).split('（')[0];
-    const spacing=Math.max(30,...rows.map(row=>shortLabel(row).length*6+6),...values.filter(known).map(value=>fmt(value).length*6.5+8));
+    const label=row=>String(row[labelKey]||row.date||'');
+    const year=rows[0].date?.slice(0,4);
+    const sameYear=year&&rows.every(row=>row.date?.startsWith(year+'-')&&(!row.endDate||row.endDate.startsWith(year+'-')));
+    const formatDate=date=>date?(sameYear?date.slice(5):date):'—';
+    const dates=rows.map(row=>row.endDate&&row.endDate!==row.date?`${formatDate(row.date)}～${formatDate(row.endDate)}`:formatDate(row.date));
+    const periods=rows.map(row=>row.stageDays??String(row[labelKey]||'').split('（')[0]);
+    const spacing=Math.max(30,...dates.map(date=>date.length*6+8),...periods.map(period=>period.length*6+6),...values.filter(known).map(value=>fmt(value).length*6.5+8));
     const H=320,left=60,right=launch?50:24,top=26,bottom=42,plotW=Math.max(100,rows.length*spacing),W=left+plotW+right,plotH=H-top-bottom,max=Math.max(...values.filter(known),1)*1.12;
     const x=i=>left+plotW/2+(i-(rows.length-1)/2)*spacing,y=value=>top+plotH*(1-value/max),rateY=value=>top+plotH*(1-Math.min(Math.max(value,0),1)),barW=Math.min(18,spacing*.45);
     const stateLabel=row=>row.missing?'数据缺失':row.actual?'真实':row.past_missing?'历史缺失估算':row.partial?'分时滚动':row.current_estimate?'当日估算':'预测',futureColor=method==='progress'?'#0D9488':'#D97706';
@@ -1083,7 +1092,7 @@
       const dots=rows.map((row,i)=>known(row[field])&&(i===rows.length-1||row.cut||(i+1)%7===0)?`<circle cx="${x(i)}" cy="${rateY(row[field])}" r="3" fill="white" stroke="${color}"><title>${esc(label(row))} · ${title} ${(row[field]*100).toFixed(1)}%</title></circle>`:'').join('');
       return paths+dots;
     }).join('');
-    const ticks=rows.map((row,i)=>`<text x="${x(i)}" y="${H-25}" text-anchor="middle" font-size="10" fill="#64748B">${esc(shortLabel(row))}</text><text x="${x(i)}" y="${H-10}" text-anchor="middle" font-size="9" fill="#64748B">${esc(row.day_type_short||'')}</text>`).join('');
+    const ticks=rows.map((row,i)=>`<text x="${x(i)}" y="${H-25}" text-anchor="middle" font-size="10" fill="#64748B">${esc(dates[i])}</text><text x="${x(i)}" y="${H-10}" text-anchor="middle" font-size="9" fill="#64748B">${esc(periods[i])}</text>`).join('');
     const legend=`<div class="legend forecast-chart-legend"><span><i style="background:#3979CB"></i>真实${esc(metric)}</span><span><i class="forecast-outline-key" style="border-color:${futureColor};background:#FFF7ED"></i>估算／预测${esc(metric)}</span>${rateFields.map(([,title,color])=>`<span><i class="line-key" style="border-color:${color}"></i>${title}</span>`).join('')}<span class="forecast-chart-key-note">实心为真实，虚线为估算／预测</span></div>`;
     const table=`<details class="forecast-ref-score-details forecast-result-values"><summary>查看图表数值</summary><div class="forecast-score-table"><table><thead><tr><th scope="col">周期／日期</th><th scope="col">状态</th><th scope="col">${esc(metric)}（单）</th>${showDaily?'<th scope="col">当日大定（单）</th>':''}${rateFields.map(([,title])=>`<th scope="col">${title}</th>`).join('')}</tr></thead><tbody>${rows.map((row,i)=>`<tr><th scope="row">${esc(label(row))}${row.date?` · ${esc(row.date)}`:''}</th><td>${stateLabel(row)}</td><td>${known(values[i])?fmt(values[i]):'—'}</td>${showDaily?`<td>${known(row.daily_gross)?fmt(row.daily_gross):'—'}</td>`:''}${rateFields.map(([field])=>`<td>${known(row[field])?(row[field]*100).toFixed(1)+'%':'—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>`;
     return `<div class="forecast-svg-scroll forecast-result-chart-scroll" style="--forecast-chart-width:${W}px" tabindex="0" role="region" aria-label="${esc(metric)}图表，可横向滚动"><svg class="forecast-decision-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(metric)}实际与预测，实心为真实、虚线为估算或预测">${grid}${bars}${lines}${ticks}</svg></div>${legend}${table}`;
@@ -1154,7 +1163,7 @@
   function renderLifecycleBars(rows,valueKey,labelKey='label'){
     return renderForecastQuantityChart(rows,{valueKey,labelKey,metric:valueKey==='lock'?'周交车锁单':'当日小订'});
   }
-  function renderForecastEvidenceLines({series,labels,ariaLabel,title='',note='',unit='rate',slope=false,hourly=false,extra='',lifecycle=false,table=false,rangeMax=null,ratePrecision=null,compact=false,readoutHint='横向滚动查看完整曲线；键盘 Tab 进入，← → 查看数值，Tab 离开。',empty='暂无可比较曲线'}){
+  function renderForecastEvidenceLines({series,labels,stageStart,ariaLabel,title='',note='',unit='rate',slope=false,hourly=false,extra='',lifecycle=false,table=false,rangeMax=null,ratePrecision=null,compact=false,readoutHint='横向滚动查看完整曲线；键盘 Tab 进入，← → 查看数值，Tab 离开。',empty='暂无可比较曲线'}){
     const heading=title||note?`<div class="forecast-task-chart-title"><strong>${esc(title)}</strong>${note?`<details class="forecast-chart-notes"><summary>${note.includes('拉伸')?'周期对齐与拉伸说明':'口径与曲线说明'}</summary><p>${esc(note)}</p></details>`:''}</div>`:'';
     const usable=series.filter(item=>(item.values||[]).some(Number.isFinite));if(!usable.length||!labels.length)return `${heading}<div class="empty-image">${esc(empty)}</div>`;
     const format=value=>unit==='rate'?`${(value*100).toFixed(ratePrecision??(value<.1?1:0))}%`:Math.round(value).toLocaleString('zh-CN')+(lifecycle?'单':'');
@@ -1172,13 +1181,13 @@
       const step=curve.role==='reference'?(hourly?8:14):(hourly?4:7),dots=indexes.map((index,position)=>{const value=curve.values[index],show=compact||(curve.role!=='reference'||curve.core?position===0||position===indexes.length-1||(index+1)%step===0:false),offset=curve.role==='actual'?-10:curve.role==='forecast'?15:seriesIndex%2?-19:25,labelY=show?placeLabel(index,y(value)+offset):0,tooltip=`${curve.name} · ${labels[index]||''} · ${format(value)}`;return `<circle cx="${x(index)}" cy="${y(value)}" r="${show?(curve.role==='reference'?2.2:3):2}" fill="#fff" stroke="${curve.color}" stroke-width="${curve.role==='reference'?1.5:2}" tabindex="${seriesIndex===0&&position===0?0:-1}" role="img" aria-label="${esc(tooltip)}"><title>${esc(tooltip)}</title></circle>${show?`<text${compact?' data-forecast-external-label':''} x="${x(index)}" y="${labelY}" text-anchor="middle" font-size="${compact?11:9.5}" font-weight="700" fill="${curve.color}">${format(value)}</text>`:''}`}).join('');
       return segments.map(points=>`<polyline points="${points.join(' ')}" fill="none" stroke="${curve.color}" stroke-width="${curve.role==='reference'?(curve.core?2.2:1.35):3}" opacity="${curve.role==='reference'&&!curve.core?'.62':'1'}" ${curve.dash?`stroke-dasharray="${curve.dash}"`:''}><title>${esc(curve.name)}</title></polyline>`).join('')+dots;
     }).join('');
-    const tickCount=compact?maxPoints:Math.min(maxPoints,8),ticks=Array.from({length:tickCount},(_,slot)=>{const index=Math.round(slot*(maxPoints-1)/Math.max(tickCount-1,1));return `<text x="${x(index)}" y="${H-15}" text-anchor="middle" font-size="9" fill="#7890A6">${esc(axisLabels[index]||'')}</text>`}).join('');
+    const tickCount=compact?maxPoints:Math.min(maxPoints,8),ticks=Array.from({length:tickCount},(_,slot)=>{const index=Math.round(slot*(maxPoints-1)/Math.max(tickCount-1,1));return `<text x="${x(index)}" y="${stageStart?H-25:H-15}" text-anchor="middle" font-size="10" fill="#64748B">${esc(axisLabels[index]||'')}</text>${stageStart?`<text x="${x(index)}" y="${H-10}" text-anchor="middle" font-size="9" fill="#64748B">${esc(forecastStageDay(labels[index],stageStart))}</text>`:''}`}).join('');
     const legend=usable.map(curve=>{const lastIndex=curve.values.reduce((found,value,index)=>Number.isFinite(value)?index:found,-1),latest=lastIndex>=0?format(curve.values[lastIndex]):'—';return `<span><i class="line-key${curve.dash?' dotted':''}" style="border-color:${curve.color}"></i>${esc(curve.name)} · 最新${latest}</span>`}).join('');
     const valuesTable=table?`<details class="forecast-ref-score-details"><summary>查看图表数值</summary><div class="forecast-score-table"><table><thead><tr><th scope="col">车型／曲线</th>${labels.map(label=>`<th scope="col">${esc(label)}</th>`).join('')}</tr></thead><tbody>${usable.map(curve=>`<tr><th scope="row">${esc(curve.name)}</th>${labels.map((_,index)=>`<td>${Number.isFinite(curve.values[index])?format(curve.values[index]):'—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>`:'';
     return `${heading}<div class="forecast-svg-scroll forecast-evidence-line-scroll${lifecycle?' forecast-lifecycle-line-scroll':''}${compact?' forecast-compact-line-scroll':''}"${compact?` style="--forecast-chart-width:${W}px"`:''}><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(ariaLabel)}">${grid}${lines}${ticks}</svg></div><p class="forecast-chart-readout" data-chart-readout role="status" aria-live="polite">${esc(readoutHint)}</p><div class="legend forecast-task-legend${lifecycle?' forecast-lifecycle-line-legend':''}">${legend}</div>${extra}${valuesTable}`;
   }
-  function renderLifecycleLineChart({series,labels,ariaLabel,unit='percent',hourly=false,slope=false,title='',note='',compact=false,table=true,readoutHint,empty='暂无可比较曲线'}){
-    return renderForecastEvidenceLines({series:series.map(item=>({...item,name:item.label,role:item.role||'reference',core:true,dash:item.dashed?'7 5':''})),labels,ariaLabel,unit:unit==='percent'?'rate':'number',hourly,slope,title,note,lifecycle:true,table,compact,readoutHint,empty});
+  function renderLifecycleLineChart({series,labels,stageStart,ariaLabel,unit='percent',hourly=false,slope=false,title='',note='',compact=false,table=true,readoutHint,empty='暂无可比较曲线'}){
+    return renderForecastEvidenceLines({series:series.map(item=>({...item,name:item.label,role:item.role||'reference',core:true,dash:item.dashed?'7 5':''})),labels,stageStart,ariaLabel,unit:unit==='percent'?'rate':'number',hourly,slope,title,note,lifecycle:true,table,compact,readoutHint,empty});
   }
   function compactForecastScorePage(container){
     const pages=[...container.querySelectorAll('.forecast-score-page')].filter(page=>!page.dataset.compactScore);

@@ -757,15 +757,23 @@ assert(renderLifecycleLineChart({...args,series:[],empty:'缺少D1分时'}).incl
     def test_forecast_result_charts_keep_all_values_at_a_compact_natural_size(self):
         script = read_template(ROOT / "templates/dashboard.js")
         helpers = script[script.index("  const displayText ="):script.index("  const colors =")]
-        helpers += script[script.index("  function renderForecastQuantityChart("):script.index("  function renderForecastDecisionChartV2(")]
+        helpers += script[script.index("  function forecastStageDay("):script.index("  function renderForecastDecisionChartV2(")]
         helpers += script[script.index("  function renderForecastEvidenceLines("):script.index("  function compactForecastScorePage(")]
         checks = r'''
 const assert=require('node:assert/strict');
+const dates=['2026-12-31','2027-01-02'];
+const external=renderLifecycleLineChart({series:[{label:'外部预测',values:[10,20]}],labels:dates,
+ stageStart:'2026-12-30',compact:true,unit:'number'});
+const tickPairs=svg=>[...svg.matchAll(/<text x="([^"]+)" y="295"[^>]*>([^<]+)<\/text><text x="\1" y="310"[^>]*>([^<]+)<\/text>/g)].map(match=>match.slice(2,4));
+assert.deepEqual(tickPairs(external),[['2026-12-31','D2'],['2027-01-02','D4']]);
+const weekly=renderForecastQuantityChart([{date:'2026-12-31',endDate:'2027-01-03',stageDays:'D1～D4',lock:0}],{valueKey:'lock'});
+assert.deepEqual(tickPairs(weekly),[['2026-12-31～2027-01-03','D1～D4']]);
 for(const length of [1,7,35,120]){
  const rows=Array.from({length},(_,i)=>({label:'D'+(i+1),date:'2026-10-'+String(i+1).padStart(2,'0'),value:i===2?null:i===0?0:123456+i,actual:i<4,small_conversion:.2,direct_share:.3}));
  const before=JSON.stringify(rows),known=rows.filter(row=>Number.isFinite(row.value));
  for(const launch of [false,true]){
   const html=renderForecastQuantityChart(rows,{valueKey:'value',launch}),box=html.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/),labels=[...html.matchAll(/<text data-forecast-quantity-label[^>]*>(.*?)<\/text>/g)];
+  assert.deepEqual(tickPairs(html),rows.map(row=>[row.date.slice(5),row.label]));
   assert.equal(Number(box[2]),320);assert.equal(labels.length,known.length);
   assert.deepEqual(labels.map(match=>match[1]),known.map(row=>fmt(row.value)));
   assert.equal((html.match(/<rect /g)||[]).length,known.length);

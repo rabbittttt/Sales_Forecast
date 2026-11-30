@@ -132,8 +132,14 @@
           workspace._steadyDaily=dates.map(date=>({date,lock:date<today?Number(daily.get(date)):forecastByDate.get(date),actual:date<today}));
         }
       }
-      const rows=actualWeeks.filter(row=>row.end_date<weekStart).map(row=>({label:row.period,lock:row.lock,actual:true}));
+      const rows=actualWeeks.filter(row=>row.end_date<weekStart).map(row=>({label:row.period,date:row.start_date,endDate:row.end_date,lock:row.lock,actual:true}));
       rows.push(...future.map(row=>({...row,label:`${row.label}（实际${row.real}＋预测${row.estimate}）`})));
+      for(const row of rows){
+        row.endDate=row.endDate||dateAt(row.date,6);
+        if(row.date<target.steadyStartDate)row.date=target.steadyStartDate;
+        const start=forecastStageDay(row.date,target.steadyStartDate),end=forecastStageDay(row.endDate,target.steadyStartDate);
+        row.stageDays=start&&end&&start!==end?`${start}～${end}`:end;
+      }
       const blocked=!!message;
       const realRecent=(own?.daily||[]).filter(row=>row.date<today&&row.date>=target.steadyStartDate&&Number.isFinite(row.lock)).sort((a,b)=>a.date.localeCompare(b.date)).slice(-7),realMean=realRecent.length?realRecent.reduce((sum,row)=>sum+row.lock,0)/realRecent.length:NaN;
       const futureMean=pending.length?workspace._steadyDaily.filter(row=>!row.actual).reduce((sum,row)=>sum+row.lock,0)/pending.length:NaN;
