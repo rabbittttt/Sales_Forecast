@@ -141,7 +141,7 @@ async function checkLayout(page, frame, {singleCampaign}) {
         }
         const ledger = scores.locator('.score-ledger:visible').first();
         if (await ledger.count()) {
-          assert.equal(await ledger.getByRole('columnheader').count(), 4);
+          assert.deepEqual(await ledger.getByRole('columnheader').allTextContents(), ['评分指标','当前车型 ↔ 参考车型','相似度','未加权分','贡献分']);
           for (const width of [1440, 768, 390, 320]) {
             await page.setViewportSize({width, height:900});
             const columns = await ledger.evaluate(el => getComputedStyle(el.closest('tbody')).gridTemplateColumns.split(' ').length);

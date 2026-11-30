@@ -1242,7 +1242,7 @@
   }
   const scoreCandidateLimit = 5;
   function renderScoreLedger(parts) {
-    const headings = ['评分指标','当前车型 ↔ 参考车型','相似度','贡献分'];
+    const headings = ['评分指标','当前车型 ↔ 参考车型','相似度','未加权分','贡献分'];
     return `<div class="score-ledger" role="table" aria-label="指标评分"><div class="score-ledger-head" role="row">${headings.map(text=>`<span role="columnheader">${text}</span>`).join('')}</div>${parts}</div>`;
   }
   function renderScorePart(label, part, contribution) {
@@ -1250,7 +1250,7 @@
     const evidence = comparisons.length > 1
       ? `<details><summary>${comparisons.length} 项对比</summary>${comparisons.map(text=>`<div>${esc(text)}</div>`).join('')}</details>`
       : esc(comparisons[0] || '缺少可比数据');
-    return `<div class="score-ledger-row" role="row"><b role="rowheader">${esc(label)}</b><div role="cell" class="score-ledger-comparison">${evidence}</div><span role="cell">${part ? Math.round(part.value*100)+'%' : '—'}</span><span role="cell">${part ? contribution.toFixed(1) : '—'}</span></div>`;
+    return `<div class="score-ledger-row" role="row"><b role="rowheader">${esc(label)}</b><div role="cell" class="score-ledger-comparison">${evidence}</div><span role="cell">${part ? Math.round(part.value*100)+'%' : '—'}</span><span role="cell">${part ? (part.value*100).toFixed(1) : '—'}</span><span role="cell">${part ? contribution.toFixed(1) : '—'}</span></div>`;
   }
   function lifecycleScoreMarkup({title,referenceScope='',orderLabel='按有效总分降序',description,rules,rows,selected,empty,minimumEvidence=3,weighted=false}){
     const scoreBar=(score,label)=>`<div class="forecast-score-bar" role="progressbar" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(score*100)}"><i style="width:${Math.max(0,Math.min(score,1))*100}%"></i><b>${Math.round(score*100)}分</b></div>`;
