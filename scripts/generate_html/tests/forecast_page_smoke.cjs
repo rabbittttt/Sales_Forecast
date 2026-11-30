@@ -143,10 +143,10 @@ async function checkLayout(page, frame, {singleCampaign}) {
         const ledger = scores.locator('.score-ledger:visible').first();
         if (await ledger.count()) {
           assert.deepEqual(await ledger.getByRole('columnheader').allTextContents(), ['评分指标','当前车型 ↔ 参考车型','相似度','单项打分','贡献分']);
-          for (const width of [1440, 768, 390, 320]) {
+          for (const [width, expectedColumns] of [[1920,4], [1440,2], [768,1], [390,1], [320,1]]) {
             await page.setViewportSize({width, height:900});
             const columns = await ledger.evaluate(el => getComputedStyle(el.closest('tbody')).gridTemplateColumns.split(' ').length);
-            assert.equal(columns, width === 1440 ? 2 : 1);
+            assert.equal(columns, expectedColumns);
             const bounds = await ledger.boundingBox();
             assert(bounds.x >= 0 && bounds.x + bounds.width <= width + 1);
           }
