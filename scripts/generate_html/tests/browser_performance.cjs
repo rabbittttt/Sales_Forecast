@@ -68,7 +68,7 @@ function profileSummary(data){
    const values=await page.locator('.forecast-workspace').evaluate(n=>({launch:n._forecastComparison,small:n._smallForecastResult,steady:n._steadyForecastResult}));
    report.samples.push({run:run+1,name:'numeric_snapshot',sha256:crypto.createHash('sha256').update(JSON.stringify(values)).digest('hex')});
    await page.locator('[data-forecast-stage-switch="launch"]').click();
-   await measure('score_first_open',async()=>{await page.locator('[data-forecast-tab="score"]').click();await page.waitForSelector('[data-forecast-score-task]')});
+   await measure('score_first_open',async()=>{await page.locator('[data-forecast-tab="score"]').click();await page.waitForSelector('[data-launch-score-task]')});
    await page.close();
    const cold=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce'});
    const start=performance.now();await cold.goto(url({module:'sales_forecast',subject:model.id,forecastStage:'launch',forecastView:'result'}));await cold.waitForFunction(()=>document.querySelector('#page')?.getAttribute('aria-busy')==='false');await cold.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));

@@ -1068,3 +1068,7 @@ details[open] > summary > .forecast-score-toggle::after {content:' ▾'}
     grid-template-columns:repeat(4,minmax(0,1fr));
   }
 }
+
+[data-forecast-score-dashboard] .forecast-score-rule-table td:nth-child(2) {
+  width:30%; min-width:180px; white-space:normal; font-weight:400;
+}

@@ -57,12 +57,6 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(project,'.test
      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`${stage}/${view}/${width}: page overflow`);
      if(view==='score'){
       const details=page.locator('.forecast-score-detail-table:visible .forecast-score-row-details');
-      if(stage==='launch'&&await details.count()===0){
-       const tasks=page.locator('[data-forecast-score-task]:visible');
-       for(const value of await tasks.locator('option').evaluateAll(nodes=>nodes.filter(node=>!node.disabled).map(node=>node.value))){
-        await tasks.selectOption(value);await pause();if(await details.count()>0)break;
-       }
-      }
       assert(await details.count()>0,'At least one scoring task must contain comparable candidates');
       assert(await details.evaluateAll(nodes=>nodes.every(node=>node.open)),`${stage}/${width}: score details default to expanded`);
       const reasons=page.locator('.forecast-score-summary-table:visible .forecast-score-row-details');

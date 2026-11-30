@@ -182,12 +182,11 @@ const screenshot = (page, name) => page.screenshot({path: path.join(output, name
       await page.locator(`[data-forecast-nav="${stage}"]`).click();
       await page.locator('[data-forecast-tab="score"]').click();
       const scope = page.locator(`[data-forecast-stage-pane="${stage}"]`);
-      const details = scope.locator('.forecast-score-detail-table .forecast-score-row-details');
-      const taskSelect = scope.locator('[data-forecast-score-task]');
-      const tasks = await taskSelect.count() ? await taskSelect.locator('option').evaluateAll(nodes => nodes.filter(node => !node.disabled).map(node => node.value)) : [null];
+      const sections = scope.locator('.forecast-score-detail');
       let checked = 0;
-      for (const task of tasks) {
-        if (task !== null) await taskSelect.selectOption(task);
+      for (const section of await sections.all()) {
+        const task = await section.locator('h4').innerText();
+        const details = section.locator('.forecast-score-detail-table .forecast-score-row-details');
         const counts = await details.evaluateAll(nodes => ({total: nodes.length, open: nodes.filter(node => node.open).length}));
         assert.equal(counts.open, counts.total, `${stage}/${task}: all available scoring details should start expanded`);
         if (!counts.total) continue; // A task with no eligible evidence correctly has no detail rows.
@@ -196,6 +195,15 @@ const screenshot = (page, name) => page.screenshot({path: path.join(output, name
         await details.first().locator(':scope > summary').click();
         assert.equal(await details.first().evaluate(node => node.open), true);
         checked += counts.total;
+      }
+      if (stage === 'launch') {
+        await page.locator('[data-forecast-tab="evidence"]').click();
+        const jump = scope.locator('[data-forecast-score-jump]').last();
+        const key = await jump.getAttribute('data-forecast-score-jump');
+        await jump.click();
+        await page.waitForFunction(key => document.activeElement?.dataset.launchScoreTask === key, key);
+        assert.deepEqual(await sections.evaluateAll(nodes => nodes.map(n => n.dataset.launchScoreTask).sort()),
+          await scope.locator('[data-forecast-score-jump]').evaluateAll(buttons => buttons.map(b => b.dataset.forecastScoreJump).sort()));
       }
       assert(checked > 0, `${stage}: at least one score task must have detail rows`);
       report.checks.push(`${stage}: ${checked} available score details default expanded and can be toggled manually`);

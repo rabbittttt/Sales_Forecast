@@ -13,13 +13,13 @@ const project=path.resolve(__dirname,'../../..'),{chromium}=require(path.join(pr
   assert.equal(await page.locator('[data-forecast-score-dashboard]').innerHTML(),'','hidden score explanation must not be built');
   const before=await snapshot();
   await page.locator('[data-forecast-tab="score"]').click();
-  assert(await page.locator('[data-forecast-score-task]').isVisible(),'score tab renders on first visit');
+  assert(await page.locator('[data-launch-score-task]').first().isVisible(),'score tab renders on first visit');
   assert.equal(await snapshot(),before,'opening scores cannot change predictions');
   const baseline=path.join(project,'.test_outputs/performance_20261002/score-before.json');
   if(process.argv.includes('--compare-baseline'))assert.equal(await page.locator('[data-forecast-score-dashboard]').innerText(),JSON.parse(fs.readFileSync(baseline,'utf8')),'score values and explanations unchanged');
-  const task=page.locator('[data-forecast-score-task]');await task.selectOption({index:1});const selected=await task.inputValue();
-  await page.locator('[data-forecast-stage-switch="steady"]').click();await page.locator('[data-forecast-stage-switch="launch"]').click();
-  assert.equal(await task.inputValue(),selected,'cross-stage return keeps selected scoring task');
+  const task=page.locator('[data-launch-score-task]').nth(1);const secondTask=await task.getAttribute('data-launch-score-task');
+  await page.locator('[data-forecast-nav="steady"]').click();await page.locator('[data-forecast-nav="launch"]').click();
+  assert.equal(await task.getAttribute('data-launch-score-task'),secondTask,'cross-stage return keeps task order');
   await page.locator('[data-forecast-tab="result"]').click();
   const days=page.locator('[data-forecast-target="days"]'),next=Number(await days.inputValue())+1;
   await days.fill(String(next));await days.dispatchEvent('change');
@@ -27,7 +27,7 @@ const project=path.resolve(__dirname,'../../..'),{chromium}=require(path.join(pr
   await page.locator('[data-forecast-tab="score"]').click();
   assert((await page.locator('[data-forecast-score-dashboard]').innerText()).includes(next+'天'),'score page must use updated target days');
   url.searchParams.set('forecastView','score');await page.goto(url.href);await ready();assert(await task.isVisible(),'score deep link renders');
-  await page.locator('[data-forecast-stage-switch="small"]').click();await page.locator('[data-forecast-stage-switch="launch"]').click();assert(await task.isVisible(),'small to launch score renders');
+  await page.locator('[data-forecast-nav="small"]').click();await page.locator('[data-forecast-nav="launch"]').click();assert(await task.isVisible(),'small to launch score renders');
   assert.deepEqual(errors,[]);console.log('PASS lazy score: hidden/deep-link/stage return/task preservation/current parameters/numeric and text equivalence');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -643,7 +643,7 @@ assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small
         self.assertIn('data-forecast-pane="score"', script)
         self.assertIn("const scoreSpecs=", script)
         self.assertIn("const renderScoreDashboard=target=>", script)
-        self.assertIn("const ranked=scoredForTask(selectedTask,target)", script)
+        self.assertIn("const scored=scoredForTask(taskKey,target)", script)
         self.assertIn("part.value*part.weight/effectiveWeight*100", script)
         self.assertIn("单项相似度", script)
         self.assertIn("renderScorePart(label,part,part?.contribution)", script)
