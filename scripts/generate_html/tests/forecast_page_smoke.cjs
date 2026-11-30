@@ -144,6 +144,8 @@ async function checkLayout(page, frame, {singleCampaign}) {
           assert.equal(await ledger.getByRole('columnheader').count(), 4);
           for (const width of [1440, 768, 390, 320]) {
             await page.setViewportSize({width, height:900});
+            const columns = await ledger.evaluate(el => getComputedStyle(el.closest('tbody')).gridTemplateColumns.split(' ').length);
+            assert.equal(columns, width === 1440 ? 2 : 1);
             const bounds = await ledger.boundingBox();
             assert(bounds.x >= 0 && bounds.x + bounds.width <= width + 1);
           }

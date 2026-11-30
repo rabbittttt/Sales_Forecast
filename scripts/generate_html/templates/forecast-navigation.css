@@ -985,3 +985,74 @@ details[open] > summary > .forecast-score-toggle::after {content:' ▾'}
   .score-ledger-head>:nth-child(2) {position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden}
   .score-ledger-comparison {grid-column:1/-1; grid-row:2; color:var(--score-muted)}
 }
+
+/* Shared surfaces for the forecast views, including content inside disclosures. */
+.forecast-workspace.forecast-studio {
+  --forecast-table-head:#f5f5f6;
+  --primary-strong:var(--primary);
+}
+.forecast-workspace.forecast-studio :is(.forecast-score-table,.forecast-ref-comparison,.forecast-weekly,.forecast-chart-picker-panel,.forecast-scale-summary article:not(.ok,.warn),.forecast-weekly article,.forecast-chart-options fieldset,.forecast-task-chart) {border-color:var(--line)}
+.forecast-workspace.forecast-studio .forecast-ref-score-details {background:var(--card)}
+.forecast-workspace.forecast-studio :is(.forecast-ref-comparison,.forecast-score-table) table {color:var(--ink-2); font-variant-numeric:tabular-nums}
+.forecast-workspace.forecast-studio :is(.forecast-ref-comparison,.forecast-score-table) :is(th,td) {border-color:var(--line)}
+.forecast-workspace.forecast-studio :is(.forecast-ref-comparison,.forecast-score-table) thead th,
+.forecast-workspace.forecast-studio .forecast-score-table th:first-child,
+.forecast-workspace.forecast-studio .forecast-ref-comparison tfoot td {background:var(--forecast-table-head); color:var(--ink-2)}
+.forecast-workspace.forecast-studio .forecast-ref-comparison :is(th,td) {border-inline:0; padding:6px 9px}
+.forecast-workspace.forecast-studio .forecast-ref-comparison tbody tr:last-child td {border-color:var(--line)}
+.forecast-workspace.forecast-studio :is(.forecast-ref-comparison,.forecast-score-table) tr:hover>td {background:var(--forecast-table-head)}
+.forecast-workspace.forecast-studio :is(.forecast-ref-comparison,.forecast-score-table) td b,
+.forecast-workspace.forecast-studio .forecast-ref-comparison-empty {color:var(--ink-2)}
+.forecast-workspace.forecast-studio .forecast-ref-row-scores span {background:var(--forecast-table-head); color:var(--ink-2); border-radius:4px; font-weight:500}
+.forecast-workspace.forecast-studio :is(.forecast-ref-score-details,.forecast-weekly,.forecast-scale-check)>summary {color:var(--ink); font-weight:600}
+.forecast-workspace.forecast-studio :is(
+  .forecast-method, .forecast-method li, .forecast-weekly small,
+  .forecast-weekly span, .forecast-reference-context, .forecast-reference-facts,
+  .forecast-scale-formula, .forecast-chart-notes p, .forecast-parameter-details p,
+  .forecast-chart-key-note, .forecast-chart-picker-panel>small, .forecast-task-legend,
+  .forecast-chart-legend, .forecast-block-head small, .forecast-suggestion,
+  .forecast-d1-components, .forecast-d1-details small, .forecast-d1-value em,
+  .forecast-scale-summary small, .forecast-scale-summary span, .forecast-import p,
+  .forecast-progress-actuals span
+) {color:var(--muted)}
+.forecast-workspace.forecast-studio :is(
+  .forecast-weekly strong, .forecast-scale-summary strong, .forecast-scenario-meta b,
+  .forecast-scale-formula b, .forecast-reference-facts b, .forecast-d1-components b,
+  .forecast-block-head h4, .forecast-import-head, .forecast-chart-options legend,
+  .forecast-import summary, .forecast-import p>b, .forecast-progress-actuals b
+) {color:var(--ink)}
+.forecast-workspace.forecast-studio :is(.forecast-d1-value strong,.forecast-chart-picker>summary b) {color:var(--primary)}
+.forecast-workspace.forecast-studio :is(.forecast-chart-picker>summary b,.forecast-block-head>span) {background:var(--forecast-table-head); color:var(--ink-2)}
+.forecast-workspace.forecast-studio :is(
+  .reference-picker-tools label, .forecast-input-grid label, .forecast-allocation-inputs label,
+  .forecast-weights-field, .forecast-chart-options label, .forecast-field-control small
+) {color:var(--muted)}
+.forecast-workspace.forecast-studio .reference-picker-tools input {color:var(--ink); border-color:var(--line-strong)}
+.forecast-workspace.forecast-studio .empty-image {color:var(--muted); border-color:var(--line)}
+
+.forecast-workspace.forecast-studio .legend .line-key {background:transparent}
+.forecast-workspace.forecast-studio .legend span,
+.forecast-workspace.forecast-studio :is(
+  .forecast-method ol, .forecast-reference-context p, .forecast-d1-components span,
+  .forecast-field-control>span
+) {color:var(--muted)}
+.forecast-workspace.forecast-studio .forecast-scale-check summary {color:var(--ink)}
+.forecast-workspace.forecast-studio :is(
+  .forecast-field-reset, .forecast-reference-reset, .forecast-suggestion,
+  .forecast-scenario-head>span, .forecast-import-manager>summary
+) {background:var(--forecast-table-head)}
+
+/* Keep the full ranking open. Pair candidates only when each ledger has room. */
+.forecast-studio .forecast-score-detail-table {container-type:inline-size}
+.forecast-studio .forecast-score-page .score-ledger-row,
+.forecast-studio .forecast-score-page .score-ledger-head {padding-block:3px}
+@container (min-width:1080px) {
+  .forecast-studio .forecast-score-page .forecast-score-detail-table tbody {
+    grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:8px 20px;
+  }
+  .forecast-studio .forecast-score-detail-table .score-ledger-head,
+  .forecast-studio .forecast-score-detail-table .score-ledger-row {
+    grid-template-columns:minmax(100px,1fr) minmax(0,1.8fr) 52px 50px;
+    column-gap:8px; padding-inline:5px;
+  }
+}
