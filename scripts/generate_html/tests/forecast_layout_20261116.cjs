@@ -191,9 +191,9 @@ const screenshot = (page, name) => page.screenshot({path: path.join(output, name
         const counts = await details.evaluateAll(nodes => ({total: nodes.length, open: nodes.filter(node => node.open).length}));
         assert.equal(counts.open, counts.total, `${stage}/${task}: all available scoring details should start expanded`);
         if (!counts.total) continue; // A task with no eligible evidence correctly has no detail rows.
-        await details.first().locator('summary').click();
+        await details.first().locator(':scope > summary').click();
         assert.equal(await details.first().evaluate(node => node.open), false, 'Manual collapse must still work');
-        await details.first().locator('summary').click();
+        await details.first().locator(':scope > summary').click();
         assert.equal(await details.first().evaluate(node => node.open), true);
         checked += counts.total;
       }
