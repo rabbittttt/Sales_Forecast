@@ -138,17 +138,19 @@ async function checkLayout(page, frame, {singleCampaign}) {
         assert.equal(await scores.locator('.forecast-score-detail-table .forecast-score-part-rule').count(), 0);
         const metrics = scores.locator('.forecast-score-parts:visible').first();
         if (await metrics.count()) {
-          for (const [width, columns] of [[1440, 4], [768, 2], [390, 1]]) {
+          for (const width of [1440, 1100, 768, 390, 320]) {
             await page.setViewportSize({width, height:900});
             const bounds = await metrics.evaluate(grid => {
               const card = grid.firstElementChild;
               const box = grid.getBoundingClientRect();
               return {left:box.left, right:box.right, columns:getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+                cardWidth:card.getBoundingClientRect().width, gap:parseFloat(getComputedStyle(grid).columnGap),
                 border:getComputedStyle(card).borderTopWidth, rowWidth:grid.closest('tr').getBoundingClientRect().width,
                 width:box.width};
             });
             assert(bounds.left >= 0 && bounds.right <= width && bounds.width >= bounds.rowWidth - 32, JSON.stringify(bounds));
-            assert.equal(bounds.columns, columns);
+            assert.equal(bounds.columns, Math.max(1, Math.floor((bounds.width + bounds.gap) / (248 + bounds.gap))));
+            assert.equal(bounds.cardWidth, Math.min(248, bounds.width));
             assert.equal(bounds.border, '1px');
           }
           await page.setViewportSize({width:1440, height:900});

@@ -1198,6 +1198,23 @@
           const summary=document.createElement('summary');summary.textContent=table.closest('.forecast-score-detail-table')?'评分明细':'查看得分原因';
           summary.setAttribute('aria-label',summary.textContent+'：'+(row.cells[1]?.textContent||''));details.append(summary);
           while(cell.firstChild)details.append(cell.firstChild);cell.append(details);
+          if (details.open) {
+            const toggle = document.createElement('span');
+            toggle.className = 'forecast-score-toggle';
+            toggle.textContent = summary.textContent;
+            summary.replaceChildren();
+            summary.removeAttribute('aria-label');
+            for (const field of [...row.cells].slice(0, 4)) {
+              const item = document.createElement('span');
+              item.className = 'forecast-candidate-field';
+              if (summary.childElementCount >= 2) item.append(field.dataset.label + ' ');
+              item.append(...field.childNodes);
+              summary.append(item);
+              field.remove();
+            }
+            summary.append(toggle);
+            cell.colSpan = 5;
+          }
         }
       }
       if(pages.length>1){
