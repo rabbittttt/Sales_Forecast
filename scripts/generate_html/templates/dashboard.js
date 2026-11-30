@@ -1242,7 +1242,7 @@
   }
   const scoreCandidateLimit = 5;
   function renderScoreLedger(parts) {
-    const headings = ['评分指标','当前车型 ↔ 参考车型','相似度','未加权分','贡献分'];
+    const headings = ['评分指标','当前车型 ↔ 参考车型','相似度','单项打分','贡献分'];
     return `<div class="score-ledger" role="table" aria-label="指标评分"><div class="score-ledger-head" role="row">${headings.map(text=>`<span role="columnheader">${text}</span>`).join('')}</div>${parts}</div>`;
   }
   function renderScorePart(label, part, contribution) {
