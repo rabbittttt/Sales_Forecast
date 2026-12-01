@@ -108,8 +108,7 @@ def pack_dashboard(board: dict[str, Any]) -> dict[str, Any]:
     return {"format": "shared-v1", "root": root, "pool": pool}
 
 
-def render_dashboard(manifest: dict[str, Any], template_dir: Path, output_file: Path) -> None:
-    started = perf_counter()
+def render_page_shell(template_dir: Path, title: str, main_payload: str, board_payload: str) -> str:
     html = (template_dir / "dashboard.html").read_text(encoding="utf-8")
     css = read_template(template_dir / "dashboard.css")
     forecast_math = (template_dir / "forecast-math.js").read_text(encoding="utf-8")
@@ -117,6 +116,18 @@ def render_dashboard(manifest: dict[str, Any], template_dir: Path, output_file: 
     javascript = f"{forecast_import}\n{forecast_math}\n{read_template(template_dir / 'dashboard.js')}"
     icon_data = base64.b64encode((template_dir / "forecast-icon.svg").read_bytes()).decode("ascii")
     icon_url = f"data:image/svg+xml;base64,{icon_data}"
+    for marker in ("__DASHBOARD_DATA__", "__DASHBOARD_BLOCKS__", "__DASHBOARD_JS__", "__DASHBOARD_CSS__"):
+        if html.count(marker) != 1:
+            raise ValueError(f"网页模板占位符缺失或重复：{marker}")
+    replacements = {
+        "__DASHBOARD_TITLE__": title, "__DASHBOARD_CSS__": css, "__DASHBOARD_DATA__": main_payload,
+        "__DASHBOARD_BLOCKS__": board_payload,
+        "__DASHBOARD_JS__": javascript, "__BRAND_LOGO__": icon_url, "__FAVICON__": icon_url,
+    }
+    return re.sub("|".join(replacements), lambda match: replacements[match[0]], html)
+
+def render_dashboard(manifest: dict[str, Any], template_dir: Path, output_file: Path) -> None:
+    started = perf_counter()
     dashboard_blocks, sizes = {}, {}
     pack_seconds = serialize_seconds = compress_seconds = 0.0
     for key, board in manifest.get("dashboards", {}).items():
@@ -147,12 +158,7 @@ def render_dashboard(manifest: dict[str, Any], template_dir: Path, output_file: 
     # Escape HTML tag openers in JSON keys as well as values inside script elements.
     board_payload = json.dumps(dashboard_blocks, separators=(",", ":")).replace("<", r"\u003c")
     title = FORECAST_PAGE_TITLE if manifest.get("app_mode") == "forecast" else "鸿蒙智行订单分析汇总"
-    replacements = {
-        "__DASHBOARD_TITLE__": title, "__DASHBOARD_CSS__": css, "__DASHBOARD_DATA__": main_payload,
-        "__DASHBOARD_BLOCKS__": board_payload,
-        "__DASHBOARD_JS__": javascript, "__BRAND_LOGO__": icon_url, "__FAVICON__": icon_url,
-    }
-    html = re.sub("|".join(replacements), lambda match: replacements[match[0]], html)
+    html = render_page_shell(template_dir, title, main_payload, board_payload)
     # Write on the same volume, and close before replacing (Windows). A disk
     # write/replace failure must not truncate the previous usable dashboard.
     _write_text_atomic(output_file, html)

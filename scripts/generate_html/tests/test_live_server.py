@@ -593,6 +593,30 @@ class ForecastHTTPTests(TestCase):
         finally:
             connection.close()
 
+    def test_reload_uses_current_templates_and_published_data_without_building(self):
+        with TemporaryDirectory() as directory:
+            templates = Path(directory) / "templates"
+            shutil.copytree(live_server.CLIENT_PATH.parent, templates)
+            self.server.source_page = live_server.SourcePage(templates)
+            self.server.public_prefix = "/forecast/"
+            payloads = (b'<script>window.DASHBOARD_DATA_B64="eA==";</script>'
+                        b'<script>window.DASHBOARD_BLOCKS_B64={"sample":"eQ=="};</script>')
+            self.monitor.seed(payloads)
+            initial = self.get("/forecast/")[2]
+            css = templates / "forecast-navigation.css"
+            css.write_text(css.read_text(encoding="utf-8") + "/* edited-source-css */", encoding="utf-8")
+            changed = self.get("/forecast/")[2]
+            self.assertNotIn(b"edited-source-css", initial)
+            self.assertIn(b"edited-source-css", changed)
+            self.assertIn(b'window.DASHBOARD_BLOCKS_B64={"sample":"eQ=="};', changed)
+            self.assertEqual(self.monitor.page()[0], payloads)
+            self.assertEqual(json.loads(self.get("/forecast/api/status")[2])["revision"],
+                             hashlib.sha256(payloads).hexdigest())
+            css.unlink()
+            with self.assertLogs(live_server.LOGGER, level="WARNING"):
+                self.assertEqual(self.get("/forecast/")[2], changed)
+            self.build.assert_not_called()
+
     def test_root_and_encoded_forecast_route_serve_the_published_page(self):
         self.monitor.seed(b"<!doctype html><html><body>published forecast</body></html>")
         pages = []

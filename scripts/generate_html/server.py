@@ -68,7 +68,8 @@ def main() -> int:
     if args.data_dir is not None:
         os.environ["SALES_FORECAST_DATA_DIR"] = str(args.data_dir)
     output_root = dynamic_output_directory(PROJECT_ROOT)
-    if (PROJECT_ROOT.parent / "app-release.json").is_file():
+    packaged = (PROJECT_ROOT.parent / "app-release.json").is_file()
+    if packaged:
         if not os.environ.get("SALES_FORECAST_DATA_DIR", "").strip() or output_root.is_relative_to(PROJECT_ROOT):
             raise ValueError("发布运行必须通过 --data-dir 或 SALES_FORECAST_DATA_DIR 指定版本目录外的运行根")
         if not os.environ.get("SHARED_DATA_ROOT", "").strip():
@@ -96,7 +97,7 @@ def main() -> int:
                           build_from_current_summary=lambda: build_page(input_dir, live_dir, reuse_summary_only=True))
     try:
         server = ForecastServer((args.host, args.port), monitor, live_dir / "forecast_assets", instance_id, args.public_prefix,
-                                import_db=import_db)
+                                import_db=import_db, source_templates=None if packaged else ROOT / "templates")
     except OSError:
         # Reopening the launcher should open the existing local service.
         existing = f"http://{'127.0.0.1' if args.host == '0.0.0.0' else args.host}:{args.port}"

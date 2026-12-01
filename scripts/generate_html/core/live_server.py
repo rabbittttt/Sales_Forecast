@@ -25,7 +25,7 @@ from core.data_paths import (
     FORECAST_SUMMARY_NAME, PROJECT_ROOT, forecast_reference_directory,
     model_information_directory,
 )
-from core.renderer import FORECAST_PAGE_NAME, _write_text_atomic
+from core.renderer import FORECAST_PAGE_NAME, FORECAST_PAGE_TITLE, _write_text_atomic, render_page_shell
 
 
 LOGGER = logging.getLogger(__name__)
@@ -321,12 +321,42 @@ def normalize_prefix(value: str) -> str:
     return value.rstrip("/") + "/"
 
 
+class SourcePage:
+    """Cache a source-mode presentation separately from the published data revision."""
+    def __init__(self, templates: Path):
+        self.templates = templates
+        self.lock = threading.Lock()
+        self.key = None
+        self.content = None
+
+    def render(self, published: bytes, revision: str) -> bytes:
+        with self.lock:
+            try:
+                signature = tuple(sorted((p.name, p.stat().st_mtime_ns, p.stat().st_size)
+                                         for p in self.templates.iterdir() if p.is_file()))
+                key = (revision, signature)
+                if self.key != key:
+                    main = re.search(rb'window\.DASHBOARD_DATA_B64="([A-Za-z0-9+/=]+)";</script>', published)
+                    boards = re.search(rb'window\.DASHBOARD_BLOCKS_B64=([^<]*);</script>', published)
+                    if not main or not boards:
+                        return published
+                    html = render_page_shell(self.templates, FORECAST_PAGE_TITLE,
+                                             main[1].decode("ascii"), boards[1].decode("utf-8"))
+                    self.content = html.encode("utf-8")
+                    self.key = key
+                return self.content
+            except (OSError, ValueError):
+                LOGGER.warning("读取前端模板失败，继续使用已生成的页面", exc_info=True)
+                return self.content if self.key and self.key[0] == revision else published
+
+
 class ForecastServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, address, monitor: LiveMonitor, asset_dir: Path | None = None, instance_id="", public_prefix="/", *, import_db=None):
+    def __init__(self, address, monitor: LiveMonitor, asset_dir: Path | None = None, instance_id="", public_prefix="/", *, import_db=None, source_templates=None):
         self.public_prefix = normalize_prefix(public_prefix)
+        self.source_page = SourcePage(source_templates) if source_templates is not None else None
         self.monitor = monitor
         self.instance_id = instance_id
         self.imports = ImportStore(import_db) if import_db is not None else None
@@ -437,6 +467,8 @@ class ForecastHandler(BaseHTTPRequestHandler):
                 ).encode("utf-8")
                 self._send(waiting, "text/html; charset=utf-8", status=200, head=head)
                 return
+            if self.server.source_page:
+                content = self.server.source_page.render(content, revision)
             if self.server.imports:
                 content = content.replace(b"</head>", b'<meta name="forecast-import-api" content="api/imports"></head>', 1)
             previous = ' data-previous-result="true"' if status["previous_result"] else ""
