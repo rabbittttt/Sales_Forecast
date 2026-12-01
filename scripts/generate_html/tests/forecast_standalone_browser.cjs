@@ -91,7 +91,7 @@ async function run(){
           if(stage==='launch'){
             check('首销方法参数位于预测依据开头',await pane.evaluate(node=>{
               const controls=node.querySelector('.forecast-evidence-controls');
-              return !!(node.firstElementChild===controls&&controls.firstElementChild?.matches('.forecast-parameter-rail')&&controls.querySelector('[data-forecast-input="conversion"]')&&controls.querySelector('[data-forecast-input="progressSmallCompletion"]'));
+              return !!(node.firstElementChild===controls&&controls.firstElementChild?.matches('.forecast-evidence-group-head')&&controls.firstElementChild.nextElementSibling?.matches('.forecast-parameter-rail')&&controls.querySelector('[data-forecast-input="conversion"]')&&controls.querySelector('[data-forecast-input="progressSmallCompletion"]'));
             }));
             check('首销方法参数与公共参数均可直接编辑',await pane.locator('[data-forecast-input="conversion"]').isVisible()&&await pane.locator('[data-forecast-input="progressSmallCompletion"]').isVisible()&&await pane.locator('[data-forecast-input="lock"]').isVisible());
           }

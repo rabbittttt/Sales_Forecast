@@ -12,7 +12,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(project,'.test
  const pause=()=>page.waitForTimeout(350);
  try{
   await page.goto(url.href);await page.waitForSelector('.forecast-workspace');await pause();
-  const selector='[data-forecast-ref],[data-forecast-ref-weight],[data-lifecycle-ref],[data-lifecycle-weight]';
+  const selector='[data-forecast-ref],[data-lifecycle-ref]';
   assert.equal(await page.locator(selector).count(),await page.locator('.forecast-reference-reset').count());
   assert(await page.locator(selector).evaluateAll(nodes=>nodes.every(n=>n.closest('.forecast-field-control')?.querySelector('.forecast-reference-reset')&&n.getAttribute('aria-label'))));
   let checked=0;
@@ -25,11 +25,9 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(project,'.test
     const selected=await selects.evaluateAll(nodes=>nodes.map(n=>n.value));
     if(hasWeights){
     await weights.nth(1).fill('41');await weights.first().fill('59');await pause();
-    await weights.first().locator('..').locator('.forecast-reference-reset').click();await pause();
-    assert.equal(await weights.first().inputValue(),'70');assert.equal(await weights.nth(1).inputValue(),'41');
+    assert.equal(await card.locator('.forecast-ref-weights button').count(),0);
+    assert.equal(await weights.first().inputValue(),'59');assert.equal(await weights.nth(1).inputValue(),'41');
     assert.deepEqual(await selects.evaluateAll(nodes=>nodes.map(n=>n.value)),selected);
-    await weights.nth(1).locator('..').locator('.forecast-reference-reset').click();await pause();
-    assert.equal(await weights.nth(1).inputValue(),'30');
     }
     const recommended=await selects.first().inputValue(),options=await selects.first().locator('option:not(:disabled)').evaluateAll(nodes=>nodes.map(n=>n.value));
     const alternative=options.find(value=>value&&value!==recommended&&value!==selected[1]);
@@ -41,11 +39,11 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(project,'.test
      assert.equal(await selects.first().inputValue(),recommended,`${stage} card ${i} restores its recommendation`);
      assert.equal(await selects.nth(1).inputValue(),sibling);if(hasWeights)assert.equal(await weights.nth(1).inputValue(),'37');
      await page.reload();await page.waitForSelector('.forecast-workspace');await pause();
-     assert.equal(await selects.first().inputValue(),recommended);if(hasWeights){assert.equal(await weights.nth(1).inputValue(),'37');await weights.nth(1).locator('..').locator('.forecast-reference-reset').click();}await pause();
+     assert.equal(await selects.first().inputValue(),recommended);if(hasWeights){assert.equal(await weights.nth(1).inputValue(),'37');await weights.nth(1).fill('30');}await pause();
     }
     checked++;
    }
-   console.log(`PASS ${stage}: reference selections and independent weight resets`);
+   console.log(`PASS ${stage}: reference selections and editable reference weights`);
   }
   assert(checked>=10,'All reference groups must be exercised');
   for(const width of [1440,1024,390]){

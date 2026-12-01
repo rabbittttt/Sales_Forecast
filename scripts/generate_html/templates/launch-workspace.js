@@ -476,24 +476,23 @@
       const wrapper=document.createElement('span');wrapper.className='forecast-field-control';control.before(wrapper);wrapper.append(control);
       const unit=wrapper.nextElementSibling;if(unit?.tagName==='SMALL'&&unit.textContent.trim()==='%')wrapper.append(unit);
       control.id=control.id||'forecast-reference-'+index;control.setAttribute('aria-label',name);label?.setAttribute('for',control.id);
+      if (!isSelect) return;
       const button=document.createElement('button');button.type='button';button.className='forecast-reference-reset';button.textContent='恢复';
       button.setAttribute('aria-label','恢复'+name+'的系统推荐值');button.title='仅恢复此项，其他参考及权重保留';wrapper.append(button);
       button.onclick=event=>{
         event.preventDefault();event.stopPropagation();if(control.disabled)return;
         root._forecastTouched.delete(forecastDraftControlKey(control));
-        if(isSelect){
-          // Reuse today's recommendation logic, but keep every unrelated manual control intact.
-          const others=forecastDraftControls(root).filter(item=>item!==control).map(item=>({item,value:item.value,checked:item.checked}));
-          control.value='';
-          if(control.dataset.forecastRef!==undefined)refreshReferences();
-          else if(control.dataset.lifecycleRef.startsWith('small-'))root._smallForecastRefreshReferences?.();
-          else root._steadyForecastRefreshReferences?.();
-          others.forEach(({item,value,checked})=>{item.value=value;if(item.type==='checkbox')item.checked=checked});
-          const card=control.closest('.forecast-ref-card'),matching=[...card.querySelectorAll('[data-forecast-chart-ref],[data-lifecycle-chart-ref]')].find(item=>item.value===control.value);
-          if(matching&&!matching.disabled){matching.checked=true;root._forecastTouched.add(forecastDraftControlKey(matching));}
-        }else control.value=control.defaultValue;
+        // Reuse today's recommendation logic, but keep every unrelated manual control intact.
+        const others=forecastDraftControls(root).filter(item=>item!==control).map(item=>({item,value:item.value,checked:item.checked}));
+        control.value='';
+        if(control.dataset.forecastRef!==undefined)refreshReferences();
+        else if(control.dataset.lifecycleRef.startsWith('small-'))root._smallForecastRefreshReferences?.();
+        else root._steadyForecastRefreshReferences?.();
+        others.forEach(({item,value,checked})=>{item.value=value;if(item.type==='checkbox')item.checked=checked});
+        const card=control.closest('.forecast-ref-card'),matching=[...card.querySelectorAll('[data-forecast-chart-ref],[data-lifecycle-chart-ref]')].find(item=>item.value===control.value);
+        if(matching&&!matching.disabled){matching.checked=true;root._forecastTouched.add(forecastDraftControlKey(matching));}
         root.querySelectorAll('[data-forecast-task]').forEach(card=>updateWeightSummary(card));
-        const card=control.closest('.forecast-ref-card');updatePickerCount(card);card._refreshLifecycleControls?.();
+        updatePickerCount(card);card._refreshLifecycleControls?.();
         applySystemSuggestion();root._smallForecastUpdate?.();update();
         root.dataset.forecastDirty='true';const saved=captureForecastDraft(),feedback=(root._forecastToolbar || root).querySelector('[data-forecast-feedback]');
         if(feedback){feedback.dataset.state=saved?'success':'loading';feedback.querySelector('span').textContent=name+'已恢复'+(saved?' · 本机已保存':' · 保存失败');}

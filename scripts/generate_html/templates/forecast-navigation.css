@@ -755,6 +755,7 @@
 /* Shared compact parameter fields: manual values and calendar controls use one treatment. */
 .forecast-workspace.forecast-studio .forecast-evidence-controls{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
 .forecast-workspace.forecast-studio [data-forecast-stage-pane="launch"] .forecast-evidence-controls{align-items:stretch}
+.forecast-workspace.forecast-studio .forecast-evidence-controls>.forecast-evidence-group-head{grid-column:1/-1;margin:0}
 .forecast-workspace.forecast-studio .forecast-evidence-controls>.forecast-common-controls{grid-column:auto}
 .forecast-workspace.forecast-studio .forecast-small-order .forecast-evidence-controls,
 .forecast-workspace.forecast-studio .forecast-steady .forecast-evidence-controls{grid-template-columns:minmax(0,1fr)}

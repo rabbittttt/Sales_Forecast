@@ -51,8 +51,11 @@
       card._refreshLifecycleControls=refresh;
     });
   }
+  function renderForecastGroupHeading(title,note,quantity){
+    return `<div class="forecast-evidence-group-head"><div><small>${esc(note)}</small><h4>${esc(title)}</h4></div><span>${esc(quantity)}</span></div>`;
+  }
   function renderForecastEvidenceGroup(title,note,cards,count){
-    return `<section class="forecast-evidence-group"><div class="forecast-evidence-group-head"><div><small>${esc(note)}</small><h4>${esc(title)}</h4></div><span>${count}个参考模块</span></div><div class="forecast-ref-grid">${cards}</div></section>`;
+    return `<section class="forecast-evidence-group">${renderForecastGroupHeading(title,note,count+'个参考模块')}<div class="forecast-ref-grid">${cards}</div></section>`;
   }
   function renderForecastScenarioCard({title,note,variant='',status,metrics,meta=''}){
     return `<article class="forecast-scenario ${variant}"><div class="forecast-scenario-head"><div><h4>${esc(title)}</h4><small>${esc(note)}</small></div><span ${status}>等待计算</span></div><div class="forecast-metric-strip">${metrics.map((item,index)=>`<div class="forecast-metric${index===0?' primary':''}"><span>${esc(item.label)}</span><div><strong ${item.attribute}>—</strong>${item.unit?`<em>${esc(item.unit)}</em>`:''}</div>${item.noteAttribute?`<small ${item.noteAttribute}></small>`:''}</div>`).join('')}</div>${meta?`<div class="forecast-scenario-meta">${meta}</div>`:''}</article>`;
@@ -78,7 +81,8 @@
         </div></div>
       </section>
       <section id="small-forecast-pane-evidence" aria-labelledby="forecast-tab-evidence" class="forecast-lifecycle-subpane${state.forecastView==='evidence'?' active':''}" role="tabpanel" data-lifecycle-subpane="small-evidence">
-        <aside class="forecast-evidence-controls" data-forecast-region="controls" aria-label="预测参数">
+        <aside class="forecast-evidence-controls" data-forecast-region="controls" aria-label="参数设置">
+          ${renderForecastGroupHeading('参数设置','小订日量分配','1个参数模块')}
           ${renderStageCommonControls('small')}
         </aside>
         <div class="forecast-evidence-groups">
@@ -107,7 +111,8 @@
         </div></div>
       </section>
       <section id="steady-forecast-pane-evidence" aria-labelledby="forecast-tab-evidence" class="forecast-lifecycle-subpane${state.forecastView==='evidence'?' active':''}" role="tabpanel" data-lifecycle-subpane="steady-evidence">
-        <aside class="forecast-evidence-controls" data-forecast-region="controls" aria-label="预测参数">${renderStageCommonControls('steady')}</aside>
+        <aside class="forecast-evidence-controls" data-forecast-region="controls" aria-label="参数设置">
+          ${renderForecastGroupHeading('参数设置','平销锁单分配','1个参数模块')}${renderStageCommonControls('steady')}</aside>
         <div class="forecast-evidence-groups">${renderForecastEvidenceGroup('趋势参考','比较首销全周期直接大定规律和进入平销后的相对承接，不套用历史绝对量',reference,1)}</div>
         <details class="forecast-method"><summary>查看平销预测逻辑与取数规则</summary><ol>${(data.steady_rules||[]).map(item=>`<li>${esc(item)}</li>`).join('')}</ol></details>
       </section>
@@ -180,7 +185,8 @@
         <details class="forecast-method forecast-source-method"><summary>当前第几天与数据来源如何判断</summary><ol>${(data.source_rules||[]).map(item=>`<li>${esc(item)}</li>`).join('')}</ol></details>
       </section>
       <section id="forecast-pane-evidence" aria-labelledby="forecast-tab-evidence" class="forecast-pane${activeForecastView==='evidence'?' active':''}" role="tabpanel" data-forecast-pane="evidence">
-        <aside class="forecast-evidence-controls" data-forecast-region="controls" aria-label="预测参数">
+        <aside class="forecast-evidence-controls" data-forecast-region="controls" aria-label="参数设置">
+          ${renderForecastGroupHeading('参数设置','同期完成率、转化参数与逐日分配','2个参数模块')}
           <section class="forecast-parameter-rail forecast-result-section" data-forecast-region="parameters">
             <div class="forecast-rail-head"><div><small>逐项调整，即时生效</small><h4>预测参数</h4></div><span>修改后实时重算</span></div>
             <div class="forecast-result-grid forecast-control-grid">

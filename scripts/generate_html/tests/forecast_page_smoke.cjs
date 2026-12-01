@@ -115,6 +115,13 @@ async function checkLayout(page, frame, {singleCampaign}) {
       assert.equal(await tab.getAttribute('aria-selected'), 'true');
       if (view === 'evidence') {
         const common = frame.locator(`[data-bridge-stage="${stage}"]`);
+        const controls = frame.locator(`[data-forecast-stage-pane="${stage}"] .forecast-evidence-controls`);
+        const groupHead = controls.locator(':scope > .forecast-evidence-group-head:first-child');
+        const modules = controls.locator(':scope > [data-forecast-region="parameters"], :scope > [data-forecast-region="common"]');
+        const count = await modules.count();
+        assert.equal(count, stage === 'launch' ? 2 : 1);
+        assert(await groupHead.getByRole('heading', {name:'参数设置',exact:true}).isVisible());
+        assert.equal((await groupHead.locator(':scope > span').innerText()).trim(), count + '个参数模块');
         const calendar = common.locator('.forecast-calendar-group');
         const weights = common.locator('.forecast-weight-group');
         const batch = weights.locator('[data-bridge-control="weights"]');
@@ -126,12 +133,24 @@ async function checkLayout(page, frame, {singleCampaign}) {
           assert(await first.isVisible() && await second.isVisible());
           assert(!await batch.isVisible());
           assert(await common.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+          const headerBox = await groupHead.boundingBox();
+          for (const card of await modules.all()) {
+            const box = await card.boundingBox();
+            assert(box.y >= headerBox.y + headerBox.height - 1, stage + ': heading precedes parameter modules');
+            assert(box.x >= headerBox.x - 1 && box.x + box.width <= headerBox.x + headerBox.width + 1,
+              stage + ': heading spans the parameter row');
+          }
           const a = await calendar.boundingBox();
           const b = await weights.boundingBox();
           if (width >= 1200) {
             assert(Math.abs(a.y - b.y) <= 1 && b.x >= a.x + a.width, stage + ': groups should fit side by side');
           } else {
             assert(b.y >= a.y + a.height, stage + ': narrow groups should stack');
+            if (stage !== 'launch') {
+              const day1 = await first.boundingBox();
+              const day2 = await second.boundingBox();
+              assert(Math.abs(day1.y - day2.y) <= 1 && day2.x >= day1.x + day1.width, stage + ': keep day inputs paired');
+            }
           }
         }
         await page.setViewportSize({width:1440, height:900});
