@@ -134,6 +134,15 @@ async function checkLayout(page, frame, {singleCampaign}) {
         const formulas = methodology.locator('.forecast-score-formula');
         assert.equal(await formulas.count(), stage === 'small' ? 2 : 1);
         for (const formula of await formulas.all()) assert(await formula.isVisible());
+        if (stage !== 'small') {
+          const row = formulas.first();
+          const heading = row.getByRole('heading', {name:'评分规则与缺失处理'});
+          const firstTerm = row.locator(':scope > span').first();
+          const titleBox = await heading.boundingBox();
+          const termBox = await firstTerm.boundingBox();
+          assert(termBox.x >= titleBox.x + titleBox.width - 1 && termBox.x < titleBox.x + titleBox.width + 24);
+          assert(termBox.y < titleBox.y + titleBox.height && titleBox.y < termBox.y + termBox.height);
+        }
         const candidates = scores.locator('.forecast-score-detail-table');
         assert.equal(await candidates.locator('details .score-ledger').count(), 0);
         assert.equal(await candidates.locator('.forecast-candidate-heading + .score-ledger:visible').count(),

@@ -1218,6 +1218,10 @@
       }
       for(const block of page.querySelectorAll('.forecast-score-rules,.forecast-score-rule-box,.forecast-score-formula,[data-score-explanation]'))methodology.append(block);
     }
+    const formulas = methodology.querySelectorAll('.forecast-score-formula');
+    if (formulas.length === 1 && !formulas[0].querySelector('h4')) {
+      formulas[0].prepend(title);
+    }
     pages[0].prepend(methodology);
   }
   function renderLifecycleScorePage(...groups){
