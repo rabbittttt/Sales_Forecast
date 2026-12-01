@@ -1201,27 +1201,29 @@
         for(const row of table.querySelectorAll('tbody tr')){
           [...row.cells].forEach((cell,i)=>cell.dataset.label=headings[i]||'');
           if(row.cells.length<5)continue;
-          const cell=table.closest('.forecast-score-detail-table')?row.cells[4]:row.cells[3];
-          const details=document.createElement('details');details.className='forecast-score-row-details';details.open=!!table.closest('.forecast-score-detail-table');
-          const summary=document.createElement('summary');summary.textContent=table.closest('.forecast-score-detail-table')?'评分明细':'查看得分原因';
-          summary.setAttribute('aria-label',summary.textContent+'：'+(row.cells[1]?.textContent||''));details.append(summary);
-          while(cell.firstChild)details.append(cell.firstChild);cell.append(details);
-          if (details.open) {
-            const toggle = document.createElement('span');
-            toggle.className = 'forecast-score-toggle';
-            toggle.textContent = summary.textContent;
-            summary.replaceChildren();
-            summary.removeAttribute('aria-label');
+          if (table.closest('.forecast-score-detail-table')) {
+            const cell = row.cells[4];
+            const heading = document.createElement('div');
+            heading.className = 'forecast-candidate-heading';
             for (const field of [...row.cells].slice(0, 4)) {
               const item = document.createElement('span');
               item.className = 'forecast-candidate-field';
-              if (summary.childElementCount >= 2) item.append(field.dataset.label + ' ');
+              if (heading.childElementCount >= 2) item.append(field.dataset.label + ' ');
               item.append(...field.childNodes);
-              summary.append(item);
+              heading.append(item);
               field.remove();
             }
-            summary.append(toggle);
             cell.colSpan = 5;
+            cell.prepend(heading);
+          } else {
+            const cell = row.cells[3];
+            const details = document.createElement('details');
+            details.className = 'forecast-score-row-details';
+            const summary = document.createElement('summary');
+            summary.textContent = '查看得分原因';
+            summary.setAttribute('aria-label', summary.textContent + '：' + row.cells[1].textContent);
+            details.append(summary, ...cell.childNodes);
+            cell.append(details);
           }
         }
       }

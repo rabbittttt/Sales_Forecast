@@ -924,16 +924,14 @@
   display:block; position:static; width:auto; min-width:0; max-width:none; padding:0;
   border:0; background:transparent; text-align:start; white-space:normal; overflow-wrap:anywhere;
 }
-.forecast-studio .forecast-score-detail-table .forecast-score-row-details > summary {
+.forecast-studio .forecast-score-detail-table .forecast-candidate-heading {
   display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; width:auto; margin:0;
-  padding:6px 9px; background:#edeef0; border:0; border-radius:9px; color:var(--ink);
+  padding:6px 9px; background:var(--score-wash); border-bottom:1px solid var(--score-line);
+  border-radius:9px 9px 0 0; color:var(--score-ink); font-size:var(--type-note); line-height:1.4;
 }
 .forecast-candidate-field {display:inline-flex; flex-wrap:wrap; align-items:center; gap:4px; min-width:0}
 .forecast-studio .forecast-candidate-field .forecast-score-status {margin:0}
 .forecast-studio .forecast-candidate-field .forecast-score-bar {width:80px; min-width:0}
-.forecast-score-toggle {color:var(--primary-strong); margin-inline-start:auto}
-.forecast-score-toggle::after {content:' ▸'}
-details[open] > summary > .forecast-score-toggle::after {content:' ▾'}
 
 /* Score panels use the workbench accent and neutral surfaces throughout. */
 .forecast-studio .forecast-score-page {
@@ -964,16 +962,11 @@ details[open] > summary > .forecast-score-toggle::after {content:' ▾'}
 .forecast-studio .forecast-score-page .forecast-score-summary-table summary {
   background:transparent; border:0; color:var(--score-accent); padding-inline:0;
 }
-.forecast-studio .forecast-score-detail-table .forecast-score-row-details[open] > summary {
-  border-radius:9px 9px 0 0; border-bottom:1px solid var(--score-line);
-}
 .forecast-studio .forecast-score-detail-table .forecast-candidate-field:first-child {
-  justify-content:center; min-width:22px; height:22px; border-radius:5px;
-  background:var(--score-ink); color:white; font-variant-numeric:tabular-nums;
+  color:var(--score-muted); font-size:12px; font-weight:400; font-variant-numeric:tabular-nums;
 }
 .forecast-studio .forecast-score-detail-table .score-ledger {margin:4px 5px}
 .forecast-studio .forecast-score-page .forecast-score-detail-table tbody {gap:10px; align-items:start}
-.forecast-studio .forecast-score-page .forecast-score-toggle,
 .forecast-studio .score-ledger-comparison summary {color:var(--score-accent); cursor:pointer}
 .forecast-studio .forecast-score-page :focus-visible {outline:2px solid var(--score-accent); outline-offset:-2px}
 .score-ledger {margin-top:6px; font-size:13px; font-variant-numeric:tabular-nums}

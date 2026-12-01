@@ -134,11 +134,13 @@ async function checkLayout(page, frame, {singleCampaign}) {
         const formulas = methodology.locator('.forecast-score-formula');
         assert.equal(await formulas.count(), stage === 'small' ? 2 : 1);
         for (const formula of await formulas.all()) assert(await formula.isVisible());
-        const candidateDetails = scores.locator('.forecast-score-detail-table .forecast-score-row-details');
-        assert.equal(await candidateDetails.locator('xpath=self::*[not(@open)]').count(), 0);
+        const candidates = scores.locator('.forecast-score-detail-table');
+        assert.equal(await candidates.locator('details .score-ledger').count(), 0);
+        assert.equal(await candidates.locator('.forecast-candidate-heading + .score-ledger:visible').count(),
+          await candidates.locator('.forecast-candidate-heading').count());
         assert.equal(await scores.locator('.forecast-score-detail-table .forecast-score-part-rule').count(), 0);
         for (const list of await scores.locator('.forecast-score-detail-table').all()) {
-          assert(await list.locator('.forecast-score-row-details').count() <= 4);
+          assert(await list.locator('.forecast-candidate-heading').count() <= 4);
         }
         const ledger = scores.locator('.score-ledger:visible').first();
         if (await ledger.count()) {

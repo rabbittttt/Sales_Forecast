@@ -166,18 +166,19 @@ const screenshot = (page, name) => page.screenshot({path: path.join(output, name
       const scores = document.createElement('div');
       scores.innerHTML = '<div class="forecast-score-page"><div class="forecast-score-detail-table"><table><thead><tr><th>排名</th><th>车型</th><th>总分</th><th>有效项</th><th>明细</th></tr></thead><tbody><tr><td>1</td><td>测试车型</td><td>80</td><td>3</td><td>真实明细</td></tr></tbody></table></div></div>';
       api.compactForecastScorePage(scores);
-      const detail = scores.querySelector('.forecast-score-row-details'), initialOpen = detail.open;
-      detail.open = false;
       api.compactForecastScorePage(scores);
-      return {values, labels, unchanged: JSON.stringify(rows) === before, initialOpen, stillCollapsed: !detail.open, detailCount: scores.querySelectorAll('.forecast-score-row-details').length};
+      const headings = scores.querySelectorAll('.forecast-candidate-heading');
+      return {values, labels, unchanged: JSON.stringify(rows) === before, headingCount: headings.length,
+        heading: headings[0].textContent, detail: headings[0].nextSibling.textContent};
     }, {quantity: productionFunction('renderForecastQuantityChart'), decision: productionFunction('renderForecastDecisionChartV2'), score: productionFunction('compactForecastScorePage')});
     assert.deepEqual(adapters.values, ['0', '—', '37']);
     assert.deepEqual(adapters.labels, ['0', '37']);
-    assert(adapters.unchanged && adapters.initialOpen && adapters.stillCollapsed);
-    assert.equal(adapters.detailCount, 1);
-    report.checks.push('true zero and missing daily data remain distinct; source rows are immutable; score compaction preserves a manual collapse');
+    assert(adapters.unchanged);
+    assert.equal(adapters.headingCount, 1);
+    assert.match(adapters.heading, /测试车型/);
+    assert.equal(adapters.detail, '真实明细');
+    report.checks.push('true zero and missing daily data remain distinct; compaction preserves one candidate heading and its evidence');
 
-    // All stage score detail rows are initially expanded, and remain normal disclosures.
     for (const stage of ['small', 'launch', 'steady']) {
       await page.locator(`[data-forecast-nav="${stage}"]`).click();
       await page.locator('[data-forecast-tab="score"]').click();
@@ -186,15 +187,15 @@ const screenshot = (page, name) => page.screenshot({path: path.join(output, name
       let checked = 0;
       for (const section of await sections.all()) {
         const task = await section.locator('h4').innerText();
-        const details = section.locator('.forecast-score-detail-table .forecast-score-row-details');
-        const counts = await details.evaluateAll(nodes => ({total: nodes.length, open: nodes.filter(node => node.open).length}));
-        assert.equal(counts.open, counts.total, `${stage}/${task}: all available scoring details should start expanded`);
-        if (!counts.total) continue; // A task with no eligible evidence correctly has no detail rows.
-        await details.first().locator(':scope > summary').click();
-        assert.equal(await details.first().evaluate(node => node.open), false, 'Manual collapse must still work');
-        await details.first().locator(':scope > summary').click();
-        assert.equal(await details.first().evaluate(node => node.open), true);
-        checked += counts.total;
+        const table = section.locator('.forecast-score-detail-table');
+        const headings = table.locator('.forecast-candidate-heading');
+        const count = await headings.count();
+        assert.equal(await table.locator('.forecast-candidate-heading + .score-ledger:visible').count(), count, stage + '/' + task);
+        assert.equal(await table.locator('details .score-ledger').count(), 0);
+        for (const heading of await headings.all()) {
+          assert.doesNotMatch(await heading.innerText(), /评分明细/);
+        }
+        checked += count;
       }
       if (stage === 'launch') {
         await page.locator('[data-forecast-tab="evidence"]').click();
@@ -206,7 +207,7 @@ const screenshot = (page, name) => page.screenshot({path: path.join(output, name
           await scope.locator('[data-forecast-score-jump]').evaluateAll(buttons => buttons.map(b => b.dataset.forecastScoreJump).sort()));
       }
       assert(checked > 0, `${stage}: at least one score task must have detail rows`);
-      report.checks.push(`${stage}: ${checked} available score details default expanded and can be toggled manually`);
+      report.checks.push(`${stage}: ${checked} candidate score ledgers permanently visible`);
     }
     assert.equal(await snapshot(page), original, 'Viewing scoring details must not alter launch predictions');
     await screenshot(page, 'desktop-expanded-scores'); report.screenshots.push('desktop-expanded-scores.png');
