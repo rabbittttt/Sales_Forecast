@@ -961,6 +961,8 @@
 .forecast-studio .forecast-score-page .forecast-score-bar b {padding:0; color:var(--score-accent)!important; font-variant-numeric:tabular-nums}
 .forecast-studio .forecast-score-page .forecast-score-rule-table td:nth-child(2) {color:var(--score-ink)}
 .forecast-studio .forecast-score-detail-table .forecast-candidate-field:first-child {
+  box-sizing:border-box; width:20px; height:20px; flex:none; justify-content:center;
+  border:1px solid #a9adb5; border-radius:50%; line-height:1;
   color:#4d535d; font-size:13px; font-weight:600; font-variant-numeric:tabular-nums;
 }
 .forecast-studio .forecast-score-detail-table .score-ledger {margin:4px 5px}
