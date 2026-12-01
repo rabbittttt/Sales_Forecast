@@ -87,7 +87,7 @@ class LiveStartupCacheTests(TestCase):
         self.assertEqual(restarted.page(), original.page())
         self.assertEqual(scan.call_count, 1)
         build.assert_not_called()
-        clock.advance(299)
+        clock.advance(59)
         restarted.tick()
         self.assertEqual(scan.call_count, 1)
         clock.advance(1)

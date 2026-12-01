@@ -303,7 +303,7 @@ class LiveMonitorTests(TestCase):
             self.build.assert_not_called()
 
             self.current = snapshot(day="2026-11-12")
-            self.tick_after(299)
+            self.tick_after(59)
             self.assertEqual(self.monitor.status()["state"], "ready")
             self.tick_after(1)
             self.assertEqual(self.monitor.status()["state"], "waiting")

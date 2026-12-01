@@ -101,7 +101,7 @@ def _input_changes(old: InputSnapshot, new: InputSnapshot) -> tuple[str, bool]:
 
 class LiveMonitor:
     def __init__(self, scan: Callable[[], InputSnapshot], build: Callable[[], bytes],
-                 clock=time.monotonic, scan_interval=300, stable_seconds=60,
+                 clock=time.monotonic, scan_interval=60, stable_seconds=60,
                  output_file: Path | None = None, cache_files: tuple[Path, ...] = (), *,
                  build_from_current_summary: Callable[[], bytes | None] | None = None,
                  service_version: str = "", page_version: str = ""):
