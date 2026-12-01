@@ -652,7 +652,7 @@
 .forecast-workspace.forecast-studio .forecast-evidence-group{padding:0;border:0;border-radius:0;background:none}
 .forecast-workspace.forecast-studio .forecast-evidence-group-head{
   margin:0 0 10px;padding:0 0 6px;align-items:center;gap:10px;
-  border-bottom:1px solid color-mix(in srgb,var(--line-strong) 80%,var(--ink));
+  box-sizing:border-box;width:100%;border-bottom:1px solid var(--line-strong,#d7dbe4);
 }
 .forecast-workspace.forecast-studio .forecast-evidence-group-head>div{display:flex;flex-direction:row-reverse;align-items:baseline;gap:12px}
 .forecast-workspace.forecast-studio .forecast-evidence-group-head h4{margin:0;font-size:14px;color:var(--ink);white-space:nowrap}
@@ -1103,7 +1103,7 @@
   margin-top:8px; padding:0; border:0; align-items:stretch;
 }
 #forecast-pane-evidence :is(.forecast-assumptions,.forecast-d1-card,.forecast-common-lock,.forecast-calendar-group,.forecast-weight-group) {
-  min-width:0; padding:8px 10px; background:var(--page); border:0; border-radius:8px; box-shadow:none;
+  min-width:0; padding:8px 10px; background:var(--card); border:1px solid var(--line); border-radius:8px; box-shadow:none;
 }
 #forecast-pane-evidence :is(.forecast-control-grid h4,.forecast-common-grid h4,.forecast-calendar-group h5,.forecast-weight-group h5,.forecast-common-lock) {
   font-size:13px; font-weight:650; color:var(--ink);
