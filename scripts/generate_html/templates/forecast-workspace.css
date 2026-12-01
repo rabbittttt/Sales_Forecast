@@ -302,28 +302,20 @@
   overscroll-behavior:contain;
 }
 
-* {
-  box-sizing:border-box;
-  scrollbar-width:thin;
-  scrollbar-color:rgba(148,163,184,.45) transparent;
-}
+* { box-sizing:border-box; }
 
-*::-webkit-scrollbar {
-  width:8px;
-  height:8px;
-}
+/* Keep scrollbars subtle while letting individual navigation strips hide theirs. */
+@media (forced-colors: none) {
+  :where(*) { scrollbar-color: #c3cbd6 transparent; }
+  :where(:hover) { scrollbar-color: #a7b2c1 transparent; }
+  :where(*) { scrollbar-width: thin; }
 
-*::-webkit-scrollbar-track {
-  background:transparent;
-}
-
-*::-webkit-scrollbar-thumb {
-  background:rgba(148,163,184,.45);
-  border-radius:6px;
-}
-
-*::-webkit-scrollbar-thumb:hover {
-  background:rgba(148,163,184,.65);
+  @supports not (scrollbar-color: auto) {
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #c3cbd6; border-radius: 8px; }
+    ::-webkit-scrollbar-thumb:hover { background: #a7b2c1; }
+  }
 }
 
 .combo-matrix-label {
