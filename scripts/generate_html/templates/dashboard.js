@@ -1137,6 +1137,10 @@
       `<label>${label}<input data-bridge-control="${key}" type="number" min="0.01" max="5" step="0.05" value="${value}"><small>倍</small></label>`).join('');
     const dayFields=window.ForecastMath.defaultBridgeWeights(2).map((value,index)=>
       `<label>待预测第${index+1}天<input data-bridge-day="${index}" type="number" min="0" step="any" placeholder="${value}"></label>`).join('');
+    const notice='<p data-bridge-notice aria-live="polite"></p>';
+    const footer=stage==='launch'
+      ? `<div class="forecast-allocation-footer"><details class="forecast-parameter-details forecast-allocation-details"><summary>当前预测的日历与分配说明</summary><p data-forecast-allocation-note></p></details>${notice}</div>`
+      : notice;
     return `<section class="forecast-day-allocation" data-bridge-stage="${stage}">
       <section class="forecast-calendar-group"><h5>日历倍率</h5><div class="forecast-bridge-fields">${calendarFields}</div></section>
       <section class="forecast-weight-group"><h5>逐日差额权重</h5><div class="forecast-bridge-fields">${dayFields}</div>
@@ -1144,7 +1148,7 @@
           <label class="forecast-weights-field">从首个待预测日起<input data-bridge-control="weights" type="text" placeholder="例：0, 0.8, 1.2"><small>后续未填日期沿用默认权重</small></label>
         </details>
       </section>
-      <p data-bridge-notice aria-live="polite"></p>
+      ${footer}
     </section>`;
   }
   function renderStageCommonControls(stage){

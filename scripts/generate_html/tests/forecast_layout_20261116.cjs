@@ -23,6 +23,37 @@ const ready = page => page.waitForFunction(() => document.querySelector('#page')
 const snapshot = page => page.locator('.forecast-workspace').evaluate(root => JSON.stringify(root._forecastComparison));
 const screenshot = (page, name) => page.screenshot({path: path.join(output, name + '.png'), fullPage: true});
 
+async function checkParameterRows(controls) {
+  const parameters = controls.locator('[data-forecast-region="parameters"]');
+  const common = controls.locator('[data-forecast-region="common"]');
+  const leftRows = [parameters.locator('.forecast-progress-controls'), parameters.locator('.forecast-parameter-controls')];
+  const rightRows = [common.locator('.forecast-common-grid'), common.locator('.forecast-calendar-group')];
+  const paired = (await controls.boundingBox()).width >= 1020;
+  const left = await parameters.boundingBox(), right = await common.boundingBox();
+  if (paired) {
+    assert(Math.abs(left.y - right.y) <= 1 && Math.abs(left.y + left.height - right.y - right.height) <= 1);
+  } else {
+    assert(right.y >= left.y + left.height);
+  }
+  for (let i = 0; i < leftRows.length; i++) {
+    const a = await leftRows[i].boundingBox(), b = await rightRows[i].boundingBox();
+    assert(a.y >= left.y && b.y >= right.y);
+    if (paired) {
+      assert(Math.abs(a.y - b.y) <= 1, 'Corresponding parameter sections must start together');
+      assert(Math.abs(a.y + a.height - b.y - b.height) <= 1, 'Corresponding parameter sections must end together');
+      const pair = i === 0 ? ['.forecast-d1-card', '.forecast-common-lock'] : ['.forecast-weight-group'];
+      for (const selector of pair) {
+        const partner = await common.locator(selector).boundingBox();
+        assert(Math.abs(a.y - partner.y) <= 1 && Math.abs(a.height - partner.height) <= 1, selector + ' must match its row');
+      }
+    }
+    if (i === 1) {
+      const firstLeft = await leftRows[0].boundingBox(), firstRight = await rightRows[0].boundingBox();
+      assert(a.y >= firstLeft.y + firstLeft.height && b.y >= firstRight.y + firstRight.height);
+    }
+  }
+}
+
 (async () => {
   fs.mkdirSync(output, {recursive: true});
   const browser = await chromium.launch({headless: true, channel: 'msedge'});
@@ -49,6 +80,20 @@ const screenshot = (page, name) => page.screenshot({path: path.join(output, name
     await input('conversion').fill('40');
     await input('direct').fill('50');
     await draftPage.waitForFunction(() => document.querySelector('.forecast-workspace')._forecastComparison.scenarios.parameter.gross === 8000);
+    for (const selector of ['.forecast-progress-controls details','.forecast-allocation-details']) {
+      const disclosure = evidence.locator(selector);
+      await disclosure.locator(':scope > summary').click();
+      assert(await disclosure.locator('p').isVisible(), 'The active forecast explanation should open');
+      await checkParameterRows(evidence.locator('.forecast-evidence-controls'));
+      await disclosure.locator(':scope > summary').click();
+    }
+    await input('d1Gross').fill('500');
+    await draftPage.waitForFunction(() => document.querySelector('[data-forecast-d1-value]').textContent === '500');
+    await input('lock').fill('101');
+    await draftPage.waitForFunction(() => document.querySelector('[data-forecast-input="lock"]').getAttribute('aria-invalid') === 'true');
+    await input('lock').fill('77');
+    await draftPage.waitForFunction(() => document.querySelector('[data-forecast-input="lock"]').getAttribute('aria-invalid') === 'false');
+    for (const field of ['d1Gross', 'lock']) await input(field).locator('..').locator('.forecast-field-reset').click();
     await input('conversion').fill('25');
     await draftPage.waitForFunction(() => document.querySelector('.forecast-workspace')._forecastComparison.scenarios.parameter.gross === 5000);
     assert.equal(await draftPage.locator('.forecast-workspace').getAttribute('data-forecast-config'), sourceConfig);
@@ -222,13 +267,25 @@ const screenshot = (page, name) => page.screenshot({path: path.join(output, name
       const size = await page.evaluate(() => ({scroll: document.documentElement.scrollWidth, viewport: innerWidth}));
       assert(size.scroll <= size.viewport + 2, `${viewport.width}px: document must not overflow horizontally`);
       const controls = page.locator('#forecast-pane-evidence .forecast-evidence-controls');
-      const parameters = await controls.locator('[data-forecast-region="parameters"]').boundingBox();
-      const common = await controls.locator('[data-forecast-region="common"]').boundingBox();
-      if (viewport.width > 900) {
-        assert(Math.abs(parameters.y - common.y) <= 1);
-        assert(Math.abs(parameters.y + parameters.height - common.y - common.height) <= 1);
-      } else {
-        assert(common.y >= parameters.y + parameters.height);
+      const parameters = controls.locator('[data-forecast-region="parameters"]');
+      const common = controls.locator('[data-forecast-region="common"]');
+      await checkParameterRows(controls);
+      const disclosures = [parameters.locator('.forecast-progress-controls details'), common.locator('.forecast-d1-details'),
+        common.locator('.forecast-allocation-details'), common.locator('.forecast-weight-batch')];
+      for (const disclosure of disclosures) {
+        if (await disclosure.isVisible()) await disclosure.locator(':scope > summary').click();
+      }
+      await checkParameterRows(controls);
+      assert(await common.locator('[data-forecast-input="lock"]').isVisible());
+      for (const disclosure of disclosures) {
+        if (!await disclosure.isVisible()) continue;
+        const content = disclosure.locator(':scope > :last-child');
+        assert(await content.isVisible());
+        const section = await disclosure.boundingBox(), box = await content.boundingBox();
+        assert(box.y >= section.y && box.y + box.height <= section.y + section.height + 1);
+      }
+      for (const disclosure of disclosures) {
+        if (await disclosure.isVisible()) await disclosure.locator(':scope > summary').click();
       }
       const name = `evidence-${viewport.width}x${viewport.height}`;
       await screenshot(page, name); report.screenshots.push(name + '.png');

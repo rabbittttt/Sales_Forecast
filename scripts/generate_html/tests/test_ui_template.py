@@ -840,7 +840,7 @@ for(const length of [1,7,35,120]){
         self.assertLess(launch.index('data-forecast-decision-chart="parameter"'), launch.index('data-forecast-import-anchor="launch"'))
         self.assertLess(launch.index('data-forecast-region="curves"'), launch.index('data-forecast-region="parameters"'))
         self.assertLess(launch.index('data-forecast-region="parameters"'), launch.index('data-forecast-region="common"'))
-        self.assertLess(launch.index('data-forecast-allocation-note'), launch.index("renderBridgeControls('launch')"))
+        self.assertIn('data-forecast-allocation-note', script[script.index('function renderBridgeControls'):script.index('function renderStageCommonControls')])
         self.assertLess(launch.index('<section class="forecast-scale-check">'), launch.index("renderBridgeControls('launch')"))
 
     def test_bridge_controls_use_a_compact_parameter_layout(self):

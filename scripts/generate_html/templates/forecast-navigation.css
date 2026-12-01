@@ -650,7 +650,10 @@
 .forecast-workspace.forecast-studio [data-bridge-notice]:empty{display:none}
 .forecast-workspace.forecast-studio .forecast-evidence-groups{gap:12px}
 .forecast-workspace.forecast-studio .forecast-evidence-group{padding:0;border:0;border-radius:0;background:none}
-.forecast-workspace.forecast-studio .forecast-evidence-group-head{margin:0 0 8px;padding:0 0 6px;border-bottom:1px solid var(--line-strong);align-items:center;gap:10px}
+.forecast-workspace.forecast-studio .forecast-evidence-group-head{
+  margin:0 0 10px;padding:0 0 6px;align-items:center;gap:10px;
+  border-bottom:1px solid color-mix(in srgb,var(--line-strong) 80%,var(--ink));
+}
 .forecast-workspace.forecast-studio .forecast-evidence-group-head>div{display:flex;flex-direction:row-reverse;align-items:baseline;gap:12px}
 .forecast-workspace.forecast-studio .forecast-evidence-group-head h4{margin:0;font-size:14px;color:var(--ink);white-space:nowrap}
 .forecast-workspace.forecast-studio .forecast-evidence-group-head small{font-size:var(--type-note);color:var(--muted);line-height:1.5}
@@ -1091,6 +1094,60 @@
 }
 [data-launch-score-task] .forecast-candidate-heading {align-content:center}
 [data-launch-score-task] .score-ledger {align-self:start}
+
+/* Launch parameters share row boundaries when both panels fit beside one another. */
+#forecast-pane-evidence {container:launch-evidence / inline-size}
+#forecast-pane-evidence>.forecast-evidence-controls {grid-template-columns:minmax(0,1fr)}
+#forecast-pane-evidence .forecast-common-grid {align-items:stretch}
+#forecast-pane-evidence [data-bridge-stage="launch"] {
+  margin-top:8px; padding:0; border:0; align-items:stretch;
+}
+#forecast-pane-evidence :is(.forecast-assumptions,.forecast-d1-card,.forecast-common-lock,.forecast-calendar-group,.forecast-weight-group) {
+  min-width:0; padding:8px 10px; background:var(--page); border:0; border-radius:8px; box-shadow:none;
+}
+#forecast-pane-evidence :is(.forecast-control-grid h4,.forecast-common-grid h4,.forecast-calendar-group h5,.forecast-weight-group h5,.forecast-common-lock) {
+  font-size:13px; font-weight:650; color:var(--ink);
+}
+#forecast-pane-evidence .forecast-common-lock>:is(span:first-of-type,em) {font-weight:400;color:var(--muted)}
+#forecast-pane-evidence .forecast-bridge-fields input {font-size:13px;font-weight:600}
+#forecast-pane-evidence .forecast-allocation-footer {grid-column:1/-1; align-self:start}
+#forecast-pane-evidence .forecast-allocation-details {margin:0}
+#forecast-pane-evidence .forecast-parameter-details:has(>p[hidden]) {display:none}
+#forecast-pane-evidence .forecast-common-grid .forecast-d1-value {align-items:baseline}
+#forecast-pane-evidence :is(.forecast-calendar-group,.forecast-weight-group) {container:launch-fields / inline-size}
+#forecast-pane-evidence .forecast-bridge-fields input[type="number"] {min-height:34px;appearance:textfield;padding-inline:3px}
+#forecast-pane-evidence .forecast-bridge-fields input::-webkit-inner-spin-button {appearance:none}
+#forecast-pane-evidence .forecast-bridge-fields [data-bridge-day] {box-sizing:border-box;height:36px}
+@media (min-width:641px) {
+  #forecast-pane-evidence .forecast-calendar-group .forecast-field-control {gap:2px;padding-inline-end:2px}
+  #forecast-pane-evidence .forecast-calendar-group .forecast-field-reset {padding-inline:2px}
+}
+@container launch-fields (min-width:282px) {
+  #forecast-pane-evidence .forecast-calendar-group .forecast-bridge-fields {grid-template-columns:repeat(3,minmax(0,1fr))}
+  #forecast-pane-evidence .forecast-weight-group .forecast-bridge-fields {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #forecast-pane-evidence .forecast-bridge-fields label {grid-template-columns:minmax(0,1fr);gap:3px}
+}
+@media (max-width:640px) {
+  #forecast-pane-evidence .forecast-calendar-group .forecast-bridge-fields {grid-template-columns:minmax(0,1fr)}
+  #forecast-pane-evidence .forecast-calendar-group .forecast-bridge-fields label {grid-template-columns:minmax(6em,1fr) minmax(7em,1.6fr)}
+  #forecast-pane-evidence .forecast-bridge-fields [data-bridge-day] {min-height:44px}
+}
+@container launch-evidence (min-width:1020px) {
+  #forecast-pane-evidence>.forecast-evidence-controls {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #forecast-pane-evidence .forecast-evidence-controls>:is(.forecast-parameter-rail,.forecast-common-controls) {
+    display:grid; grid-row:span 4; grid-template-rows:subgrid; grid-template-columns:minmax(0,1fr); row-gap:8px;
+  }
+  #forecast-pane-evidence .forecast-common-controls {container-type:normal}
+  #forecast-pane-evidence :is(.forecast-rail-head,.forecast-common-controls>.forecast-block-head) {margin:0}
+  #forecast-pane-evidence .forecast-common-grid {grid-row:2}
+  #forecast-pane-evidence .forecast-control-grid {
+    grid-row:2 / span 2; grid-template-rows:subgrid; align-items:stretch;
+  }
+  #forecast-pane-evidence .forecast-suggestion {grid-column:1;grid-row:4;margin:0;align-self:start}
+  #forecast-pane-evidence [data-bridge-stage="launch"] {
+    grid-row:3 / span 2; grid-template-rows:subgrid; grid-template-columns:repeat(2,minmax(0,1fr)); margin:0;
+  }
+}
 
 /* Reserve at least 430px per candidate when two or four detailed cards share a row. */
 .forecast-studio .forecast-score-detail-table {container-type:inline-size}
