@@ -1132,7 +1132,20 @@
   }
   function showToast(message){const node=$("#toast");if(!node)return;node.textContent=message;node.classList.add("show");clearTimeout(showToast.timer);showToast.timer=setTimeout(()=>node.classList.remove("show"),4000)}
   function renderBridgeControls(stage){
-    return `<section class="forecast-day-allocation" data-bridge-stage="${stage}"><div class="forecast-calendar-heading"><h4>日历影响与逐日分配</h4><span>真实日衔接 · 差额渐进</span></div><div class="forecast-allocation-inputs">${[['workday','工作日',1],['weekend','周末',1.15],['holiday','节假日',1.3]].map(([key,label,value])=>`<label>${label}<input data-bridge-control="${key}" type="number" min="0.01" max="5" step="0.05" value="${value}"><small>倍</small></label>`).join('')}</div><label class="forecast-weights-field">逐日差额权重<input data-bridge-control="weights" type="text" placeholder="自动：0, 0.5, 1, 1, …"><small>默认前两天渐进，第3天起封顶</small></label><details class="forecast-parameter-details"><summary>如何应用这些参数</summary><p>调休按工作日，节假日不叠加周末。差额权重从首个待预测日开始，填写时须覆盖全部待预测日期，以逗号分隔；0表示优先保护该日。实际分配还乘当日基础量。留空使用系统默认。</p></details><p data-bridge-notice aria-live="polite"></p></section>`;
+    const factors=[['workday','工作日',1],['weekend','周末',1.15],['holiday','节假日',1.3]];
+    const calendarFields=factors.map(([key,label,value])=>
+      `<label>${label}<input data-bridge-control="${key}" type="number" min="0.01" max="5" step="0.05" value="${value}"><small>倍</small></label>`).join('');
+    const dayFields=window.ForecastMath.defaultBridgeWeights(2).map((value,index)=>
+      `<label>待预测第${index+1}天<input data-bridge-day="${index}" type="number" min="0" step="any" placeholder="${value}"></label>`).join('');
+    return `<section class="forecast-day-allocation" data-bridge-stage="${stage}">
+      <section class="forecast-calendar-group"><h5>日历倍率</h5><div class="forecast-bridge-fields">${calendarFields}</div></section>
+      <section class="forecast-weight-group"><h5>逐日差额权重</h5><div class="forecast-bridge-fields">${dayFields}</div>
+        <details class="forecast-weight-batch forecast-parameter-details"><summary>批量设置 <small data-bridge-tail>第3天起默认 1</small></summary>
+          <label class="forecast-weights-field">从首个待预测日起<input data-bridge-control="weights" type="text" placeholder="例：0, 0.8, 1.2"><small>后续未填日期沿用默认权重</small></label>
+        </details>
+      </section>
+      <p data-bridge-notice aria-live="polite"></p>
+    </section>`;
   }
   function renderStageCommonControls(stage){
     return `<section class="forecast-common-controls forecast-stage-common forecast-result-section" data-forecast-region="common"><div class="forecast-block-head"><div><small>日历影响与逐日分配</small><h4>公共参数</h4></div><span>修改后实时重算</span></div>${renderBridgeControls(stage)}</section>`;
@@ -1141,14 +1154,15 @@
     const panel=root.querySelector(`[data-bridge-stage="${stage}"]`),factors={workday:1,weekend:1.15,holiday:1.3};
     let error='';
     for(const key of Object.keys(factors)){const control=panel?.querySelector(`[data-bridge-control="${key}"]`);if(control){const value=Number(control.value);if(!control.value.trim()||!Number.isFinite(value)||value<=0||value>5)error='日历系数需为大于0且不超过5的数字';else factors[key]=value}}
-    const text=panel?.querySelector('[data-bridge-control="weights"]')?.value.trim()||'',weights=text?text.split(/[,，\s]+/).map(Number):window.ForecastMath.defaultBridgeWeights(count);
-    if(count>0&&text&&(weights.length!==count||!weights.every(value=>Number.isFinite(value)&&value>=0)))error=`请填写${count}个非负差额权重，对应全部待预测日期`;
-    return {factors,weights:count?weights:[],error,panel};
+    const input = panel?.querySelector('[data-bridge-control="weights"]');
+    const resolved = window.ForecastMath.resolveBridgeWeights(input?.value, count);
+    return {factors, weights:resolved.weights, error:error || resolved.error, panel};
   }
   function planBridge(root,calendarType,stage,{remaining,anchor=null,anchorDate='',anchorShape=1,dates=[],shapes=[]}){
     const settings=bridgeSettings(root,stage,dates.length),factor=date=>settings.factors[calendarType(date,0).type];
     const result=settings.error?{values:[],warnings:[],error:settings.error}:window.ForecastMath.anchoredAllocate({remaining,anchor,anchorFactor:anchorDate?factor(anchorDate):1,anchorShape,shapes,factors:dates.map(factor),weights:settings.weights});
-    const notice=settings.panel?.querySelector('[data-bridge-notice]');if(notice)notice.textContent=result.error||`${dates.length}个待预测日；权重${settings.weights.join(', ')}；${result.warnings.join('；')||'以前一完整真实日为基准，按渐进权重和基础量分配差额，合计保持不变'}。`;
+    const notice = settings.panel?.querySelector('[data-bridge-notice]');
+    if (notice) notice.textContent = result.error || [`${dates.length}个待预测日`, ...result.warnings].join('；');
     return result;
   }
   function bindForecastLifecycleNavigation(root){

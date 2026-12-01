@@ -19,8 +19,10 @@ const {chromium}=require(path.join(project,'.test_runtime/node_modules/playwrigh
     await page.locator('[data-forecast-tab="evidence"]').click();
     const pane=page.locator(`[data-forecast-stage-pane="${stage}"]`);
     assert(await pane.locator('[data-forecast-region="common"]').isVisible());
-    const weight=pane.locator('[data-bridge-control="weights"]');
-    assert(await weight.evaluate(input=>Math.abs(input.getBoundingClientRect().left-input.parentElement.getBoundingClientRect().left)<4),'weight input stays with its label');
+    const weights=pane.locator('.forecast-weight-group');
+    assert(await weights.locator('[data-bridge-day="0"]').isVisible());
+    assert(await weights.locator('[data-bridge-day="1"]').isVisible());
+    assert(!await weights.locator('[data-bridge-control="weights"]').isVisible());
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'no page overflow');
     await page.screenshot({path:path.join(out,`after-${stage}-${width}.png`)});
     console.log('PASS',stage,width,'evidence visible, no overflow');

@@ -212,6 +212,22 @@ class ForecastMathTests(unittest.TestCase):
         self.assertEqual(self.run_node("m.defaultBridgeWeights(2)"), [0, .5])
         self.assertEqual(self.run_node("m.defaultBridgeWeights(30)"), [0, .5] + [1] * 28)
 
+    def test_partial_bridge_weights_override_only_supplied_days(self):
+        cases = [
+            ('', [0, .5, 1, 1]),
+            ('2', [2, .5, 1, 1]),
+            ('0， 2', [0, 2, 1, 1]),
+            ('0.75 0.4, 0 2', [.75, .4, 0, 2]),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                result = self.run_node(f"m.resolveBridgeWeights({json.dumps(text)}, 4)")
+                self.assertEqual(result, {'weights': expected, 'error': ''})
+        for text in ['x', '-1', 'Infinity', '0,,1', '0,', ',1', '1,2,3,4,5']:
+            with self.subTest(text=text):
+                result = self.run_node(f"m.resolveBridgeWeights({json.dumps(text)}, 4)")
+                self.assertTrue(result['error'])
+
     def test_launch_direct_lock_uses_completed_days_and_same_window_rate(self):
         result = self.run_node("m.launchDirectLockBaseline({launchDate:'2026-09-01',endDate:'2026-09-03',today:'2026-09-03',rows:[{date:'2026-09-01',direct:40,gross:100,lock:80},{date:'2026-09-02',direct:60,gross:100,lock:80},{date:'2026-09-03',direct:999,gross:999,lock:999}]})")
         self.assertTrue(result['available'])

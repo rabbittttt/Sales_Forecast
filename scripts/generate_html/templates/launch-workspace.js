@@ -499,6 +499,39 @@
         if(feedback){feedback.dataset.state=saved?'success':'loading';feedback.querySelector('span').textContent=name+'已恢复'+(saved?' · 本机已保存':' · 保存失败');}
       };
     });
+    const weightEditors = [...root.querySelectorAll('[data-bridge-stage]')].map(panel => {
+      const batch = panel.querySelector('[data-bridge-control="weights"]');
+      const days = [...panel.querySelectorAll('[data-bridge-day]')];
+      const defaults = window.ForecastMath.defaultBridgeWeights(days.length);
+      const tokens = () => window.ForecastMath.bridgeWeightTokens(batch.value);
+      days.forEach((day, index) => {
+        day.oninput = () => {
+          if (day.validity.badInput) return;
+          const values = tokens();
+          // A change to day two alone preserves the system weight for day one.
+          while (values.length < index) values.push(String(defaults[values.length]));
+          if (!day.value && values.length <= index + 1) {
+            values.splice(index);
+            while (values.length && Number(values.at(-1)) === defaults[values.length - 1]) values.pop();
+          } else {
+            values[index] = day.value || String(defaults[index]);
+          }
+          batch.value = values.join(', ');
+          batch.dispatchEvent(new Event('input', {bubbles:true}));
+        };
+      });
+      return () => {
+        const values = tokens();
+        days.forEach((day, index) => {
+          const value = values[index] ?? '';
+          if (day.value !== value && !(document.activeElement === day && day.validity.badInput)) {
+            day.value = value && Number.isFinite(Number(value)) ? String(Number(value)) : '';
+          }
+        });
+        panel.querySelector('[data-bridge-tail]').textContent = values.length > 2
+          ? `已设置前 ${values.length} 天` : '第3天起默认 1';
+      };
+    });
     const resetControls=[...root.querySelectorAll('[data-forecast-input],[data-bridge-control],[data-small-input]')];
     resetControls.forEach((control,index)=>{
       const label=control.closest('label'),name=[...(label?.childNodes||[])].filter(node=>node.nodeType===Node.TEXT_NODE).map(node=>node.textContent.trim()).filter(Boolean).join(' ')||control.dataset.forecastInput||control.dataset.bridgeControl;
@@ -519,7 +552,10 @@
         if(feedback){feedback.dataset.state=saved?'success':'loading';feedback.querySelector('span').textContent=saved?'此项已恢复 · 本机已保存':'此项已恢复 · 保存失败';}
       };
     });
-    root._syncParameterResets=()=>resetControls.forEach(control=>{control.closest('.forecast-field-control').querySelector('button').disabled=control.readOnly||control.disabled});
+    root._syncParameterResets=()=>{
+      resetControls.forEach(control=>{control.closest('.forecast-field-control').querySelector('button').disabled=control.readOnly||control.disabled});
+      weightEditors.forEach(sync=>sync());
+    };
     root._syncParameterResets();
     (root._forecastToolbar || root).querySelector('[data-forecast-reset]').onclick=async()=>{
       if(!window.confirm('清除当前车型在本机保存的人工参数，恢复本次数据的系统参数？外部预测导入不会删除。'))return;

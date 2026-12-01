@@ -715,6 +715,26 @@
     return Array.from({length: Math.max(0, Math.floor(Number(count) || 0))}, (_, index) => index === 0 ? 0 : index === 1 ? .5 : 1);
   }
 
+  function bridgeWeightTokens(text) {
+    const input = String(text ?? '').trim();
+    return input ? input.split(/\s*[,，]\s*|\s+/) : [];
+  }
+
+  function resolveBridgeWeights(text, count) {
+    const weights = defaultBridgeWeights(count);
+    if (!weights.length) return {weights, error:''};
+    const tokens = bridgeWeightTokens(text);
+    const overrides = tokens.map(Number);
+    if (tokens.some(token => !token) || overrides.some(value => !Number.isFinite(value) || value < 0)) {
+      return {weights:[], error:'差额权重需填写非负数，多个值用逗号分隔'};
+    }
+    if (overrides.length > weights.length) {
+      return {weights:[], error:`当前只有${weights.length}个待预测日，请减少差额权重个数`};
+    }
+    overrides.forEach((value, index) => { weights[index] = value; });
+    return {weights, error:''};
+  }
+
   // Display only: adjacent-day change, with gaps and zero denominators left unknown.
   function dailySlope(values) {
     return values.map((value, index) => index > 0 && Number.isFinite(value) && value >= 0 && Number.isFinite(values[index - 1]) && values[index - 1] > 0 ? value / values[index - 1] - 1 : NaN);
@@ -1004,6 +1024,8 @@
     launchDirectObservations,
     recentSteadyBaseline,
     defaultBridgeWeights,
+    bridgeWeightTokens,
+    resolveBridgeWeights,
     dailySlope,
     smallDailyEvidence,
     anchoredAllocate,

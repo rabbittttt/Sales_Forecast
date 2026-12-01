@@ -46,7 +46,6 @@ url.search=new URLSearchParams({module:'sales_forecast',subject:'问界 M9 2026�
        check(stage+'滚动后参数栏仍在可视区内',await pane.locator('.forecast-controls-rail').evaluate(rail=>{const box=rail.getBoundingClientRect(),view=document.querySelector('#page').getBoundingClientRect();return box.top>=view.top&&box.bottom<=view.bottom+1}));
        await page.locator('#page').evaluate((node,value)=>node.scrollTop=value,scroll);
       }
-      check(stage+'差额权重输入占满参数栏可用宽度',await pane.locator('[data-bridge-control=weights]').evaluate(input=>input.getBoundingClientRect().width>=input.closest('[data-bridge-stage]').getBoundingClientRect().width-2));
       if(stage==='launch'){
        const source=pane.locator('.forecast-d1-details');await source.locator('summary').click();
        check('D1来源详情可展开',await source.locator('[data-forecast-d1-note]').isVisible());await source.locator('summary').click();
@@ -57,6 +56,7 @@ url.search=new URLSearchParams({module:'sales_forecast',subject:'问界 M9 2026�
      }
     }
     if(!before&&view==='evidence'){
+     check(stage+'逐日差额权重可按天调整',await pane.locator('.forecast-weight-group [data-bridge-day]').count()===2);
      check(stage+'参考卡包含主辅、权重及评分入口',await pane.locator('.forecast-ref-selects').count()>0&&await pane.locator('.forecast-ref-weights').count()>0&&await pane.locator('.forecast-ref-score-details summary').count()>0);
      check(stage+'参考曲线共用数值查看入口',await pane.locator('summary').filter({hasText:'查看图表数值'}).count()>0);
      const score=pane.locator('.forecast-ref-card > .forecast-ref-score-details').first();

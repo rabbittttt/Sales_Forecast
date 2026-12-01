@@ -113,6 +113,50 @@ async function checkLayout(page, frame, {singleCampaign}) {
       const tab = frame.locator('#forecastHeaderTools [data-forecast-tab="'+view+'"]');
       await tab.click();
       assert.equal(await tab.getAttribute('aria-selected'), 'true');
+      if (view === 'evidence') {
+        const common = frame.locator(`[data-bridge-stage="${stage}"]`);
+        const calendar = common.locator('.forecast-calendar-group');
+        const weights = common.locator('.forecast-weight-group');
+        const batch = weights.locator('[data-bridge-control="weights"]');
+        const first = weights.locator('[data-bridge-day="0"]');
+        const second = weights.locator('[data-bridge-day="1"]');
+        assert(await calendar.isVisible() && await weights.isVisible());
+        for (const width of [1440, 390]) {
+          await page.setViewportSize({width, height:900});
+          assert(await first.isVisible() && await second.isVisible());
+          assert(!await batch.isVisible());
+          assert(await common.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+        }
+        await page.setViewportSize({width:1440, height:900});
+        const disclosure = weights.locator('.forecast-weight-batch > summary');
+        await first.fill('0.25');
+        assert.equal(await batch.inputValue(), '0.25');
+        await disclosure.click();
+        await batch.fill('1,0.3,0.8');
+        await batch.dispatchEvent('change');
+        assert.equal(Number(await first.inputValue()), 1);
+        assert.equal(Number(await second.inputValue()), 0.3);
+        if (!singleCampaign && stage === 'launch') {
+          // Existing drafts store the entire sequence in the batch field.
+          await frame.waitForFunction(() => {
+            const stored = Object.values(localStorage);
+            return stored.some(text => text.includes('1,0.3,0.8'));
+          });
+          await page.reload();
+          await first.waitFor();
+          assert.equal(Number(await first.inputValue()), 1);
+          assert.equal(Number(await second.inputValue()), 0.3);
+          assert.equal(await batch.inputValue(), '1,0.3,0.8');
+          if (!await batch.isVisible()) await disclosure.click();
+        }
+        await first.fill('0.4');
+        assert.deepEqual((await batch.inputValue()).split(',').map(Number), [0.4,0.3,0.8]);
+        await batch.locator('..').locator('.forecast-field-reset').click();
+        assert.equal(await batch.inputValue(), '');
+        assert.equal(await first.inputValue(), '');
+        assert.equal(await second.inputValue(), '');
+        await disclosure.click();
+      }
       if (view === 'result') {
         for (const svg of await frame.locator('.forecast-result-chart-scroll svg:visible').all()) {
           const height = await svg.evaluate(el => el.getBoundingClientRect().height);
