@@ -1048,6 +1048,17 @@
   .forecast-scenario-head>span, .forecast-import-manager>summary
 ) {background:var(--forecast-table-head)}
 
+/* Within a launch task, share the tallest candidate heading across all card rows. */
+[data-launch-score-task] .forecast-score-detail-table tbody:has(.forecast-candidate-heading) {
+  grid-auto-rows:1fr auto;
+}
+.forecast-studio [data-launch-score-task] .forecast-score-detail-table tr:has(.forecast-candidate-heading),
+.forecast-studio [data-launch-score-task] .forecast-score-detail-table td:has(>.forecast-candidate-heading) {
+  display:grid; grid-row:span 2; grid-template-rows:subgrid; row-gap:0; align-self:stretch;
+}
+[data-launch-score-task] .forecast-candidate-heading {align-content:center}
+[data-launch-score-task] .score-ledger {align-self:start}
+
 /* Reserve at least 430px per candidate when two or four detailed cards share a row. */
 .forecast-studio .forecast-score-detail-table {container-type:inline-size}
 .forecast-studio .forecast-score-page .score-ledger-row,
