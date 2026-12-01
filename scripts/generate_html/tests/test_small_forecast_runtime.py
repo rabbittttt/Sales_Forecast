@@ -78,6 +78,7 @@ const root={querySelector:key=>key==='[data-small-order-workspace]'?workspace:no
 const lifecycleUnavailable=(task,item)=>task==='hourly'&&!((item.small_hourly_curve||[]).some(value=>Number.isFinite(value)&&value>0));
 const status={};
 const setForecastStageSummary=(root,id,label,text)=>{status[id]={label,text}};
+const scoreCandidateLimit=4;
 const esc=String,fmt=String,renderLifecycleBars=()=>'',renderLifecycleLineChart=()=>'',renderLifecycleScorePage=()=>'';
 const rebasedForecastCompletion=()=>({value:.5}),rebasedForecastCompletionCurve=()=>[.25,.5,.75,1];
 const observedDailyPrefix=values=>values,extendForecastCurve=values=>values;
