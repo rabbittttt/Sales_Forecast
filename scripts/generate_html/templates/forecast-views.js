@@ -79,14 +79,13 @@
       </section>
       <section id="small-forecast-pane-evidence" aria-labelledby="forecast-tab-evidence" class="forecast-lifecycle-subpane${state.forecastView==='evidence'?' active':''}" role="tabpanel" data-lifecycle-subpane="small-evidence">
         <aside class="forecast-evidence-controls" data-forecast-region="controls" aria-label="预测参数">
-          <p class="forecast-progress-source forecast-evidence-source" data-small-source>正在检查小订窗口和历史曲线。</p>
           ${renderStageCommonControls('small')}
         </aside>
         <div class="forecast-evidence-groups">
           ${renderForecastEvidenceGroup('终局预测参考','累计完成度用于日进度反推；D1分时用于首日滚动预测',progress+hourly,2)}
           ${renderForecastEvidenceGroup('逐日分配与走势对照','到天曲线参与分配，斜率仅作展示',daily+slope,2)}
         </div>
-        <details class="forecast-method"><summary>查看小订预测逻辑与回退规则</summary><ol>${(data.small_order_rules||[]).map(item=>`<li>${esc(item)}</li>`).join('')}</ol></details>
+        <details class="forecast-method"><summary>查看小订预测逻辑与回退规则</summary><p class="forecast-progress-source forecast-evidence-source" data-small-source>正在检查小订窗口和历史曲线。</p><ol>${(data.small_order_rules||[]).map(item=>`<li>${esc(item)}</li>`).join('')}</ol></details>
       </section>
       <section id="small-forecast-pane-score" aria-labelledby="forecast-tab-score" class="forecast-lifecycle-subpane${state.forecastView==='score'?' active':''}" role="tabpanel" data-lifecycle-subpane="small-score"><div data-small-score></div></section>
     </div>`;

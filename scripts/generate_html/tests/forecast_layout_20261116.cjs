@@ -221,6 +221,15 @@ const screenshot = (page, name) => page.screenshot({path: path.join(output, name
       assert(await page.locator('#forecast-pane-evidence').evaluate(pane => pane.firstElementChild?.matches('[data-forecast-region="controls"]')));
       const size = await page.evaluate(() => ({scroll: document.documentElement.scrollWidth, viewport: innerWidth}));
       assert(size.scroll <= size.viewport + 2, `${viewport.width}px: document must not overflow horizontally`);
+      const controls = page.locator('#forecast-pane-evidence .forecast-evidence-controls');
+      const parameters = await controls.locator('[data-forecast-region="parameters"]').boundingBox();
+      const common = await controls.locator('[data-forecast-region="common"]').boundingBox();
+      if (viewport.width > 900) {
+        assert(Math.abs(parameters.y - common.y) <= 1);
+        assert(Math.abs(parameters.y + parameters.height - common.y - common.height) <= 1);
+      } else {
+        assert(common.y >= parameters.y + parameters.height);
+      }
       const name = `evidence-${viewport.width}x${viewport.height}`;
       await screenshot(page, name); report.screenshots.push(name + '.png');
     }

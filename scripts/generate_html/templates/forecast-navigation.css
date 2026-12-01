@@ -754,6 +754,7 @@
 .forecast-workspace.forecast-studio .forecast-import-manager[open]>summary{background:var(--primary-soft)}
 /* Shared compact parameter fields: manual values and calendar controls use one treatment. */
 .forecast-workspace.forecast-studio .forecast-evidence-controls{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+.forecast-workspace.forecast-studio [data-forecast-stage-pane="launch"] .forecast-evidence-controls{align-items:stretch}
 .forecast-workspace.forecast-studio .forecast-evidence-controls>.forecast-common-controls{grid-column:auto}
 .forecast-workspace.forecast-studio .forecast-small-order .forecast-evidence-controls,
 .forecast-workspace.forecast-studio .forecast-steady .forecast-evidence-controls{grid-template-columns:minmax(0,1fr)}
@@ -967,6 +968,8 @@
 }
 .forecast-studio .forecast-score-detail-table .score-ledger {margin:4px 5px}
 .forecast-studio .forecast-score-page .forecast-score-detail-table tbody {gap:10px; align-items:start}
+.forecast-score-methodology .forecast-score-formula:has(>h4){justify-content:flex-start}
+.forecast-score-methodology .forecast-score-formula>h4{margin:0 4px 0 0;font-size:var(--type-note)}
 .forecast-studio .score-ledger-comparison summary {color:var(--score-accent); cursor:pointer}
 .forecast-studio .forecast-score-page :focus-visible {outline:2px solid var(--score-accent); outline-offset:-2px}
 .score-ledger {margin-top:6px; font-size:13px; font-variant-numeric:tabular-nums}

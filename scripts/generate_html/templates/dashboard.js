@@ -1227,10 +1227,6 @@
           }
         }
       }
-      if(pages.length>1){
-        const heading=page.querySelector('.forecast-score-detail h4');
-        if(heading)methodology.append(heading.cloneNode(true));
-      }
       for(const block of page.querySelectorAll('.forecast-score-rules,.forecast-score-rule-box,.forecast-score-formula,[data-score-explanation]'))methodology.append(block);
     }
     pages[0].prepend(methodology);
@@ -1253,7 +1249,7 @@
       : esc(comparisons[0] || '缺少可比数据');
     return `<div class="score-ledger-row" role="row"><b role="rowheader">${esc(label)}</b><div role="cell" class="score-ledger-comparison">${evidence}</div><span role="cell">${part ? Math.round(part.value*100)+'%' : '—'}</span><span role="cell">${part ? (part.value*100).toFixed(1) : '—'}</span><span role="cell">${part ? contribution.toFixed(1) : '—'}</span></div>`;
   }
-  function lifecycleScoreMarkup({title,referenceScope='',orderLabel='按有效总分降序',description,rules,rows,selected,empty,minimumEvidence=3,weighted=false}){
+  function lifecycleScoreMarkup({title,ruleLabel='',referenceScope='',orderLabel='按有效总分降序',description,rules,rows,selected,empty,minimumEvidence=3,weighted=false}){
     const scoreBar=(score,label)=>`<div class="forecast-score-bar" role="progressbar" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(score*100)}"><i style="width:${Math.max(0,Math.min(score,1))*100}%"></i><b>${Math.round(score*100)}分</b></div>`;
     const ruleRows=rules.map(rule=>`<tr><td><b>${esc(rule.label)}</b></td><td>${weighted?Math.round((rule.weight||0)*100)+'%':'等权'}</td><td>${esc(rule.rule)}</td><td>${esc(rule.missing||'任一侧缺失时不参与，并按剩余有效项重新平均')}</td></tr>`).join('');
     const detailRows=rows.map((row,index)=>{const partMap=new Map(row.parts.map(part=>[part.key,part])),effective=row.parts.length,totalWeight=row.parts.reduce((sum,part)=>sum+(weighted?(part.weight||0):1),0),itemKey=row.item.event_id||row.item.model,selectedRole=itemKey===selected[0]?'主参考':itemKey===selected[1]?'辅助参考':'',role=selectedRole?(row.eligible===false?`${selectedRole}·人工`:selectedRole):(row.eligible===false?'证据不足':'候选'),parts=rules.map(rule=>{
@@ -1261,7 +1257,7 @@
       const contribution=part?part.value*(weighted?part.weight:1)/Math.max(totalWeight,.001)*100:0;
       return renderScorePart(rule.label,part,contribution);
     }).join('');return `<tr><td>${index+1}</td><td><b>${esc(row.item.model)}</b><em class="forecast-score-status ${role==='候选'?'':'selected'}">${role}</em>${row.meta?`<small>${esc(row.meta)}</small>`:''}</td><td>${scoreBar(row.score,`${row.item.model}有效总分`)}</td><td>${effective}/${rules.length}项</td><td>${renderScoreLedger(parts)}</td></tr>`}).join('');
-    const markup=`<div class="forecast-score-page"><div class="forecast-score-formula"><span>${weighted?'有效相似度 × 对应权重之和':'有效单项相似度之和'}</span><i>÷</i><span>${weighted?'有效权重之和':'有效项数'}</span><strong>= 有效总分</strong></div><p data-score-explanation>${esc(description)} 自动推荐至少需 ${minimumEvidence} 项有效证据，证据不足的车型仍可人工选择。</p><section class="forecast-score-detail"><div class="forecast-score-section-head"><div><h4>${esc(title)}</h4>${referenceScope?`<p class="forecast-score-scope">${esc(referenceScope)}</p>`:''}</div><span>TOP ${scoreCandidateLimit} · ${esc(orderLabel)}</span></div><div class="forecast-score-rule-box"><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div></div><div class="forecast-score-table forecast-score-detail-table"><table><thead><tr><th>排名</th><th>候选车型</th><th>有效总分</th><th>有效项</th><th>实际对比与得分贡献</th></tr></thead><tbody>${detailRows||`<tr><td colspan="5">${esc(empty)}</td></tr>`}</tbody></table></div></section></div>`;
+    const markup=`<div class="forecast-score-page"><div class="forecast-score-formula">${ruleLabel ? `<h4>${esc(ruleLabel)}</h4>` : ''}<span>${weighted?'有效相似度 × 对应权重之和':'有效单项相似度之和'}</span><i>÷</i><span>${weighted?'有效权重之和':'有效项数'}</span><strong>= 有效总分</strong></div><p data-score-explanation>${esc(description)} 自动推荐至少需 ${minimumEvidence} 项有效证据，证据不足的车型仍可人工选择。</p><section class="forecast-score-detail"><div class="forecast-score-section-head"><div><h4>${esc(title)}</h4>${referenceScope?`<p class="forecast-score-scope">${esc(referenceScope)}</p>`:''}</div><span>TOP ${scoreCandidateLimit} · ${esc(orderLabel)}</span></div><div class="forecast-score-rule-box"><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div></div><div class="forecast-score-table forecast-score-detail-table"><table><thead><tr><th>排名</th><th>候选车型</th><th>有效总分</th><th>有效项</th><th>实际对比与得分贡献</th></tr></thead><tbody>${detailRows||`<tr><td colspan="5">${esc(empty)}</td></tr>`}</tbody></table></div></section></div>`;
     return markup;
   }
   const observedDailyPrefix=values=>{const gap=values.findIndex(value=>value===null||value===undefined||value===''||!Number.isFinite(Number(value))||Number(value)<0);return gap<0?values:values.slice(0,gap)};

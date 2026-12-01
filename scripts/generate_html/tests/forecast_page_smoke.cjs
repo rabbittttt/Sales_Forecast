@@ -159,8 +159,9 @@ async function checkLayout(page, frame, {singleCampaign}) {
           assert.equal(scopes.length, 2);
           for (const ref of ['小订累计完成度','小订到天基础曲线','每日斜率（仅展示）']) assert(scopes[0].includes(ref));
           assert(scopes[1].includes('D1 小订分时预测'));
-          assert.deepEqual(await methodology.locator('h4').allTextContents(),
-            await scores.locator('.forecast-score-detail h4').allTextContents());
+          assert.deepEqual(await methodology.locator('.forecast-score-formula > h4').allTextContents(), ['小订逐日','D1 分时']);
+          assert.equal(await methodology.locator(':scope > h4').count(), 0);
+          assert.equal(await frame.locator('#small-forecast-pane-evidence .forecast-evidence-controls [data-small-source]').count(), 0);
         }
       }
     }
