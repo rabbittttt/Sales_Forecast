@@ -765,11 +765,11 @@ const dates=['2026-12-31','2027-01-02'];
 const external=renderLifecycleLineChart({series:[{label:'外部预测',values:[10,20]}],labels:dates,
  stageStart:'2026-12-30',compact:true,unit:'number'});
 const tickPairs=svg=>[...svg.matchAll(/<text x="([^"]+)" y="295"[^>]*>([^<]+)<\/text><text x="\1" y="310"[^>]*>([^<]+)<\/text>/g)].map(match=>match.slice(2,4));
-assert.deepEqual(tickPairs(external),[['2026-12-31','D2'],['2027-01-02','D4']]);
+assert.deepEqual(tickPairs(external),[['12-31','D2'],['01-02','D4']]);
 const weekly=renderForecastQuantityChart([{date:'2026-12-31',endDate:'2027-01-03',stageDays:'D1～D4',lock:0}],{valueKey:'lock'});
-assert.deepEqual(tickPairs(weekly),[['2026-12-31～2027-01-03','D1～D4']]);
+assert.deepEqual(tickPairs(weekly),[['12-31～01-03','D1～D4']]);
 for(const length of [1,7,35,120]){
- const rows=Array.from({length},(_,i)=>({label:'D'+(i+1),date:'2026-10-'+String(i+1).padStart(2,'0'),value:i===2?null:i===0?0:123456+i,actual:i<4,small_conversion:.2,direct_share:.3}));
+ const rows=Array.from({length},(_,i)=>({label:'D'+(i+1),date:new Date(Date.UTC(2026,9,i+1)).toISOString().slice(0,10),value:i===2?null:i===0?0:123456+i,actual:i<4,small_conversion:.2,direct_share:.3}));
  const before=JSON.stringify(rows),known=rows.filter(row=>Number.isFinite(row.value));
  for(const launch of [false,true]){
   const html=renderForecastQuantityChart(rows,{valueKey:'value',launch}),box=html.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/),labels=[...html.matchAll(/<text data-forecast-quantity-label[^>]*>(.*?)<\/text>/g)];

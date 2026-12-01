@@ -1074,9 +1074,7 @@
     if(!rows.length)return '<div class="empty-image">暂无可绘制数据</div>';
     const known=value=>typeof value==='number'&&Number.isFinite(value),values=rows.map(row=>row[valueKey]),showDaily=launch&&valueKey!=='daily_gross';
     const label=row=>String(row[labelKey]||row.date||'');
-    const year=rows[0].date?.slice(0,4);
-    const sameYear=year&&rows.every(row=>row.date?.startsWith(year+'-')&&(!row.endDate||row.endDate.startsWith(year+'-')));
-    const formatDate=date=>date?(sameYear?date.slice(5):date):'—';
+    const formatDate=date=>String(date||'—').replace(/^\d{4}-(?=\d{2}-\d{2}$)/,'');
     const dates=rows.map(row=>row.endDate&&row.endDate!==row.date?`${formatDate(row.date)}～${formatDate(row.endDate)}`:formatDate(row.date));
     const periods=rows.map(row=>row.stageDays??String(row[labelKey]||'').split('（')[0]);
     const spacing=Math.max(30,...dates.map(date=>date.length*6+8),...periods.map(period=>period.length*6+6),...values.filter(known).map(value=>fmt(value).length*6.5+8));
@@ -1167,8 +1165,7 @@
     const heading=title||note?`<div class="forecast-task-chart-title"><strong>${esc(title)}</strong>${note?`<details class="forecast-chart-notes"><summary>${note.includes('拉伸')?'周期对齐与拉伸说明':'口径与曲线说明'}</summary><p>${esc(note)}</p></details>`:''}</div>`:'';
     const usable=series.filter(item=>(item.values||[]).some(Number.isFinite));if(!usable.length||!labels.length)return `${heading}<div class="empty-image">${esc(empty)}</div>`;
     const format=value=>unit==='rate'?`${(value*100).toFixed(ratePrecision??(value<.1?1:0))}%`:Math.round(value).toLocaleString('zh-CN')+(lifecycle?'单':'');
-    const sameYear=compact&&labels.every(date=>/^\d{4}-\d{2}-\d{2}$/.test(date)&&date.slice(0,4)===labels[0].slice(0,4));
-    const axisLabels=sameYear?labels.map(date=>date.slice(5)):labels;
+    const axisLabels=labels.map(label=>String(label??'').replace(/^\d{4}-(?=\d{2}-\d{2}$)/,''));
     const finiteValues=usable.flatMap(item=>item.values.filter(Number.isFinite));
     const spacing=compact?Math.max(32,...axisLabels.map(label=>String(label).length*5.5+6),...finiteValues.map(value=>format(value).length*6.5+10)):0;
     const maxPoints=Math.max(labels.length,...usable.map(item=>item.values.length),1),left=compact?60:48,right=compact?32:20,inset=compact?spacing/2+4:0,W=compact?(maxPoints-1)*spacing+left+right+2*inset:920,H=compact?320:245,top=30,bottom=42,plotW=W-left-right,plotH=H-top-bottom,rawMax=Math.max(...finiteValues,1),yMax=Number.isFinite(rangeMax)&&rangeMax>0?rangeMax:unit==='rate'?Math.max(rawMax,1):rawMax*1.12,yMin=slope?Math.min(...finiteValues,0):0;
