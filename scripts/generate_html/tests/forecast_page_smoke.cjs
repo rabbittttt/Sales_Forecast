@@ -123,9 +123,9 @@ async function checkLayout(page, frame, {singleCampaign}) {
         const scores = frame.locator('.forecast-score-page:visible');
         await scores.first().waitFor();
         for (const score of await scores.all()) {
-          assert.equal(await score.locator('.forecast-score-hero').count(), 0);
+          assert.equal(await score.locator('.forecast-score-summary,.forecast-score-hero').count(), 0);
           assert(await score.locator(':scope > :first-child').evaluate(el =>
-            el.matches('.forecast-score-methodology,.forecast-score-summary,.forecast-score-detail')));
+            el.matches('.forecast-score-methodology,.forecast-score-detail')));
         }
         assert.equal(await scores.locator('.forecast-score-methodology').count(), 1);
         const methodology = scores.first().locator(':scope > section.forecast-score-methodology:first-child');
@@ -153,6 +153,11 @@ async function checkLayout(page, frame, {singleCampaign}) {
             assert(bounds.x >= 0 && bounds.x + bounds.width <= width + 1);
           }
           await page.setViewportSize({width:1440, height:900});
+        }
+        if (stage === 'launch') {
+          const tasks = await scores.locator('[data-launch-score-task]').all();
+          assert(tasks.length > 1);
+          for (const task of tasks) assert(await task.locator('.forecast-score-detail-table').isVisible());
         }
         if (stage === 'small') {
           const scopes = await scores.locator('.forecast-score-scope').allTextContents();

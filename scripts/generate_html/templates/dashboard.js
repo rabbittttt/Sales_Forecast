@@ -1196,35 +1196,24 @@
     const title=document.createElement('h3');title.textContent='评分规则与缺失处理';methodology.append(title);
     for(const page of pages){
       page.dataset.compactScore='true';
-      for(const table of page.querySelectorAll('.forecast-score-detail-table table,.forecast-score-summary-table table')){
+      for(const table of page.querySelectorAll('.forecast-score-detail-table table')){
         const headings=[...table.querySelectorAll('thead th')].map(th=>th.textContent);
         for(const row of table.querySelectorAll('tbody tr')){
           [...row.cells].forEach((cell,i)=>cell.dataset.label=headings[i]||'');
           if(row.cells.length<5)continue;
-          if (table.closest('.forecast-score-detail-table')) {
-            const cell = row.cells[4];
-            const heading = document.createElement('div');
-            heading.className = 'forecast-candidate-heading';
-            for (const field of [...row.cells].slice(0, 4)) {
-              const item = document.createElement('span');
-              item.className = 'forecast-candidate-field';
-              if (heading.childElementCount >= 2) item.append(field.dataset.label + ' ');
-              item.append(...field.childNodes);
-              heading.append(item);
-              field.remove();
-            }
-            cell.colSpan = 5;
-            cell.prepend(heading);
-          } else {
-            const cell = row.cells[3];
-            const details = document.createElement('details');
-            details.className = 'forecast-score-row-details';
-            const summary = document.createElement('summary');
-            summary.textContent = '查看得分原因';
-            summary.setAttribute('aria-label', summary.textContent + '：' + row.cells[1].textContent);
-            details.append(summary, ...cell.childNodes);
-            cell.append(details);
+          const cell = row.cells[4];
+          const heading = document.createElement('div');
+          heading.className = 'forecast-candidate-heading';
+          for (const field of [...row.cells].slice(0, 4)) {
+            const item = document.createElement('span');
+            item.className = 'forecast-candidate-field';
+            if (heading.childElementCount >= 2) item.append(field.dataset.label + ' ');
+            item.append(...field.childNodes);
+            heading.append(item);
+            field.remove();
           }
+          cell.colSpan = 5;
+          cell.prepend(heading);
         }
       }
       for(const block of page.querySelectorAll('.forecast-score-rules,.forecast-score-rule-box,.forecast-score-formula,[data-score-explanation]'))methodology.append(block);

@@ -940,7 +940,7 @@
   --score-line:#e4e5e8; --score-wash:#f5f5f6;
   color:var(--score-ink); background:var(--score-wash); padding:clamp(6px,1vw,14px); gap:12px;
 }
-.forecast-workspace.forecast-studio .forecast-score-page :is(.forecast-score-methodology,.forecast-score-summary,.forecast-score-detail) {
+.forecast-workspace.forecast-studio .forecast-score-page :is(.forecast-score-methodology,.forecast-score-detail) {
   background:white; border:1px solid var(--score-line); border-radius:14px; padding:12px 14px;
   box-shadow:0 1px 3px rgb(0 0 0 / 3%);
 }
@@ -960,9 +960,6 @@
 .forecast-studio .forecast-score-page .forecast-score-bar i {display:none}
 .forecast-studio .forecast-score-page .forecast-score-bar b {padding:0; color:var(--score-accent)!important; font-variant-numeric:tabular-nums}
 .forecast-studio .forecast-score-page .forecast-score-rule-table td:nth-child(2) {color:var(--score-ink)}
-.forecast-studio .forecast-score-page .forecast-score-summary-table summary {
-  background:transparent; border:0; color:var(--score-accent); padding-inline:0;
-}
 .forecast-studio .forecast-score-detail-table .forecast-candidate-field:first-child {
   color:var(--score-muted); font-size:12px; font-weight:400; font-variant-numeric:tabular-nums;
 }

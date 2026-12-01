@@ -59,9 +59,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(project,'.test
       const details=page.locator('.forecast-score-detail-table:visible .forecast-candidate-heading');
       assert(await details.count()>0,'At least one scoring task must contain comparable candidates');
       assert.equal(await page.locator('.forecast-score-detail-table:visible .forecast-candidate-heading + .score-ledger:visible').count(),await details.count());
-      const reasons=page.locator('.forecast-score-summary-table:visible .forecast-score-row-details');
-      if(stage==='launch')assert(await reasons.count()>0);
-      assert(await reasons.evaluateAll(nodes=>nodes.every(node=>!node.open)),`${stage}/${width}: summary reasons stay collapsed`);
+      assert.equal(await page.locator('.forecast-score-summary').count(),0);
       assert(await page.locator('.forecast-score-methodology:visible').count()>0);
      }
      if(view==='evidence'){
