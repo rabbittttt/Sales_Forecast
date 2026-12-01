@@ -121,11 +121,18 @@ async function checkLayout(page, frame, {singleCampaign}) {
         const first = weights.locator('[data-bridge-day="0"]');
         const second = weights.locator('[data-bridge-day="1"]');
         assert(await calendar.isVisible() && await weights.isVisible());
-        for (const width of [1440, 390]) {
+        for (const width of [1440, 1200, 390]) {
           await page.setViewportSize({width, height:900});
           assert(await first.isVisible() && await second.isVisible());
           assert(!await batch.isVisible());
           assert(await common.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+          const a = await calendar.boundingBox();
+          const b = await weights.boundingBox();
+          if (width >= 1200) {
+            assert(Math.abs(a.y - b.y) <= 1 && b.x >= a.x + a.width, stage + ': groups should fit side by side');
+          } else {
+            assert(b.y >= a.y + a.height, stage + ': narrow groups should stack');
+          }
         }
         await page.setViewportSize({width:1440, height:900});
         const disclosure = weights.locator('.forecast-weight-batch > summary');

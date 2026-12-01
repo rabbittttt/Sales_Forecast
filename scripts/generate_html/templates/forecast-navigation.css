@@ -799,11 +799,29 @@
 .forecast-studio .forecast-weights-field {display:grid; gap:4px; margin-top:6px}
 .forecast-studio .forecast-weights-field>small {position:static;color:var(--muted);line-height:1.5}
 .forecast-studio [data-bridge-notice]:empty {display:none}
-@container (min-width:680px) {
+@container (min-width:470px) {
   .forecast-workspace.forecast-studio .forecast-common-controls .forecast-day-allocation[data-bridge-stage] {
     grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;
   }
   .forecast-studio [data-bridge-notice] {grid-column:1/-1}
+}
+/* Short lifecycle forms keep their groups distinct without three stacked input rows. */
+@container (min-width:740px) {
+  .forecast-studio .forecast-stage-common :is(.forecast-calendar-group,.forecast-weight-group) {
+    padding:4px 10px; border:0; border-radius:0;
+  }
+  .forecast-studio .forecast-stage-common .forecast-weight-group {border-inline-start:1px solid var(--line)}
+  .forecast-stage-common .forecast-bridge-fields {grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .forecast-stage-common .forecast-weight-group .forecast-bridge-fields {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .forecast-studio .forecast-stage-common .forecast-bridge-fields label {grid-template-columns:minmax(0,1fr);gap:3px}
+}
+@container (max-width:469px) {
+  .forecast-studio .forecast-stage-common :is(.forecast-calendar-group,.forecast-weight-group) {
+    padding:4px 0; border:0; border-radius:0;
+  }
+  .forecast-studio .forecast-stage-common .forecast-weight-group {padding-top:8px;border-top:1px solid var(--line)}
+  .forecast-stage-common .forecast-weight-group .forecast-bridge-fields {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .forecast-studio .forecast-stage-common .forecast-weight-group label {grid-template-columns:minmax(0,1fr);gap:3px}
 }
 .forecast-workspace.forecast-studio [data-bridge-stage]>.forecast-parameter-details{margin:0}
 .forecast-workspace.forecast-studio .forecast-field-control{display:flex;align-items:center;gap:4px;min-width:0;width:100%;padding-right:3px;border:1px solid var(--line-strong);border-radius:7px;background:#fff;box-sizing:border-box}
