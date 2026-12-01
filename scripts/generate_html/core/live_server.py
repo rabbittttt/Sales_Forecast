@@ -17,6 +17,7 @@ import time
 from typing import Callable
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from core.release import calculation_revision
 from core.live_versions import previous_published_page
 from core.external_imports import ImportConflict, ImportStore, valid_text
 from core.config import SUMMARY_REUSE_UNAVAILABLE, load_config
@@ -36,6 +37,7 @@ CLIENT_PATH = Path(__file__).resolve().parents[1] / "templates" / "forecast-live
 class InputSnapshot:
     day: str
     files: tuple[tuple[str, int, int], ...]
+    calculation: str = ""
 
 
 def scan_inputs(input_dir: Path, project_root: Path = PROJECT_ROOT) -> InputSnapshot:
@@ -73,7 +75,7 @@ def scan_inputs(input_dir: Path, project_root: Path = PROJECT_ROOT) -> InputSnap
     facts = [("config.json", len(settings), int.from_bytes(hashlib.sha256(settings).digest(), "big"))]
     facts.extend((str(path), *workbooks[path]) for path in sorted(workbooks))
     return InputSnapshot(str(config.get("forecast_as_of_date") or date.today().isoformat()),
-                         tuple(facts))
+                         tuple(facts), calculation_revision(PROJECT_ROOT))
 
 
 def _input_changes(old: InputSnapshot, new: InputSnapshot) -> tuple[str, bool]:
@@ -82,6 +84,8 @@ def _input_changes(old: InputSnapshot, new: InputSnapshot) -> tuple[str, bool]:
     after = {name: (size, stamp) for name, size, stamp in new.files}
     changed = {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
     reasons = []
+    if old.calculation != new.calculation:
+        reasons.append("后台计算代码变化")
     if old.day != new.day:
         reasons.append(f"业务日期由 {old.day} 变为 {new.day}")
     if any(Path(name).name == "config.json" for name in changed):
@@ -95,7 +99,8 @@ def _input_changes(old: InputSnapshot, new: InputSnapshot) -> tuple[str, bool]:
         public_types = [kind for kind in categories if any(kind in name for name in workbooks)]
         details = "（" + "、".join(public_types) + "）" if public_types else ""
         reasons.append(f"{len(workbooks)} 份输入工作簿变化{details}")
-    config_only = bool(changed) and old.day == new.day and all(Path(name).name == "config.json" for name in changed)
+    config_only = (bool(changed) and old.day == new.day and old.calculation == new.calculation
+                   and all(Path(name).name == "config.json" for name in changed))
     return "；".join(reasons), config_only
 
 
@@ -172,7 +177,8 @@ class LiveMonitor:
             if saved.get("schema_version") != 1 or saved.get("revision") != self.page()[1]:
                 return False
             source = saved["snapshot"]
-            snapshot = InputSnapshot(source["day"], tuple(tuple(row) for row in source["files"]))
+            snapshot = InputSnapshot(source["day"], tuple(tuple(row) for row in source["files"]),
+                                     source.get("calculation", ""))
             if not isinstance(snapshot.day, str) or not all(
                 len(row) == 3 and isinstance(row[0], str) and isinstance(row[1], int) and isinstance(row[2], int)
                 for row in snapshot.files

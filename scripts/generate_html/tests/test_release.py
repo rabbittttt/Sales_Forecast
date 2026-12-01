@@ -11,7 +11,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from core.data_paths import PROJECT_ROOT, project_output_directory, dynamic_output_directory
-from core.release import build_release, page_revision, runtime_revision
+from core.release import build_release, calculation_revision, page_revision, runtime_revision
 
 
 class ReleaseTests(TestCase):
@@ -70,10 +70,14 @@ class ReleaseTests(TestCase):
             self.assertNotEqual(page_registered, page)
             (root / "modules/unregistered_fixture.py").write_text("x = 2", encoding="utf-8")
             self.assertNotEqual(page_revision(payload), page_registered)
+            calculation = calculation_revision(payload)
             before_css = page_revision(payload)
             css = root / "templates/dashboard.css"
             css.write_bytes(css.read_bytes() + b"\n/* header change */")
             self.assertNotEqual(page_revision(payload), before_css)
+            self.assertEqual(calculation_revision(payload), calculation)
+            registry.write_bytes(registry.read_bytes() + b"\n# changed calculator")
+            self.assertNotEqual(calculation_revision(payload), calculation)
             for name in ("forecast-navigation.css", "launch-workspace.js"):
                 with self.subTest(section=name):
                     before = page_revision(payload)

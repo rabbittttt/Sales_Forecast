@@ -394,6 +394,19 @@ class LiveMonitorTests(TestCase):
                 self.assertEqual(body, b"<html>changed</html>")
                 self.assertNotEqual(revision, original[1])
 
+    def test_calculation_update_alone_waits_for_stability(self):
+        page = self.publish_initial()
+        self.current = dataclasses.replace(self.current, calculation="new-rule")
+        self.tick_after(300)
+        self.assertIn("后台计算代码变化", self.monitor.status()["refresh_reason"])
+        self.tick_after(59)
+        self.assertEqual(self.monitor.page(), page)
+        self.assertEqual(self.build.call_count, 1)
+        self.tick_after(1)
+        self.assertEqual(self.build.call_count, 2)
+        self.tick_after(300)
+        self.assertEqual(self.build.call_count, 2)
+
     def test_calendar_day_change_rebuilds_without_file_changes(self):
         old = self.publish_initial()
         self.current = snapshot(day="2026-11-12")

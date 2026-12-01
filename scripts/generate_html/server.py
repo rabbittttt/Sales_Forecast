@@ -144,7 +144,8 @@ def main() -> int:
         worker = threading.Thread(target=monitor.run, args=(stop, lambda: prune_published_versions(live_dir)),
                                   name="forecast-monitor", daemon=True)
         worker.start()
-        LOGGER.info("动态销量预测：%s；每 300 秒扫描，连续稳定 60 秒后更新；Ctrl+C 退出", url)
+        LOGGER.info("动态销量预测：%s；每 %s 秒检查输入与计算代码，稳定 %s 秒后更新；Ctrl+C 退出",
+                    url, monitor.scan_interval, monitor.stable_seconds)
         if not args.no_open:
             try:
                 webbrowser.open(url)

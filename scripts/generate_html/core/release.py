@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+from functools import lru_cache
 import hashlib
 import json
 from pathlib import Path
@@ -58,8 +59,25 @@ def runtime_revision(source: Path) -> str:
     return _files_revision(source, runtime_files(source))
 
 
-def page_revision(source: Path) -> str:
-    """Inputs that produce the cached HTML. Service-only assets stay in the release hash."""
+@lru_cache(maxsize=128)
+def _local_imports(relative: Path, contents: bytes) -> set[str]:
+    imports = set()
+    for node in ast.walk(ast.parse(contents, filename=str(relative))):
+        if isinstance(node, ast.Import):
+            names = [item.name for item in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                parents = list(relative.parts[:-node.level])
+                base = ".".join([*parents, base] if base else parents)
+            names = [base, *(f"{base}.{item.name}" for item in node.names)]
+        else:
+            continue
+        imports.update(names)
+    return imports
+
+
+def _calculation_files(source: Path) -> set[Path]:
     root = source / "scripts/generate_html"
     # The registry imports the active business modules. Follow their local imports
     # as well, so adding a helper to a registered module invalidates the page.
@@ -76,23 +94,23 @@ def page_revision(source: Path) -> str:
         if path in files:
             continue
         files.add(path)
-        for node in ast.walk(ast.parse(path.read_bytes(), filename=str(path))):
-            if isinstance(node, ast.Import):
-                names = [item.name for item in node.names]
-            elif isinstance(node, ast.ImportFrom):
-                base = node.module or ""
-                if node.level:
-                    parents = list(path.relative_to(root).parts[:-node.level])
-                    base = ".".join([*parents, base] if base else parents)
-                names = [base, *(f"{base}.{item.name}" for item in node.names)]
-            else:
-                continue
-            for name in names:
-                parts = name.split(".")
-                for i in range(1, len(parts) + 1):
-                    dependency = local_modules.get(".".join(parts[:i]))
-                    if dependency and dependency not in files:
-                        pending.append(dependency)
+        for name in _local_imports(path.relative_to(root), path.read_bytes()):
+            parts = name.split(".")
+            for i in range(1, len(parts) + 1):
+                dependency = local_modules.get(".".join(parts[:i]))
+                if dependency and dependency not in files:
+                    pending.append(dependency)
+    return files
+
+
+def calculation_revision(source: Path) -> str:
+    return _files_revision(source, sorted(_calculation_files(source)))
+
+
+def page_revision(source: Path) -> str:
+    """Include template changes in the published HTML version."""
+    root = source / "scripts/generate_html"
+    files = _calculation_files(source)
     # These are the embedded resources in core.renderer.render_dashboard.
     files.update(root / "templates" / name for name in (
         "dashboard.html", "dashboard.css", "dashboard.js", "forecast-icon.svg",
