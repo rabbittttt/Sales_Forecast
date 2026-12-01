@@ -106,19 +106,6 @@
 
   let frameInView = true;
   const frame = globalThis.window?.frameElement;
-  if (frame?.matches?.('#frame-container > iframe[data-app="forecast"]')) {
-    const toolbar = document.querySelector('.topbar');
-    const navigation = document.querySelector('.module-bar');
-    if (toolbar && navigation) {
-      const reportHeader = () => {
-        const bottom = navigation.getBoundingClientRect().bottom;
-        if (bottom > 0) window.parent.postMessage({type: 'planhub:header-layout', bottom}, location.origin);
-      };
-      const observer = new ResizeObserver(reportHeader);
-      observer.observe(toolbar, {box: 'border-box'});
-      observer.observe(navigation, {box: 'border-box'});
-    }
-  }
   if (frame && typeof IntersectionObserver === "function") {
     const observer = new frame.ownerDocument.defaultView.IntersectionObserver(entries => {
       const wasVisible = frameInView;

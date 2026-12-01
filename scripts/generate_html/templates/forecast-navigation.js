@@ -119,10 +119,9 @@
       }).join('');
       const stageNav = $('#moduleNav');
       const current = stageNav.querySelector('[aria-current="page"]');
-      if (current && stageNav.scrollWidth > stageNav.clientWidth) {
-        const navBox = stageNav.getBoundingClientRect(), buttonBox = current.getBoundingClientRect();
-        if (buttonBox.left < navBox.left) stageNav.scrollLeft += buttonBox.left - navBox.left;
-        else if (buttonBox.right > navBox.right) stageNav.scrollLeft += buttonBox.right - navBox.right;
+      const strip = stageNav.parentElement;
+      if (current && (stageNav.scrollWidth > stageNav.clientWidth || strip.scrollWidth > strip.clientWidth)) {
+        current.scrollIntoView({block:'nearest', inline:'nearest'});
       }
       stageNav.onclick=async event=>{
         const button=event.target.closest('[data-forecast-nav]'),id=button?.dataset.forecastNav;if(!forecastStages.some(stage=>stage.id===id))return;captureForecastDraft();

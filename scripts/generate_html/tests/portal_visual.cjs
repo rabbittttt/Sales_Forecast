@@ -69,6 +69,7 @@ async function capture(browser, gateway, fixtureOrigin, output, label, live) {
       const box = await iframe.boundingBox();
       const nav = await frame.locator('.module-bar').boundingBox();
       assert(box && nav && nav.y >= box.y && box.width > 240, 'Forecast header is outside the real portal frame');
+      assert(Math.abs(nav.y + nav.height - box.y - 121) < 0.1, name + ': embedded divider must stay at 121px');
       await page.screenshot({path:path.join(output, label + '-' + name + '.png'), animations:'disabled',
         caret:'hide', clip:{x:box.x, y:box.y, width:box.width, height:Math.ceil(nav.y + nav.height - box.y)}});
     }

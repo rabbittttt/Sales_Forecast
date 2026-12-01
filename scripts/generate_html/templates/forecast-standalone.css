@@ -768,3 +768,35 @@ body.forecast-app #forecastHeaderTools .forecast-target-tabs button:hover {backg
   body.forecast-app #forecastHeaderTools .forecast-target-tabs button {padding-inline:2px}
   .forecast-header-status {grid-column:1/-1; justify-self:start; max-width:calc(100% - 96px); flex-wrap:wrap}
 }
+
+/* Keep the embedded tab strip on the same line as the fixed workbench divider. */
+@media (max-width:1150px) {
+  .planhub-embedded body.forecast-app .module-bar:has(#forecastHeaderTools) {
+    display:flex;
+    flex-wrap:nowrap;
+    align-items:center;
+    gap:8px;
+    height:calc(var(--navigation-height) + 1px);
+    padding:0 var(--navigation-gutter);
+    overflow:auto hidden;
+    scrollbar-width:none;
+  }
+  .planhub-embedded body.forecast-app .module-bar #moduleNav,
+  .planhub-embedded body.forecast-app #forecastHeaderTools .forecast-target-tabs {
+    flex:none;
+    width:max-content;
+    max-width:none;
+    overflow:visible;
+  }
+  .planhub-embedded .module-bar .forecast-header-status,
+  .planhub-embedded .module-bar [data-forecast-reset],
+  .planhub-embedded .module-bar .top-actions {
+    flex:none;
+    max-width:none;
+  }
+  .planhub-embedded .forecast-header-menu .forecast-target-sources {
+    position:fixed;
+    inset:calc(var(--toolbar-height) + var(--navigation-height) + 1px) var(--navigation-gutter) auto;
+    width:auto;
+  }
+}
