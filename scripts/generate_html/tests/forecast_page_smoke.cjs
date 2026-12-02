@@ -101,7 +101,8 @@ async function checkLayout(page, frame, {singleCampaign}) {
   await page.setViewportSize({width: 1440, height: 900});
   for (const stage of ['small','steady','launch']) {
     await frame.locator('[data-forecast-nav="'+stage+'"]').click();
-    await frame.locator('[data-forecast-stage-pane="'+stage+'"].active').waitFor();
+    const stagePane = frame.locator('[data-forecast-stage-pane="'+stage+'"].active');
+    await stagePane.waitFor();
     const currentDay = frame.locator('.forecast-header-status > [data-forecast-current-day]');
     if (singleCampaign && stage === 'launch') {
       await frame.waitForFunction(() => /D2\b/.test(document.querySelector('[data-forecast-current-day]').textContent));
@@ -184,7 +185,7 @@ async function checkLayout(page, frame, {singleCampaign}) {
         await disclosure.click();
       }
       if (view === 'result') {
-        const charts = frame.locator('.forecast-result-chart-scroll:visible');
+        const charts = stagePane.locator('.forecast-result-chart-scroll:visible');
         const expectLaunchCharts = singleCampaign && stage === 'launch';
         if (expectLaunchCharts) await charts.nth(1).waitFor();
         const heights = await charts.evaluateAll(nodes => nodes.map(node =>
@@ -193,7 +194,7 @@ async function checkLayout(page, frame, {singleCampaign}) {
         for (const height of heights) assert(Math.abs(height-320) < 1, stage+' result chart height '+height);
       }
       if (view === 'score') {
-        const scores = frame.locator('.forecast-score-page:visible');
+        const scores = stagePane.locator('.forecast-score-page:visible');
         await scores.first().waitFor();
         for (const score of await scores.all()) {
           assert.equal(await score.locator('.forecast-score-summary,.forecast-score-hero').count(), 0);
@@ -209,12 +210,16 @@ async function checkLayout(page, frame, {singleCampaign}) {
         for (const formula of await formulas.all()) assert(await formula.isVisible());
         if (stage !== 'small') {
           const row = formulas.first();
-          const heading = row.getByRole('heading', {name:'评分规则与缺失处理'});
-          const firstTerm = row.locator(':scope > span').first();
-          const titleBox = await heading.boundingBox();
-          const termBox = await firstTerm.boundingBox();
-          assert(termBox.x >= titleBox.x + titleBox.width - 1 && termBox.x < titleBox.x + titleBox.width + 24);
-          assert(termBox.y < titleBox.y + titleBox.height && titleBox.y < termBox.y + termBox.height);
+          await row.scrollIntoViewIfNeeded();
+          const positions = await row.evaluate(node => {
+            const rect = selector => node.querySelector(selector).getBoundingClientRect().toJSON();
+            return {heading:rect(':scope > h3'), term:rect(':scope > span')};
+          });
+          const {heading, term} = positions;
+          assert(heading.width > 0 && term.width > 0 &&
+            term.left >= heading.right - 1 && term.left < heading.right + 24 &&
+            term.top < heading.bottom && heading.top < term.bottom,
+            stage+' score heading and first term: '+JSON.stringify(positions));
         }
         const candidates = scores.locator('.forecast-score-detail-table');
         assert.equal(await candidates.locator('details .score-ledger').count(), 0);
