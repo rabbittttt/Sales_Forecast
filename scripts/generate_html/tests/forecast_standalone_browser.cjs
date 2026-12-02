@@ -124,7 +124,6 @@ async function run(){
     check('旧参数配置链接进入预测依据并保留人工参数',new URL(page.url()).searchParams.get('forecastView')==='evidence'&&await page.locator('[data-forecast-tab="evidence"]').getAttribute('aria-selected')==='true'&&await conversion.inputValue()==='41.2');
     await page.locator('[data-forecast-tab="result"]').click();
     const importPanel=page.locator('[data-forecast-import="launch"]');
-    if(!await importPanel.locator('.forecast-import-manager').evaluate(node=>node.open))await importPanel.locator('.forecast-import-manager > summary').click();
     const launchDate=await page.locator('.forecast-workspace').evaluate(n=>JSON.parse(n.dataset.forecastConfig).target.launch_date);
     await importPanel.locator('[data-forecast-import-file]').setInputFiles({name:'standalone.csv',mimeType:'text/csv',buffer:Buffer.from('车型（代际）,日期,预测大定\n'+target+','+launchDate+',100.5\n')});
     await page.waitForFunction(()=>document.querySelector('[data-forecast-import="launch"] [data-forecast-import-status]').textContent.includes('导入成功'));

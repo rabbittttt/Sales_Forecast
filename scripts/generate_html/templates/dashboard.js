@@ -464,18 +464,17 @@
     for(const [stage,[label,unit]] of Object.entries(stages)){
       const anchor=root.querySelector(`[data-forecast-import-anchor="${stage}"]`);if(!anchor)continue;
       const card=document.createElement('section');card.className='forecast-import';card.dataset.forecastImport=stage;
-      card.innerHTML=`<h4 class="forecast-import-head">外部逐日预测</h4>
-        <details class="forecast-import-manager"><summary>管理导入（${endpoint?'全员共享':'仅当前浏览器'}）</summary>
+      card.innerHTML=`<div class="forecast-import-manager" role="group" aria-label="管理导入">
+          <div class="forecast-import-caption"><h4 class="forecast-import-head">外部逐日预测</h4><small>${endpoint?'全员共享':'仅当前浏览器'}</small></div>
+          <select data-forecast-import-mode aria-label="外部预测导入方式"><option value="merge">合并同日同指标</option><option value="replace">替换车型全部</option></select>
           <div class="forecast-import-actions">
-            <label>导入方式<select data-forecast-import-mode aria-label="外部预测导入方式"><option value="merge">合并（同指标同日更新）</option><option value="replace">替换该车型全部外部预测</option></select></label>
-            <label>选择 Excel/CSV<input type="file" accept=".xlsx,.csv" data-forecast-import-file aria-label="导入${label}逐日预测"></label>
-            <button type="button" data-forecast-import-template>下载 CSV 模板</button>
-            <button type="button" data-forecast-import-clear>清除该车型全部导入</button>
+            <label class="forecast-upload" title="选择 Excel 或 CSV 文件">导入文件<input type="file" accept=".xlsx,.csv" data-forecast-import-file aria-label="导入${label}逐日预测（Excel 或 CSV）"></label>
+            <button type="button" data-forecast-import-template title="下载 CSV 模板">下载模板</button>
+            <button type="button" data-forecast-import-clear title="清除该车型全部导入">清除导入</button>
           </div>
-        </details>
+        </div>
         <p role="status" aria-live="polite" data-forecast-import-status></p>
         <div data-forecast-import-result></div>`;
-      card.querySelector('.forecast-import-manager').open=!datasets.get(importName())?.rows.length;
       anchor.append(card);cards.push({stage,unit,card});
       const undo=document.createElement('button');undo.type='button';undo.dataset.forecastImportUndo='';undo.textContent='撤销清除';undo.hidden=true;
       card.querySelector('.forecast-import-actions').append(undo);

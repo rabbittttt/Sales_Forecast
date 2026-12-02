@@ -1054,7 +1054,7 @@ for(const length of [1,7,35,120]){
 
     def test_import_merge_identity_includes_stage_and_explicit_replace_is_confirmed(self):
         script = read_template(ROOT / "templates/dashboard.js")
-        self.assertIn('<option value="merge">合并（同指标同日更新）</option>', script)
+        self.assertIn('<option value="merge">合并同日同指标</option>', script)
         self.assertIn("mode==='replace'&&previous?.rows.length&&!window.confirm(", script)
         self.assertIn("const key=metricOf(row)+'|'+row.date", script)
         self.assertIn("source:file.name", script)

@@ -280,7 +280,17 @@ async function checkSharedImport(writer, reader) {
   await reader.page.locator('iframe').evaluate(el => {el.style.display='none';});
   const panel = writer.frame.locator('[data-forecast-import="launch"]');
   const manager = panel.locator('.forecast-import-manager');
-  if (!await manager.evaluate(n => n.open)) await manager.locator('summary').click();
+  assert.equal(await manager.locator('summary').count(), 0);
+  for (const width of [1440,390,320]) {
+    await writer.page.setViewportSize({width,height:900});
+    assert(await manager.locator('[data-forecast-import-mode]').isVisible());
+    assert(await manager.evaluate(el => {
+      const items = [...el.querySelectorAll('.forecast-import-caption, select, .forecast-upload, button')].filter(n=>n.offsetHeight);
+      const centers = items.map(n=>{const b=n.getBoundingClientRect();return Math.round(b.y+b.height/2)});
+      return new Set(centers).size <= (innerWidth>=900?1:2) && el.scrollWidth<=el.clientWidth+1;
+    }), 'compact import toolbar at '+width);
+  }
+  await writer.page.setViewportSize({width:1440,height:900});
   const upload = writer.page.waitForRequest(req => req.method() === 'POST' && req.url().includes('/api/imports?'));
   await panel.locator('[data-forecast-import-file]').setInputFiles({
     name:'fixture.csv', mimeType:'text/csv', buffer:Buffer.from('车型（代际）,日期,预测大定\n测试车型 A,2026-11-14,123.5\n测试车型 A,2026-11-15,100\n测试车型 A,2026-11-16,200\n'),

@@ -746,15 +746,25 @@
 .forecast-workspace.forecast-studio .forecast-ref-card>.forecast-ref-actions{grid-column:2;grid-row:3;align-self:start;margin-top:8px;flex-wrap:wrap}
 .forecast-workspace.forecast-studio .forecast-ref-card>.forecast-ref-score-details[open]{grid-column:1/-1}
 .forecast-workspace.forecast-studio .forecast-ref-card:has(>.forecast-ref-score-details[open])>.forecast-ref-actions{grid-row:4;grid-column:1/-1}
-.forecast-workspace.forecast-studio .forecast-import{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
-.forecast-workspace.forecast-studio .forecast-import-head{grid-column:1;grid-row:1;min-width:0}
-.forecast-workspace.forecast-studio [data-forecast-import-result]{grid-column:1/-1;min-width:0}
-.forecast-workspace.forecast-studio [data-forecast-import-status]{grid-column:1/-1}
-.forecast-import [data-forecast-import-status]:empty,.forecast-import [data-chart-readout]:empty{display:none}
-.forecast-workspace.forecast-studio .forecast-import-manager{grid-column:2;grid-row:1;margin:0;align-self:start}
-.forecast-workspace.forecast-studio .forecast-import-manager[open]{grid-column:1/-1;grid-row:2;border-top:1px solid var(--line);padding-top:8px}
-.forecast-workspace.forecast-studio .forecast-import-manager>summary{width:max-content;max-width:100%;min-height:32px;padding:5px 10px;border:1px solid var(--line-strong);border-radius:8px;color:var(--primary-strong);background:var(--page);cursor:pointer}
-.forecast-workspace.forecast-studio .forecast-import-manager[open]>summary{background:var(--primary-soft)}
+.forecast-workspace.forecast-studio .forecast-import {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;container-type:inline-size}
+.forecast-workspace.forecast-studio [data-forecast-import-result] {min-width:0}
+.forecast-import [data-forecast-import-status]:empty,.forecast-import [data-chart-readout]:empty {display:none}
+.forecast-import-manager,.forecast-import-caption {display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
+.forecast-import-caption {margin-inline-end:auto}
+.forecast-import-caption small {font-size:var(--type-note);color:var(--muted)}
+.forecast-workspace.forecast-studio .forecast-import-actions {display:flex;flex-direction:row;align-items:center;gap:4px;margin:0}
+.forecast-workspace.forecast-studio .forecast-import-manager :is(button,select,.forecast-upload) {
+  box-sizing:border-box;width:auto;min-height:34px;padding:4px 8px;border:1px solid var(--line-strong);border-radius:8px;
+  background:var(--card);color:var(--ink);font:inherit;font-size:var(--type-note);white-space:nowrap;
+}
+.forecast-import .forecast-upload {position:relative;justify-content:center;overflow:hidden}
+.forecast-import .forecast-upload input {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.forecast-import .forecast-upload:focus-within {outline:2px solid var(--primary);outline-offset:2px}
+@container (max-width:580px) {
+  .forecast-import-manager {display:grid;grid-template-columns:1fr auto}
+  .forecast-import-manager .forecast-import-actions {grid-column:1/-1}
+  .forecast-workspace.forecast-studio .forecast-import-manager :is(button,select,.forecast-upload) {min-height:40px;padding-inline:5px}
+}
 /* Shared compact parameter fields: manual values and calendar controls use one treatment. */
 .forecast-workspace.forecast-studio .forecast-evidence-controls{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
 .forecast-workspace.forecast-studio [data-forecast-stage-pane="launch"] .forecast-evidence-controls{align-items:stretch}
@@ -871,7 +881,6 @@
   .forecast-workspace.forecast-studio .forecast-ref-card{grid-template-columns:minmax(0,1fr)}
   .forecast-workspace.forecast-studio .forecast-ref-card>.forecast-ref-score-details{grid-column:1}
   .forecast-workspace.forecast-studio .forecast-ref-card>.forecast-ref-actions{grid-column:1;grid-row:4;margin-top:4px}
-  .forecast-workspace.forecast-studio .forecast-import-manager>summary{min-height:40px}
 }
 @media(max-width:1200px){
   .forecast-workspace.forecast-studio .forecast-result-main,
@@ -1081,7 +1090,7 @@
 .forecast-workspace.forecast-studio .forecast-scale-check summary {color:var(--ink)}
 .forecast-workspace.forecast-studio :is(
   .forecast-field-reset, .forecast-reference-reset, .forecast-suggestion,
-  .forecast-scenario-head>span, .forecast-import-manager>summary
+  .forecast-scenario-head>span
 ) {background:var(--forecast-table-head)}
 
 /* Within a launch task, share the tallest candidate heading across all card rows. */

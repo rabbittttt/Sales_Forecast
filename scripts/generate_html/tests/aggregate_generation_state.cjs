@@ -190,7 +190,7 @@ for (const [oldName, newName, members] of pairs) {
   assert(f.snapshot().imports.some(([key]) => key === newName));
   assert(f.snapshot().scopes.some(([key]) => key === newName));
   const card = f.cards.find(item => item.dataset.forecastImport === 'launch');
-  assert.equal(card.querySelector('.forecast-import-manager').open, false);
+  assert(!card.innerHTML.includes('<details class="forecast-import-manager"'));
   const input = card.querySelector('[data-forecast-import-file]');
   const beforeDuplicate = f.imports.get(newName);
   input.files = [{name: 'updated.csv', rows: [{model: oldName, date: '2026-11-13', gross: 11}, {model: newName, date: '2026-11-13', gross: 22}, {model: newName, date: '2026-11-14', small: 3, gross: 7}, {model: members[0], date: '2026-11-13', gross: 999}]}];
