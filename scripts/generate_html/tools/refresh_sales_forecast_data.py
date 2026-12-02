@@ -39,7 +39,7 @@ from core.forecast_headers import (
     day_number, find_header_row, find_progress_sheet, find_summary_sheet, header_key,
     row_headers, scan_header_rows, workbook_header_index, launch_end_value,
 )
-from core.model_identity import model_key, usable_attribute, stage_records, stage_name, resolve_stage_identity, generation_records, FORECAST_SOURCE_PATH
+from core.model_identity import has_reservation, model_key, usable_attribute, stage_records, stage_name, resolve_stage_identity, generation_records, FORECAST_SOURCE_PATH
 from core.forecast_summary import SUMMARY_NAME, INDEX_SHEET, GUIDE_SHEET, DAILY_SHEET, WEEKLY_SHEET, D12_SHEET, D12_HEADERS, public_forecast_tables, summary_scope, summary_quality, table_records, iso_day
 from core.forecast_summary import GROSS_DAILY_SHEET, GROSS_PROGRESS_SHEET, LAUNCH_CANCEL_SHEET, LAUNCH_CANCEL_DAILY_SHEET, SMALL_CANCEL_SHEET, SMALL_CANCEL_DAILY_SHEET
 from core.forecast_summary import PUBLIC_SHEET_ORDER, SMALL_HOURLY_SHEET, LAUNCH_HOURLY_SHEET
@@ -441,6 +441,7 @@ def extract_quantity_table(
     role: str,
     *,
     allow_empty: bool = False,
+    stages: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, list[Any]], int, str, int]:
     from modules.sales_forecast import _optional_count
     sheet, header_row, headers, day_column_pairs = find_progress_sheet(workbook, role, header_index)
@@ -461,7 +462,9 @@ def extract_quantity_table(
             break  # A repeated quantity/ratio header is not a campaign row.
         record = dict(zip(headers, values))
         model = str(record.get("二级代际名") or model_value or "").strip()
-        model = resolve_stage_identity(model, generation_records(), record.get("开始大定日期")) or model
+        if not (stages is not None and record.get("二级代际名")):
+            roster = stages if stages is not None else generation_records()
+            model = resolve_stage_identity(model, roster, record.get("开始大定日期")) or model
         has_day_value = any(index < len(values) and values[index] not in (None, "") for index in day_columns.values())
         if not model and allow_empty and has_day_value:
             raise InputFormatError(f"{sheet.title}第{row_number}行有数据但传播名为空")
@@ -637,10 +640,18 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
         raw_curves: dict[str, dict[str, list[Any]]] = {}
         day_counts = []
         small_cancel_days = 0
+        published = is_edition(source)
         for target_name in ("small", "direct", "gross", "cancel", "small_cancel"):
+            # Current editions expose only entered series. Older editions may
+            # contain independent gross observations under the canonical sheet name.
+            if published and target_name == "gross" and not (
+                    {"大定进度", GROSS_DAILY_SHEET, "总大定进度", "总大定当日数量"} & set(source_workbook.sheetnames)):
+                raw_curves["gross"] = {}
+                continue
             try:
                 curves, count, recognized_sheet, header_row = extract_quantity_table(
-                    source_workbook, header_index, target_name, allow_empty=is_edition(source),
+                    source_workbook, header_index, target_name, allow_empty=published,
+                    stages=summary if published else None,
                 )
             except MissingProgressSheet:
                 if target_name not in {"cancel", "small_cancel"}:
@@ -787,8 +798,8 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
         gross_curve = pad_curve(curve_for(model, raw_curves["gross"], mapping, aliases, "总大定"), day_count)
         cancel_curve = pad_curve(curve_for(model, raw_curves["cancel"], mapping, aliases, "退订"), day_count)
         small_cancel_curve = pad_curve(curve_for(model, raw_curves["small_cancel"], mapping, aliases, "小订期退订"), small_cancel_days)
-        # Fill by day only when BOTH observed components are present.
-        combined = combine_daily(small_curve, direct_curve)
+        # Only a declared direct launch makes a missing conversion count zero.
+        combined = direct_curve if has_reservation(record) is False else combine_daily(small_curve, direct_curve)
         gross_curve = [value if value not in (None, "") else combined[index]
                        for index, value in enumerate(gross_curve)]
         daily_small_rows.append([model, *small_curve])

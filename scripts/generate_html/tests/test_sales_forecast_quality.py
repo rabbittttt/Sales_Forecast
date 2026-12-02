@@ -47,6 +47,44 @@ class SalesForecastQualityTests(unittest.TestCase):
             finally:
                 result.close()
 
+    def test_published_daily_gross_uses_each_stages_components_without_progress_dates(self):
+        def sheet(name, header, rows):
+            return {"name": name, "headerRows": [1], "rows": [header, *rows]}
+
+        summary = ["代际名", "二级代际名", "小订开始日期", "小订结束日期", "开始大定日期",
+                   "首销结束日期", "首销期天数", "总小订", "小订转大定量", "大定量", "直接大定量"]
+        daily = ["代际名", "二级代际名", "D1", "D2", "D3"]
+        editions = [
+            sheet("车型汇总", summary, [
+                ["车型A", "阶段1", "2026-01-01", "2026-01-02", "2026-01-03", "2026-01-05", 3],
+                ["车型A", "阶段2", "NA", "NA", "2026-02-03", "2026-02-05", 3],
+                ["车型B", None, None, None, "2026-03-03", "2026-03-05", 3],
+            ]),
+            sheet("小转大进度", daily, [["车型A", "阶段1", 3, None, 0]]),
+            sheet("直接大定进度", daily, [
+                ["车型A", "阶段1", 4, 5, 0], ["车型A", "阶段2", 8, None, 0], ["车型B", None, 5, 6, 7],
+            ]),
+        ]
+        with TemporaryDirectory() as temp:
+            source, output = Path(temp) / "edition.json", Path(temp) / "summary.xlsx"
+            for legacy in (False, True):
+                with self.subTest(legacy=legacy):
+                    sheets = list(editions)
+                    if legacy:
+                        sheets.append(sheet("大定进度", daily, [["车型A", "阶段1", 9, 11, None]]))
+                    source.write_text(json.dumps({"schemaVersion": 1, "revision": 1, "sheets": sheets}), encoding="utf-8")
+                    with patch("tools.refresh_sales_forecast_data.load_mapping", return_value=({}, {})):
+                        build_secondary(source, output, source)
+                    book = load_workbook(output, read_only=True, data_only=True)
+                    try:
+                        actual = {name: list(values) for name, *values in book["大定当日数量"].iter_rows(
+                            min_row=2, values_only=True)}
+                        self.assertEqual(actual["阶段1"], [9, 11, 0] if legacy else [7, None, 0])
+                        self.assertEqual(actual["阶段2"], [8, None, 0])
+                        self.assertEqual(actual["车型B"], [None, None, None])
+                    finally:
+                        book.close()
+
     def test_published_progress_can_be_empty_but_must_have_valid_headers_and_rows(self):
         with TemporaryDirectory() as directory:
             source = Path(directory) / "campaigns.sqlite3"
