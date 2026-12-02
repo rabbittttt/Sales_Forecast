@@ -390,7 +390,7 @@ def public_forecast_tables(book, data, emit, weekly_rows=(), as_of_date=None, ra
         ["口径", "参考曲线", "小订累计完成度、小订当日数量按小订窗口排列D1、D2；已有日量和可计算比例均保留，分母未知才留空。进行中、当日或未来数据不作为完整终局参考；参考来源与终值资格见车型基本信息，D1/D2另标口径状态。", None, None],
         ["口径", "小订退订", "两套退订指标均只含小订退订。首销期累计退订率按首销开始日排列D1，小订期累计退订率按小订开始日排列D1，各截取对应维护窗口；分母均为总小订。日量优先取整理表对应阶段的退订进度，缺值再取小订退订分析，真实0有效；累计只用兼容的真实累计，不混入大定退订。", None, None],
         ["口径", "首销期退订数量", "首销期退订当日数量从首销开始日 D1 起，逐日记录当天新增的小订退订，已知为零记 0，未知留空。首销期累计退订率计入已知的首销前累计退订。", None, None],
-        ["口径", "小订期退订数量", "小订期退订当日数量按小订开始日排列D1，仅保留小订维护窗口内的小订退订日量；优先取整理表的小订期退订进度，缺值再取小订退订分析，真实0保留、未知留空。", None, None],
+        ["口径", "小订期退订数量", "按小订开始日排列D1。小订与首销重叠的自然日，两张退订日量表共用逐日明细的同一笔数：首销期退订进度优先，其次小订期退订进度，再取退订分析。已填0有效。首销累计只衔接首销开始日前的退订。", None, None],
         ["口径", "小订及首销前", "整理表真实小订by天 → 小订选配比例by天 → 小订退订分析分时按日汇总；整理表须同一小订开始日期及维护窗口。D1分时只取小订分时退订。", None, None],
         ["口径", "首销窗口", "整理表 → 首销期订单节奏 → 对应大定/锁单选配比例表补缺；退订独立取数。进入平销不改变历史首销日的优先级。", None, None],
         ["口径", "首销结束后的日期", "大定、留存大定取大定选配比例，交车锁单取锁单选配比例；整理表不延伸到首销后，小订/小转大/直接大定不延伸各自维护窗口。", None, None],
@@ -535,7 +535,7 @@ def resolved_daily_rows(candidates, data, masters, history_file, today, raw_prof
                     "日期": date_cell((date.fromisoformat(start) + timedelta(days=index)).isoformat()),
                     "订单阶段": "首销", "生命周期": f"D{index+1}", field: value,
                     "来源类型": "历史首销", "来源文件": history_file, "来源Sheet": sheet})
-    # This D1 belongs to the reservation window, never to the launch window.
+    # Anchor these Dn values on reservation start before comparing calendar days.
     for master in masters:
         name, model = master.get("历史传播名"), master.get("订单分析代际名")
         start, end = calendar_day(master.get("小订开始")), calendar_day(master.get("小订结束"))
@@ -558,16 +558,16 @@ def resolved_daily_rows(candidates, data, masters, history_file, today, raw_prof
         kind = source.get("来源类型")
         if field == "退订数量":
             if kind == "历史小订退订":
-                # A maintained small window can end on launch D1. Its D-indexed
-                # observations must not replace the launch stage's missing field.
                 start = target.get("launch_date")
-                return 0 if not start or day < start else None
+                if not start or day < start:
+                    return 0
+                return 1 if stage == "首销" or day == start else None
             if kind == "历史首销":
                 start, end = target.get("launch_date"), target.get("end_date")
                 if start and end:
                     return 0 if stage == "首销" else None
                 return 0 if not start or day >= start else None
-            return 1 if kind == "小订退订" else None
+            return 2 if kind == "小订退订" else None
         if field == "小订数量":
             start, end = target.get("small_start_date"), target.get("small_end_date")
             if start and end and not start <= day <= end:
@@ -943,8 +943,8 @@ def refresh_small_reference_tables(book, masters, headers, lookup, emit, today):
              set(day_headers) if name == SMALL_CURVE_SHEET else set())
 
 
-def refresh_small_cancel_reference(masters, data, emit):
-    """Resolve reservation cancellations independently of overlapping launch D1."""
+def refresh_small_cancel_reference(masters, data, emit, daily_lookup):
+    """Use the selected calendar-day cancellation on dates shared with launch."""
     from tools.refresh_sales_forecast_data import safe_div
     valid = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0
     profiles = {p["model"]: p for p in data.get("actuals", [])}
@@ -961,8 +961,16 @@ def refresh_small_cancel_reference(masters, data, emit):
         raw = {calendar_day(r.get("date")): r for r in profiles.get(model, {}).get("cancel_days", [])}
         anchors = {stamp: row["cancel"] for stamp, row in raw.items()
                    if stamp and start <= stamp <= end and valid(row.get("cancel"))} if count else {}
+        launch = calendar_day(master.get("首销开始"))
+        finish = calendar_day(master.get("首销结束"))
         values, history_days = [], set()
         for i, stamp in enumerate(dates):
+            if launch and launch <= stamp <= (finish or launch):
+                value = daily_lookup.get((model, stamp), {}).get("退订数量")
+                values.append(value)
+                if value is not None:
+                    history_days.add(stamp)
+                continue
             value = source[i] if i < len(source) else None
             if valid(value):
                 history_days.add(stamp)
@@ -976,7 +984,6 @@ def refresh_small_cancel_reference(masters, data, emit):
                     value = total-base if valid(total) and valid(base) and total >= base else None
             values.append(value if valid(value) else None)
         counts = selected_cancel_cumulative(values, dates, anchors, 0, history_days, model)
-        launch = calendar_day(master.get("首销开始"))
         before = [i for i, stamp in enumerate(dates) if launch and stamp < launch]
         if before:
             i = before[-1]
@@ -1017,7 +1024,7 @@ def refresh_reference_tables(book, data, emit, daily, today):
         if r.get("总小订") in (None, "") and iso_day(r.get("首销开始")) == targets.get(model, {}).get("launch_date") and profile.get("total_small", 0) > 0:
             r["总小订"] = profile["total_small"]
     refresh_small_reference_tables(book, masters, headers, lookup, emit, today)
-    small_cancel_bases = refresh_small_cancel_reference(masters, data, emit)
+    small_cancel_bases = refresh_small_cancel_reference(masters, data, emit, lookup)
     derived = {name: [] for name in ("小转大当日数量", "直接大定当日数量", GROSS_DAILY_SHEET, LAUNCH_CANCEL_DAILY_SHEET, "小转大累计完成度",
         "直接大定累计完成度", GROSS_PROGRESS_SHEET, "累计小订转化率", LAUNCH_CANCEL_SHEET, "累计直接大定占比", "每日直接大定占比")}
     metric_rows = []

@@ -123,19 +123,28 @@ class CancelStageCurvesTests(TestCase):
         self.assertEqual(self.values(book, SMALL_CANCEL_SHEET), [.02, None])
         self.assertEqual(self.values(book, SMALL_CANCEL_DAILY_SHEET), [2, None])
 
-    def test_overlap_date_does_not_reuse_launch_quantity_for_small_curve(self):
+    def test_overlap_uses_launch_daily_value_in_both_curves_once(self):
         book = self.build(small=(2, 3, 50), maintained={'小订结束日期': datetime(2026, 9, 1)})
-        self.assertEqual(self.values(book, SMALL_CANCEL_SHEET, 3), [.02, .05, .55])
-        self.assertEqual(self.values(book, SMALL_CANCEL_DAILY_SHEET, 3), [2, 3, 50])
+        self.assertEqual(self.values(book, SMALL_CANCEL_SHEET, 3), [.02, .05, .12])
+        self.assertEqual(self.values(book, SMALL_CANCEL_DAILY_SHEET, 3), [2, 3, 7])
         self.assertEqual(self.values(book, LAUNCH_CANCEL_SHEET, 3), [.12, .14, .14])
         self.assertEqual(table_records(book, LAUNCH_CANCEL_DAILY_SHEET)[0]['汇总'], 14)
         self.assertEqual(table_records(book, D12_SHEET)[0]['D1退订'], 7)
 
-    def test_missing_launch_value_on_overlap_does_not_take_small_stage_value(self):
+    def test_missing_launch_value_uses_same_date_small_stage_value_before_report(self):
         book = self.build(small=(2, 3, 50), include_launch=False,
                           maintained={'小订结束日期': datetime(2026, 9, 1)})
         self.assertEqual(self.values(book, SMALL_CANCEL_SHEET, 3), [.02, .05, .55])
-        self.assertEqual(table_records(book, D12_SHEET)[0]['D1退订'], 1)
+        self.assertEqual(table_records(book, D12_SHEET)[0]['D1退订'], 50)
+
+    def test_explicit_zero_wins_on_shared_day_in_all_three_tables(self):
+        book = self.build(small=(2, 3, 50), launch=(0, 2, 0),
+                          maintained={'小订结束日期': datetime(2026, 9, 1)})
+        day = next(r for r in table_records(book, DAILY_SHEET) if r['日期'].date() == date(2026, 9, 1))
+        self.assertEqual(day['退订数量'], 0)
+        self.assertEqual(self.values(book, SMALL_CANCEL_DAILY_SHEET, 3), [2, 3, 0])
+        self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET, 3), [0, 2, 0])
+        self.assertEqual(table_records(book, LAUNCH_CANCEL_DAILY_SHEET)[0]['汇总'], 7)
 
     def test_legacy_source_and_summary_readers_remain_compatible(self):
         book = source_fixtures.SourceBackfillEndToEndTests.build(self, source_quantities={'退订进度': [7, None, 0]})
