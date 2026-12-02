@@ -172,7 +172,7 @@ def find_summary_sheet(workbook, header_index: dict[str, HeaderScan] | None = No
         except InputFormatError:
             continue
         recognized = set(headers) & set(SUMMARY_HEADER_ALIASES)
-        score = len(recognized) + (8 if "汇总" in sheet.title else 0) + (5 if sheet.title in {"传播名汇总", "车型汇总"} else 0)
+        score = len(recognized) + (8 if "汇总" in sheet.title else 0) + (5 if sheet.title in {"阶段汇总", "传播名汇总", "车型汇总"} else 0)
         candidates.append((score, sheet, row_number, headers))
     if not candidates:
         raise InputFormatError(f"工作簿没有识别到传播名汇总表；现有Sheet：{'、'.join(workbook.sheetnames)}")

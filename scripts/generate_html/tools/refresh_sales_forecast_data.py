@@ -44,7 +44,7 @@ from core.forecast_summary import SUMMARY_NAME, INDEX_SHEET, GUIDE_SHEET, DAILY_
 from core.forecast_summary import GROSS_DAILY_SHEET, GROSS_PROGRESS_SHEET, LAUNCH_CANCEL_SHEET, LAUNCH_CANCEL_DAILY_SHEET, SMALL_CANCEL_SHEET, SMALL_CANCEL_DAILY_SHEET
 from core.forecast_summary import PUBLIC_SHEET_ORDER, SMALL_HOURLY_SHEET, LAUNCH_HOURLY_SHEET
 from core.excel import WorkbookItem, _source_date_range, grain_from_sheet, load_data_workbook, compact_diagnostic_ranges, reset_conflict_diagnostics
-from core.campaign_source import campaign_batch, edition_signature, is_edition, open_source, published_path
+from core.campaign_source import campaign_sheet_names, campaign_batch, edition_signature, is_edition, open_source, published_path
 from core.build_lock import file_lock
 from core.discovery import subjects_from_sources
 from core.forecast_summary import visible_target_names
@@ -824,9 +824,9 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
             "统一读取车型基本信息.xlsx的“车型基本信息”Sheet；以历史传播名为唯一键，原始表简称/别名用于进度表匹配，映射和车型属性均取同一行",
             "车型基本信息.xlsx",
         ],
-        ["经营结果", "留存大定/锁单", "按表头读取车型汇总；大定到锁单率统一按首销期锁单/总大定计算，任一数量缺失时不输出该比例", source.name],
+        ["经营结果", "留存大定/锁单", "按表头读取阶段汇总；大定到锁单率统一按首销期锁单/总大定计算，任一数量缺失时不输出该比例", source.name],
         ["历史首销数量", "首销逐日参考数量", "生成时读取D1、D2…当日数量；汇总文件只保留预测所需参考结果，不复制原始Sheet", source.name],
-        ["小订", "逐日数量", "同车型同日期：整理表真实小订by天→小订选配比例by天→小订退订分析分时按日汇总；需同一小订开始日期及维护窗口", DAILY_SHEET],
+        ["小订", "逐日数量", "同车型同日期：车型配置逐日小订→小订选配比例by天→小订退订分析分时按日汇总；需同一小订开始日期及维护窗口", DAILY_SHEET],
         ["小转大", "累计完成度", "累计当日小转大数量/总小转大", "小转大当日数量+传播名汇总"],
         ["直接大定", "累计完成度", "累计当日直接大定数量/总直接大定", "直接大定当日数量+传播名汇总"],
         ["总大定", "累计完成度", "累计(当日小转大+当日直接大定)/总大定", "小转大当日数量+直接大定当日数量+预测基准总表"],
@@ -1200,8 +1200,9 @@ def append_forecast_inputs(workbook, source, mapping_path, orders_dir, as_of_dat
                 if inventory is not None:
                     inventory[path] = subject_evidence(book)
                 source_ranges[path.name] = _source_date_range(WorkbookItem(path, book))
+            campaign_names = campaign_sheet_names(book.sheetnames)
             for sheet in book.worksheets:
-                if kind == "历史" and sheet.title not in {"车型汇总", "小订by天"} and not (sheet is book.worksheets[0] and sheet.title != "小订进度" and stage_records(path)):
+                if kind == "历史" and sheet.title not in campaign_names and not (sheet is book.worksheets[0] and sheet.title != "小订进度" and stage_records(path)):
                     continue
                 if kind == "映射" and stage_records(path):
                     if sheet is book.worksheets[0]:
@@ -1238,7 +1239,7 @@ def append_forecast_inputs(workbook, source, mapping_path, orders_dir, as_of_dat
         ["数据边界", "缺失保持空白，真实0保留为0。历史合成曲线、当日快照和未来日期单独标识，不作为已结束日期真实值。"],
         ["退订口径", "小订首销平销by天按小订、小订退订相邻排列。首销日小订退订按整理表→日度退订逐日补缺；累计率由选定日量、真实期初基数及可兼容累计点计算，仅截首销日期，不混用大定退订。"],
         ["阅读顺序", "先看字段说明、车型基本信息和数据来源目录；再看小订及退订逐日、当前小订分时、当前订单逐日和当前首销分时；最后核对预测参考。"],
-        ["当前结果区", "车型基本信息合并阶段；真实小订按整理表小订by天→小订选配比例by天→小订退订分析分时汇总，退订独立取小订退订分析。"],
+        ["当前结果区", "车型基本信息合并阶段；真实小订按车型配置逐日小订→小订选配比例by天→小订退订分析分时汇总，退订独立取小订退订分析。"],
         ["预测参考区", "车型基本信息、首销D1D2预测指标及首销参考曲线：保留首销预测现有参考数据和计算结果，首销预测继续读取这些既有口径。"],
         ["历史与资料区", "车型基本信息、小订及退订逐日和预测基准总表：用于名称映射、车型属性、当前阶段及历史小订/首销基准核对。"],
         ["来源说明", "本文件只保留预测所需的汇总结果，不复制原始订单Sheet，也不重复展示可由统一逐日表表达的明细；数据来源目录记录对应汇总位置。"],
@@ -1736,7 +1737,7 @@ def compact_source_sheets(workbook):
         grouped[(kind, filename)].append(original)
     for sheet in list(workbook.worksheets):
         if sheet.title.startswith("源_") or sheet.title in {
-            "车型汇总", "小订by天", "小订进度", "总大定当日数量", GROSS_DAILY_SHEET, LAUNCH_CANCEL_DAILY_SHEET, SMALL_CANCEL_DAILY_SHEET,
+            "阶段汇总", "车型汇总", "小订by天", "小订进度", "总大定当日数量", GROSS_DAILY_SHEET, LAUNCH_CANCEL_DAILY_SHEET, SMALL_CANCEL_DAILY_SHEET,
         }:
             workbook.remove(sheet)
     workbook.remove(workbook[INDEX_SHEET])
@@ -1796,7 +1797,7 @@ def reorder_summary_sheets(workbook):
         "小转大当日数量", "直接大定当日数量", GROSS_DAILY_SHEET, LAUNCH_CANCEL_DAILY_SHEET,
         "小转大累计完成度", "直接大定累计完成度", GROSS_PROGRESS_SHEET, "累计小订转化率",
         "累计直接大定占比", "每日直接大定占比",
-        "车型汇总", "小订by天",
+        "阶段汇总", "小订进度", "车型汇总", "小订by天",
     ]
     existing = {sheet.title: sheet for sheet in workbook.worksheets}
     ordered = [existing[name] for name in dict.fromkeys(first) if name in existing]

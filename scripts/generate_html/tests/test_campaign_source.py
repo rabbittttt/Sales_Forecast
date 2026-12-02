@@ -2,7 +2,7 @@ import json
 import os
 import sqlite3
 from contextlib import closing
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -68,3 +68,33 @@ class CampaignSourceTests(unittest.TestCase):
                 self.assertEqual(stage_records(database)[0]["历史传播名"], "版本二")
             with campaign_batch(custom):
                 self.assertEqual(preferred_source(old, root), custom)
+
+    def test_daily_actuals_across_edition_names_never_use_retired_curves(self):
+        from modules.sales_forecast import _read_small_order_history
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'published.json'
+            for current, daily_present in [(False, True), (True, True), (False, False), (True, False)]:
+                with self.subTest(current=current, daily_present=daily_present):
+                    summary = '阶段汇总' if current else '车型汇总'
+                    daily = '小订进度' if current else '小订by天'
+                    sheets = [{'name': summary, 'headerRows': [1],
+                               'rows': [['代际名','二级代际名','开始大定日期','小订开始日期','小订结束日期','总小订'],
+                                        ['车型甲','阶段甲','2026-03-03','2026-03-01','2026-03-02',7]]}]
+                    if daily_present:
+                        sheets.append({'name':daily,'headerRows':[1],
+                                       'rows':[['代际名','二级代际名','2026-03-01','2026-03-02'],['车型甲','阶段甲',0,7]]})
+                    sheets.append({'name':'小订进度（历史）' if current else '小订进度','headerRows':[1],
+                                   'rows':[['代际名','二级代际名','D1','D2'],['车型甲','阶段甲',.5,1]]})
+                    path.write_text(json.dumps({'schemaVersion':1,'revision':1,'sheets':sheets}),encoding='utf-8')
+                    if daily_present:
+                        book = open_source(path)
+                        self.assertEqual(book[daily]['C1'].value, datetime(2026,3,1))
+                        book.close()
+                    with patch('modules.sales_forecast._read_model_mapping', return_value={}), \
+                         patch('modules.sales_forecast._read_model_master', return_value={}):
+                        _, rows = _read_small_order_history(path, today=date(2026,4,1))
+                    item, = rows
+                    self.assertEqual(item['source_sheet'], daily if daily_present else summary)
+                    self.assertEqual(item['reported_total'], 7)
+                    self.assertEqual(item['daily_orders'], [0,7] if daily_present else [])

@@ -16,7 +16,7 @@ from core.forecast_calendar import (
 )
 from core.china_calendar import calendar_payload
 from core.forecast_headers import launch_end_value
-from core.campaign_source import is_edition, preferred_source, source_available
+from core.campaign_source import campaign_sheet_names, is_edition, preferred_source, source_available
 from core.data_paths import forecast_summary_path, forecast_reference_directory, model_information_directory
 from core.model_identity import model_key, model_alias_keys, aggregate_generation_name, usable_attribute, stage_records, stage_name, parent_generation, stage_label, resolve_stage_identity, generation_records, has_reservation, FORECAST_SOURCE_PATH
 from core.excel import cell_source_text, join_source_texts, covered_date_source_text, _source_date_ranges, display_period, grain_from_sheet, is_aggregate_generation, parse_metric_sheet, sheet_subject, subject_type, compact_diagnostic_ranges
@@ -283,7 +283,8 @@ def _read_stage_windows() -> tuple[Path | None, dict[str, dict[str, Any]]]:
         return None, {}
     workbook = open_input(source, read_only=True, data_only=True)
     try:
-        sheet = _integrated_master_sheet(workbook) or (workbook["车型汇总"] if "车型汇总" in workbook.sheetnames else None)
+        summary_name, _ = campaign_sheet_names(workbook.sheetnames)
+        sheet = _integrated_master_sheet(workbook) or (workbook[summary_name] if summary_name in workbook.sheetnames else None)
         if sheet is None:
             return source, {}
         headers = [str(cell.value or "").strip() for cell in sheet[1]]
@@ -367,11 +368,12 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
         return None, []
     workbook = open_input(source, read_only=False, data_only=True)
     try:
-        if "小订by天" not in workbook.sheetnames:
+        summary_name, daily_name = campaign_sheet_names(workbook.sheetnames)
+        if daily_name not in workbook.sheetnames:
             LOGGER.warning(
-                "[销量预测数据诊断] 文件=%s | 未找到'小订by天'Sheet | "
-                "处理=小订历史缺少真实逐日曲线，保留车型汇总中已知的小订总量",
-                source.name,
+                "[销量预测数据诊断] 文件=%s | 未找到'%s'Sheet | "
+                "处理=小订历史缺少真实逐日曲线，保留汇总中已知的小订总量",
+                source.name, daily_name,
             )
         model_mapping = _read_model_mapping()
         model_master = _read_model_master()
@@ -392,8 +394,9 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
         integrated_master = _integrated_master_sheet(workbook)
         modern_names = integrated_master is not None
         summaries: list[dict[str, Any]] = []
-        if modern_names or "车型汇总" in workbook.sheetnames:
-            sheet = integrated_master if modern_names else workbook["车型汇总"]
+        if modern_names or summary_name in workbook.sheetnames:
+            sheet = integrated_master if modern_names else workbook[summary_name]
+            summary_name = sheet.title
             headers = [str(cell.value or "").strip() for cell in sheet[1]]
             for values in sheet.iter_rows(min_row=2, values_only=True):
                 record = dict(zip(headers, values))
@@ -403,7 +406,7 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
                     record["_generation"] = _canonical_model(model, model_mapping)
                     summaries.append(record)
 
-        sheet = workbook["小订by天"] if "小订by天" in workbook.sheetnames else None
+        sheet = workbook[daily_name] if daily_name in workbook.sheetnames else None
         current_header: list[Any] = []
         parsed: dict[tuple[str, str], dict[str, Any]] = {}
         skip_labels = {"", "合计", "预测", "```", "小订"}
@@ -425,9 +428,9 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
             ]
             if not date_columns:
                 LOGGER.debug(
-                    "[销量预测字段校验] 传播名=%s | Sheet=%s | 行=%d | 小订by天表头没有可识别日期列 | "
+                    "[销量预测字段校验] 传播名=%s | Sheet=%s | 行=%d | %s表头没有可识别日期列 | "
                     "处理=整条真实逐日记录不参与预测",
-                    label, sheet.title, row_number,
+                    label, sheet.title, row_number, daily_name,
                 )
                 continue
             invalid_daily: list[str] = []
@@ -447,7 +450,7 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
                     daily.append(int(round(number)))
             if invalid_daily:
                 LOGGER.warning(
-                    "[销量预测字段校验] 传播名=%s | Sheet=%s | 行=%d | 小订by天异常=%s | "
+                    "[销量预测字段校验] 传播名=%s | Sheet=%s | 行=%d | 逐日小订异常=%s | "
                     "处理=异常单元格保留未知，其他有效日量保留；缺值按既有来源优先级补缺，不改写为0",
                     label, sheet.title, row_number, "；".join(invalid_daily),
                 )
@@ -501,9 +504,9 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
             if discontinuity:
                 index, current_date = discontinuity
                 LOGGER.warning(
-                    "[销量预测字段校验] 代际=%s | Sheet=%s | 小订by天表头日期D%d=%s与首日间隔不符（D1=%s）| "
+                    "[销量预测字段校验] 代际=%s | Sheet=%s | %s表头日期D%d=%s与首日间隔不符（D1=%s）| "
                     "处理=仅保留中断前%d个完整日参与日期对齐",
-                    generation, sheet.title, index + 1, current_date.isoformat(), first_header_date.isoformat(),
+                    generation, sheet.title, daily_name, index + 1, current_date.isoformat(), first_header_date.isoformat(),
                     index,
                 )
                 daily = daily[:index]
@@ -517,9 +520,9 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
                 (not partial_daily and abs(summary_total - daily_sum) > 1) or summary_total < daily_sum - 1
             ):
                 LOGGER.debug(
-                    "[销量预测字段校验] 代际=%s | 车型汇总总小订%d与日期列求和%d不一致 | "
+                    "[销量预测字段校验] 代际=%s | %s总小订%d与日期列求和%d不一致 | "
                     "处理=仅为整理表内部初读差异，最终按多来源优先级取值后再校验",
-                    generation, int(round(summary_total)), daily_sum,
+                    generation, summary_name, int(round(summary_total)), daily_sum,
                 )
             final_total = summary_total if summary_total is not None else daily_sum
             known_total = None if partial_daily and summary_total is None else final_total
@@ -552,14 +555,14 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
                 "total": final_total,
                 "reported_total": known_total,
                 "total_complete": total_complete,
-                "total_source": "车型汇总" if summary_total is not None else "小订by天日期列求和" if not partial_daily else "小订by天已填累计（非终值）",
+                "total_source": summary_name if summary_total is not None else f"{daily_name}日期列求和" if not partial_daily else f"{daily_name}已填累计（非终值）",
                 "daily_orders": daily if has_daily else [],
                 "dates": dates if has_daily else [],
                 "small_progress": cumulative if has_daily else [],
                 "d1_share": daily[0] / final_total if daily and daily[0] is not None and total_complete and final_total > 0 else None,
                 "small_hourly_curve": [],
                 "daily_actual": has_daily,
-                "source_sheet": "车型汇总" if not has_daily and summary_total is not None else sheet.title,
+                "source_sheet": summary_name if not has_daily and summary_total is not None else sheet.title,
             }
             parsed[(_model_key(label), item["small_start_date"])] = item
         parsed_windows = {
@@ -595,14 +598,14 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
                 "total": total,
                 "reported_total": total,
                 "total_complete": bool(summary_end and summary_end < as_of),
-                "total_source": "车型汇总",
+                "total_source": summary_name,
                 "daily_orders": [],
                 "dates": [],
                 "small_progress": [],
                 "d1_share": None,
                 "small_hourly_curve": [],
                 "daily_actual": False,
-                "source_sheet": "车型汇总",
+                "source_sheet": summary_name,
             }
         deduped: dict[tuple[str, str], dict[str, Any]] = {}
         for item in parsed.values():
@@ -1063,7 +1066,7 @@ def _read_history() -> tuple[Path | None, list[dict[str, Any]]]:
     try:
         visible = bool(ACTIVE_SUMMARY.get() and ACTIVE_SUMMARY.get().get("visible"))
         processed = visible or "预测基准总表" in workbook.sheetnames
-        base_sheet = "车型基本信息" if visible else "预测基准总表" if processed else "首销预测基准" if "首销预测基准" in workbook.sheetnames else "传播名汇总" if "传播名汇总" in workbook.sheetnames else "车型汇总" if "车型汇总" in workbook.sheetnames else ""
+        base_sheet = "车型基本信息" if visible else "预测基准总表" if processed else "首销预测基准" if "首销预测基准" in workbook.sheetnames else "传播名汇总" if "传播名汇总" in workbook.sheetnames else next((name for name in ("阶段汇总", "车型汇总") if name in workbook.sheetnames), "")
         if not base_sheet:
             return path, []
         progress_maps = {
@@ -2458,6 +2461,8 @@ def _target_options(
         has_small = (window or {}).get("has_small", reference.get("has_small", True) if reference else None)
         if has_small is None and not (window or {}).get("small_start_date") and not (window or {}).get("small_end_date"):
             small_stage["label"] = "小订日期待定"
+        window_sheet = (window or {}).get("source_sheet") or "车型汇总"
+        window_source = {"阶段汇总": "车型配置 · 阶段汇总", "车型汇总": "小订及首销数据整理 · 车型汇总"}.get(window_sheet, window_sheet)
         options.append({
             "name": profile["model"],
             "primary_generation": (window or {}).get("primary_generation") or (master_record or {}).get("primary_generation") or profile["model"],
@@ -2472,7 +2477,7 @@ def _target_options(
             "stage": stage["key"],
             "stage_label": stage["label"],
             "calendar_day": stage["day"],
-            "date_source_label": "小订及首销数据整理 · 车型汇总" if window else "车型基本信息维护" if _first_record_value(master_record or {}, "首销开始", "开始大定日期", "发布日", "首销结束", "首销截止", "首销天数", "首销期天数") else "首销期订单节奏 · by天第二行" if profile.get("launch_date") else "日期数据缺失",
+            "date_source_label": window_source if window else "车型基本信息维护" if _first_record_value(master_record or {}, "首销开始", "开始大定日期", "发布日", "首销结束", "首销截止", "首销天数", "首销期天数") else "首销期订单节奏 · by天第二行" if profile.get("launch_date") else "日期数据缺失",
             "small_start_date": (window or {}).get("small_start_date", ""),
             "small_end_date": (window or {}).get("small_end_date", ""),
             "small_stage": small_stage["key"],
@@ -2480,7 +2485,7 @@ def _target_options(
             "small_calendar_day": small_stage["day"],
             "small_days": small_stage["days"],
             "steady_start_date": steady_start,
-            "small_date_source_label": "车型汇总维护" if (window or {}).get("small_start_date") else "车型汇总未维护",
+            "small_date_source_label": f"{window_sheet}维护" if (window or {}).get("small_start_date") else f"{window_sheet}未维护",
             "steady_date_source_label": "由首销截止次日推导" if (window or {}).get("end_date") else ("由首销开始+天数推算" if _as_date(stage.get("end_date")) else "缺失"),
             "launch_weekday": reference["launch_weekday"] if reference else _weekday(launch_date),
             "launch_period": usable_attribute(master_record.get("首销发布时段")) if master_record else usable_attribute(reference["launch_period"] if reference else None),
@@ -2832,7 +2837,11 @@ class SalesForecastModule:
             today=self.as_of_date,
             model_master=model_master,
         )
-        history_sheet = "预测基准总表" if ACTIVE_SUMMARY.get() or path.name in {SUMMARY_NAME, "销量预测数据汇总.xlsx", "小订及首销预测二次处理.xlsx"} else "首销预测基准" if path.name == "小订及首销期历史基准.xlsx" else "车型汇总"
+        stage_sheet = next((w["source_sheet"] for w in stage_windows.values() if w.get("source_sheet")), "阶段汇总")
+        stage_window_source = SourceRef(stage_window_path.name, stage_sheet, "小订及首销绝对日期窗口") if stage_window_path else None
+        daily_sheet = next((item["source_sheet"] for item in small_history if item.get("daily_actual") and item.get("source_sheet")), None)
+        small_history_source = SourceRef(small_history_path.name, daily_sheet, "历史真实逐日小订") if small_history_path and daily_sheet else None
+        history_sheet = "预测基准总表" if ACTIVE_SUMMARY.get() or path.name in {SUMMARY_NAME, "销量预测数据汇总.xlsx", "小订及首销预测二次处理.xlsx"} else "首销预测基准" if path.name == "小订及首销期历史基准.xlsx" else stage_sheet
         history_source = SourceRef(path.name, history_sheet, "历史参考传播名与预测二次处理基准")
         profiles = _resolve_actual_profiles(
             history, raw_profiles, targets, history_source, today=self.as_of_date
@@ -2841,7 +2850,7 @@ class SalesForecastModule:
             profiles,
             small_history,
             targets,
-            SourceRef(small_history_path.name, "小订by天", "历史真实逐日小订") if small_history_path else None,
+            small_history_source,
         )
         for option in targets:
             profile = next((item for item in profiles if _same_model(item.get("model"), option["name"])), {})
@@ -2865,13 +2874,13 @@ class SalesForecastModule:
         self.summary_raw_profiles = raw_profiles
         return self._assemble_dashboard(
             store, subject, path, history, targets, profiles, small_history, steady_history,
-            model_master, model_mapping, history_source, stage_window_path,
-            small_history_path, actual_sources, steady_sources,
+            model_master, model_mapping, history_source, stage_window_source,
+            small_history_source, actual_sources, steady_sources,
         )
 
     def _assemble_dashboard(self, store, subject, path, history, targets, profiles,
                             small_history, steady_history, model_master, model_mapping,
-                            history_source, stage_window_path, small_history_path,
+                            history_source, stage_window_source, small_history_source,
                             actual_sources, steady_sources):
         default_option = _default_target_option(targets)
         if default_option is None:
@@ -2931,7 +2940,7 @@ class SalesForecastModule:
             "model_aliases": model_mapping,
             "actuals": profiles,
             "small_order_history": small_history,
-            "small_order_source": SourceRef(small_history_path.name, "小订by天", "小订历史真实逐日曲线").to_dict() if small_history_path else None,
+            "small_order_source": small_history_source.to_dict() if small_history_source else None,
             "small_order_tasks": [{"key": key, "label": label, "purpose": purpose} for key, label, purpose in SMALL_ORDER_TASKS],
             "steady_history": steady_history,
             "steady_tasks": [{"key": key, "label": label, "purpose": purpose} for key, label, purpose in STEADY_TASKS],
@@ -2955,9 +2964,9 @@ class SalesForecastModule:
                 "可选预测代际取《首销期订单节奏》《小订退订分析》《小订选配比例分析》《锁单选配比例分析》中可识别代际的并集；锁单选配表不改变小订和首销的来源优先级，平销真实锁单按其by天及by周读取。",
                 "所有关联先通过《车型基本信息》的传播名—代际名映射归一到订单分析代际名；网页当前对象与数据源匹配均使用代际名。",
                 "传播名没有维护代际映射时，二次处理文件保留该历史记录并将代际名暂按传播名，同时标记“未映射”；它仍可作为历史参考，但不会猜测性绑定当前订单分析代际，需补充映射后刷新。别名冲突同样不自动匹配。",
-                "当前阶段按绝对日期判断：小订开始/结束、首销开始/结束优先读取《小订及首销数据整理》的“车型汇总”；若该代际没有汇总日期，才用《首销期订单节奏》对应by天 Sheet第二行的首个绝对日期作为首销开始日，并按首销天数计算截止日。",
+                "当前阶段按绝对日期判断：小订开始/结束、首销开始/结束优先读取车型配置的“阶段汇总”；若该代际没有汇总日期，才用《首销期订单节奏》对应by天 Sheet第二行的首个绝对日期作为首销开始日，并按首销天数计算截止日。",
                 "首销结束且真实数据完整时，两种方法均以真实累计收口，不依赖预测参考或分配参数，也不再分配剩余量；真实日期缺失仍停止预测。今天早于D1为首销期未开始；位于D1至首销截止之间（含首尾日期）为首销期进行中；晚于首销截止为首销期已结束。当前Dn按今天与D1的自然日差计算，不按已读取的数据行数计算。",
-                "小订及首销前：真实小订按整理表小订by天→小订选配比例by天→小订退订分析分时按日汇总；要求同一小订开始日期和维护窗口。",
+                "小订及首销前：真实小订按车型配置逐日小订→小订选配比例by天→小订退订分析分时按日汇总；要求同一小订开始日期和维护窗口。",
                 "首销结束后的日期：大定、留存大定优先大定选配比例，交车锁单优先锁单选配比例；不延伸整理表、小转大和直接大定。引用过去小订/首销数据仍按当时窗口取值。",
                 "首销窗口内：整理表→首销期订单节奏→对应选配比例表补缺。小订退订逐日按整理表→小订退订分析补缺，真实0保留；阶段未知保留实际数量但不能正常预测。",
                 "by天中早于今天、有日期且大定为数值的行视为已结束真实日期；今天的数据不直接当作完整日冻结。",
@@ -2971,7 +2980,7 @@ class SalesForecastModule:
                 "小订D1已过：已发生累计小订除以主辅参考车型同Dn累计完成率反推最终总量；已结束日期冻结真实值。",
                 "未来小订使用独立主辅到天基础曲线，以前一完整真实日为衔接基准；先剔除历史日历影响，再应用目标日历系数并渐进分配差额。累计进度、到天基础、D1分时分别选择主辅及权重；额外图表对比车型只用于展示。",
                 "小订结束后保留明确维护的最终总小订；缺失时仅用其他来源的明确终值或完整真实日合计，不用转化率/退订率反推。真实日量继续遵守同一小订窗口的来源顺序。",
-                "逐日小订按整理表真实小订by天→小订选配比例代际by天→小订退订分析分时汇总逐字段取值；历史需同一小订开始日期及维护窗口。",
+                "逐日小订按车型配置逐日小订→小订选配比例代际by天→小订退订分析分时汇总逐字段取值；历史需同一小订开始日期及维护窗口。",
             ],
             "steady_rules": [
                 "平销真实日只读取《锁单选配比例分析》的代际by天，完整周读取by周；指标固定为交车锁单，不再读取独立平销历史文件，也不再预测平销大定。",
@@ -2981,7 +2990,7 @@ class SalesForecastModule:
                 "滚动区间总量扣除已实现锁单，剩余量以前一天真实锁单衔接，乘未来日历系数并按网页逐日权重渐进分配；不改真实日，不使用大定兜底；昨天或本周已结束日缺失时停止预测。",
                 "参考车型评分使用产品档位、能源类型、发布类型及首销期大定到锁单率；所有平销KPI、图表、周合计和来源说明均为交车锁单口径。",
             ],
-            "description": "车型汇总提供完整绝对时间窗口；阶段内真实数据按阶段选择订单节奏、退订分析或整理表，二次处理历史库提供参考完成比例与未来斜率。",
+            "description": "阶段汇总提供完整绝对时间窗口；阶段内真实数据按阶段选择订单节奏、退订分析或整理表，二次处理历史库提供参考完成比例与未来斜率。",
         }
         page = {
             "layout": "workspace",
@@ -2995,8 +3004,6 @@ class SalesForecastModule:
             "kpis": [],
             "sections": [],
         }
-        stage_window_source = SourceRef(stage_window_path.name, "车型汇总", "小订及首销绝对日期窗口") if stage_window_path else None
-        small_history_source = SourceRef(small_history_path.name, "小订by天", "小订历史真实逐日曲线") if small_history_path else None
         sources = [history_source, *([stage_window_source] if stage_window_source else []), *([small_history_source] if small_history_source else []), *actual_sources, *steady_sources]
         views = {"week": {"periods": ["预测方案"], "default_period": "预测方案", "pages": {"预测方案": page}}}
         dashboard = Dashboard(self.id, subject.id, views, sources)

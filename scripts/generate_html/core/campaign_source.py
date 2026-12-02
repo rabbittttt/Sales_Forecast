@@ -15,6 +15,19 @@ from core.data_paths import PROJECT_ROOT, orders_input_directory
 
 
 LEGACY_NAME = "小订及首销数据整理.xlsx"
+SUMMARY_SHEET = "阶段汇总"
+DAILY_ORDERS_SHEET = "小订进度"
+OLD_SUMMARY_SHEET = "车型汇总"
+OLD_DAILY_ORDERS_SHEET = "小订by天"
+
+
+def campaign_sheet_names(titles):
+    """The old sheet named 小订进度 held rates, not observed daily counts."""
+    if SUMMARY_SHEET in titles:
+        return SUMMARY_SHEET, DAILY_ORDERS_SHEET
+    return OLD_SUMMARY_SHEET, OLD_DAILY_ORDERS_SHEET
+
+
 DATE_HEADERS = {"留资", "小订开始日期", "小订结束日期", "开始大定日期", "小转大结束日期", "首销结束日期"}
 _active = ContextVar("campaign_edition", default=None)
 
@@ -101,7 +114,7 @@ def _read(path, revision=None):
     if (not isinstance(payload, dict) or payload.get("schemaVersion") != 1
             or type(payload.get("revision")) is not int or payload["revision"] < 1
             or not isinstance(payload.get("sheets"), list) or not payload["sheets"]
-            or payload["sheets"][0].get("name") != "车型汇总"):
+            or payload["sheets"][0].get("name") not in {SUMMARY_SHEET, OLD_SUMMARY_SHEET}):
         raise ValueError(f"无效的小订与首销发布数据：{path}")
     if revision is not None and payload["revision"] != revision:
         raise ValueError(f"小订与首销快照修订已变化，请重试：{path}")
@@ -133,6 +146,7 @@ def open_source(path, **options):
     _, payload, _ = _read(path)
     book = Workbook()
     book.remove(book.active)
+    _, daily_orders_sheet = campaign_sheet_names(s["name"] for s in payload["sheets"])
     for sheet in payload["sheets"]:
         ws = book.create_sheet(sheet["name"])
         headers = set(sheet["headerRows"])
@@ -149,7 +163,7 @@ def open_source(path, **options):
                 field = head[c - 1] if c <= len(head) else ""
                 cell = ws.cell(r, c)
                 if (isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value)
-                        and (field in DATE_HEADERS or (is_header and ws.title == "小订by天"))):
+                        and (field in DATE_HEADERS or (is_header and ws.title == daily_orders_sheet))):
                     cell.value = datetime.fromisoformat(value)
                     cell.number_format = "yyyy-mm-dd"
                 else:
