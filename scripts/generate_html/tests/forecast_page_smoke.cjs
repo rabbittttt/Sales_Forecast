@@ -184,10 +184,13 @@ async function checkLayout(page, frame, {singleCampaign}) {
         await disclosure.click();
       }
       if (view === 'result') {
-        for (const svg of await frame.locator('.forecast-result-chart-scroll svg:visible').all()) {
-          const height = await svg.evaluate(el => el.getBoundingClientRect().height);
-          assert(Math.abs(height-320) < 1, stage+' result chart height '+height);
-        }
+        const charts = frame.locator('.forecast-result-chart-scroll:visible');
+        const expectLaunchCharts = singleCampaign && stage === 'launch';
+        if (expectLaunchCharts) await charts.nth(1).waitFor();
+        const heights = await charts.evaluateAll(nodes => nodes.map(node =>
+          node.querySelector(':scope > svg.forecast-decision-svg')?.getBoundingClientRect().height));
+        if (expectLaunchCharts) assert.equal(heights.length, 2, 'Expected both fixture launch charts');
+        for (const height of heights) assert(Math.abs(height-320) < 1, stage+' result chart height '+height);
       }
       if (view === 'score') {
         const scores = frame.locator('.forecast-score-page:visible');

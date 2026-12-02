@@ -142,7 +142,9 @@ class ActualLaunchShapeCalendarTests(TestCase):
         self.assertEqual(history[0]["daily_orders"], [None, 50, 60])
         self.assertEqual([(r["date"], r["gross"]) for r in profiles[0]["days"]],
                          [("2026-09-02", 50), ("2026-09-03", 60)])
-        self.assertEqual([c.value for c in book[GROSS_DAILY_SHEET][2]][1:],
+        gross_row, = table_records(book, GROSS_DAILY_SHEET)
+        self.assertEqual(gross_row["汇总"], 110)
+        self.assertEqual([gross_row[day] for day in ("D1", "D2", "D3")],
                          [None, 50, 60])
 
     def test_public_roundtrip_keeps_original_history_priority(self):
