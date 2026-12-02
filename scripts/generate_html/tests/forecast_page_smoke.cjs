@@ -209,12 +209,19 @@ async function checkLayout(page, frame, {singleCampaign}) {
         assert.equal(await formulas.count(), stage === 'small' ? 2 : 1);
         for (const formula of await formulas.all()) assert(await formula.isVisible());
         if (stage !== 'small') {
-          const row = formulas.first();
-          await row.scrollIntoViewIfNeeded();
-          const positions = await row.evaluate(node => {
-            const rect = selector => node.querySelector(selector).getBoundingClientRect().toJSON();
-            return {heading:rect(':scope > h3'), term:rect(':scope > span')};
-          });
+          // A pending forecast update replaces the score DOM. Resolve and measure
+          // both children inside one browser frame, without holding an element handle.
+          const layout = await frame.waitForFunction(stage => {
+            const pane = document.querySelector('[data-forecast-stage-pane="'+stage+'"].active');
+            for (const row of pane?.querySelectorAll('.forecast-score-methodology .forecast-score-formula') || []) {
+              const heading = row.querySelector(':scope > h3')?.getBoundingClientRect();
+              const term = row.querySelector(':scope > span')?.getBoundingClientRect();
+              if (heading?.width && term?.width) return {heading:heading.toJSON(), term:term.toJSON()};
+            }
+            return false;
+          }, stage);
+          const positions = await layout.jsonValue();
+          await layout.dispose();
           const {heading, term} = positions;
           assert(heading.width > 0 && term.width > 0 &&
             term.left >= heading.right - 1 && term.left < heading.right + 24 &&
