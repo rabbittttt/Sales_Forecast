@@ -117,7 +117,8 @@ class LaunchQuantityReferenceMergeTests(TestCase):
         self.assertEqual(self.cancel_export_issues(book), [])
         for wrong in (None, 8):
             with self.subTest(value=wrong):
-                book[LAUNCH_CANCEL_DAILY_SHEET]['B2'] = wrong
+                sheet = book[LAUNCH_CANCEL_DAILY_SHEET]
+                sheet.cell(2, [c.value for c in sheet[1]].index('D1')+1).value = wrong
                 self.assertTrue(any(LAUNCH_CANCEL_DAILY_SHEET in message and 'D1' in message
                                     for message in audit_source_retention(book, [])))
 
@@ -126,12 +127,12 @@ class LaunchQuantityReferenceMergeTests(TestCase):
                                   LAUNCH_CANCEL_DAILY_SHEET: {'测试车': [0, 2, None]}})
         reorder_summary_sheets(book)
         index = book.sheetnames.index('直接大定当日数量')
-        self.assertEqual(book.sheetnames[index:index+3], ['直接大定当日数量', '大定当日数量', LAUNCH_CANCEL_DAILY_SHEET])
+        self.assertEqual(book.sheetnames[index:index+3], ['直接大定当日数量', '累计直接大定占比', '每日直接大定占比'])
         self.assertIn('大定累计完成度', book.sheetnames)
         self.assertNotIn('累计大定完成度', book.sheetnames)
         self.assertNotIn('总大定当日数量', book.sheetnames)
-        self.assertEqual(book.sheetnames[-1], '首销期累计退订率')
-        self.assertEqual(book[LAUNCH_CANCEL_DAILY_SHEET]['C2'].value, 2)
+        self.assertEqual(book.sheetnames[-1], D12_SHEET)
+        self.assertEqual(book[LAUNCH_CANCEL_DAILY_SHEET]['D2'].value, 2)
         self.assertNotIn('%', book[LAUNCH_CANCEL_DAILY_SHEET]['C2'].number_format)
         self.assertIn('%', book['首销期累计退订率']['B2'].number_format)
         self.assertTrue(all(sheet.sheet_state == 'visible' for sheet in book))

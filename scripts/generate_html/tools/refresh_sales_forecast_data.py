@@ -42,6 +42,7 @@ from core.forecast_headers import (
 from core.model_identity import model_key, usable_attribute, stage_records, stage_name, resolve_stage_identity, generation_records, FORECAST_SOURCE_PATH
 from core.forecast_summary import SUMMARY_NAME, INDEX_SHEET, GUIDE_SHEET, DAILY_SHEET, WEEKLY_SHEET, D12_SHEET, D12_HEADERS, public_forecast_tables, summary_scope, summary_quality, table_records, iso_day
 from core.forecast_summary import GROSS_DAILY_SHEET, GROSS_PROGRESS_SHEET, LAUNCH_CANCEL_SHEET, LAUNCH_CANCEL_DAILY_SHEET, SMALL_CANCEL_SHEET, SMALL_CANCEL_DAILY_SHEET
+from core.forecast_summary import PUBLIC_SHEET_ORDER, SMALL_HOURLY_SHEET, LAUNCH_HOURLY_SHEET
 from core.excel import WorkbookItem, _source_date_range, grain_from_sheet, load_data_workbook, compact_diagnostic_ranges, reset_conflict_diagnostics
 from core.campaign_source import campaign_batch, edition_signature, is_edition, open_source, published_path
 from core.build_lock import file_lock
@@ -1668,7 +1669,12 @@ def normalize_public_names(book, data, emit):
     """Persist only generation/campaign identities; old labels are read adapters."""
     parents = {r["name"]: (r.get("primary_generation") or r["name"], r.get("secondary_generation") or "")
                for r in data.get("targets", [])}
+    releases = {}
     for record in table_records(book, "车型基本信息"):
+        release = iso_day(record.get("首销开始"))
+        for key in ("历史传播名", "订单分析代际名"):
+            event = record.get(key)
+            releases[event] = max(releases.get(event, ""), release)
         if record.get("primary_generation"):
             parents[stage_name(record)] = (record["primary_generation"], record.get("secondary_generation") or "")
     identity_headers = {"传播名", "历史传播名", "订单分析代际名", "代际名", "二级代际名", "映射状态", "原始表简称/别名"}
@@ -1680,7 +1686,9 @@ def normalize_public_names(book, data, emit):
         if not set(headers) & {"传播名", "历史传播名", "订单分析代际名"}:
             continue
         remaining = [(i, h) for i, h in enumerate(headers) if h not in identity_headers]
+        remaining.sort(key=lambda col: "来源" in col[1] or "说明" in col[1])
         output = []
+        dated_detail = sheet.title in (SMALL_HOURLY_SHEET, LAUNCH_HOURLY_SHEET, DAILY_SHEET, WEEKLY_SHEET)
         for values in values[1:]:
             row = dict(zip(headers, values))
             event = str(row.get("历史传播名") or row.get("传播名") or row.get("订单分析代际名") or "")
@@ -1690,6 +1698,8 @@ def normalize_public_names(book, data, emit):
                 continue  # Formatting-only rows are not forecast identities.
             output.append([primary, secondary or None, *[values[i] if i < len(values) else None for i, _ in remaining]])
         # Identity normalization must preserve formats on Dn progress columns.
+        if dated_detail:
+            output.sort(key=lambda row: releases.get(row[1] or row[0], ""), reverse=True)
         percent_headers = {headers[cell.column - 1] for row in sheet.iter_rows(min_row=2, max_row=2)
                            for cell in row if "%" in cell.number_format}
         emit(sheet.title, ["代际名", "二级代际名", *[h for _, h in remaining]], output,
@@ -1765,8 +1775,7 @@ def compact_source_sheets(workbook):
 def reorder_summary_sheets(workbook):
     """Keep a stable, readable progression without changing any source values."""
     first = [
-        GUIDE_SHEET, "车型基本信息", "小订by时", "首销by时", DAILY_SHEET, WEEKLY_SHEET,
-        "小订当日数量", SMALL_CANCEL_DAILY_SHEET, "小订累计完成度", SMALL_CANCEL_SHEET, D12_SHEET,
+        *PUBLIC_SHEET_ORDER,
         "汇总说明", "字段说明", "车型基本信息", "数据来源目录",
         "小订及退订逐日", "当前小订分时", "当前订单逐日", "当前首销分时",
         "预测基准总表",
@@ -1786,11 +1795,8 @@ def reorder_summary_sheets(workbook):
     ordered.extend(raw_sheets)
     if INDEX_SHEET in existing and existing[INDEX_SHEET] not in ordered:
         ordered.append(existing[INDEX_SHEET])
-    last_sheet = existing.get(LAUNCH_CANCEL_SHEET) or existing.get("累计退订率")
-    remaining = [sheet for sheet in workbook.worksheets if sheet not in ordered and sheet is not last_sheet]
+    remaining = [sheet for sheet in workbook.worksheets if sheet not in ordered]
     workbook._sheets = ordered + remaining
-    if last_sheet is not None:
-        workbook._sheets.append(last_sheet)
 
 
 # Only malformed generated content is recoverable here. Filesystem/permission

@@ -284,7 +284,8 @@ class PublicForecastTablesTests(TestCase):
                 sheet = book[MASTER_SHEET]
                 headers = [c.value for c in sheet[1]]
                 sheet.cell(2, headers.index('首销开始') + 1).value = invalid
-                book['首销期累计退订率'].cell(2, 2).value = .1
+                sheet = book['首销期累计退订率']
+                sheet.cell(2, [c.value for c in sheet[1]].index('D1')+1).value = .1
                 history = [{'model': '历史车', 'generation': '测试车'}]
                 profiles, windows, _, _ = read_public_forecast(book, history)
                 self.assertEqual(windows[model_key('测试车')]['launch_date'], '')
@@ -325,7 +326,8 @@ class PublicForecastTablesTests(TestCase):
 
     def test_valid_launch_date_still_applies_relative_cancel_curve(self):
         book = self.make_public()
-        book['首销期累计退订率'].cell(2, 2).value = .1
+        sheet = book['首销期累计退订率']
+        sheet.cell(2, [c.value for c in sheet[1]].index('D1')+1).value = .1
         history = [{'model': '历史车', 'generation': '测试车'}]
         profiles, _, _, _ = read_public_forecast(book, history)
         self.assertEqual(profiles[0]['days'][0]['cancel'], 10)
@@ -347,7 +349,7 @@ class PublicForecastTablesTests(TestCase):
 
     def test_small_tables_match_launch_curve_format_and_order(self):
         book = self.make_public()
-        self.assertEqual(book.sheetnames[5:10], [WEEKLY_SHEET, SMALL_DAILY_SHEET, SMALL_CANCEL_DAILY_SHEET, SMALL_CURVE_SHEET, D12_SHEET])
+        self.assertEqual(book.sheetnames[5:10], [WEEKLY_SHEET, SMALL_DAILY_SHEET, SMALL_CURVE_SHEET, SMALL_CANCEL_DAILY_SHEET, '小订期累计退订率'])
         self.assertNotIn('D1_D2预测指标', book.sheetnames)
         self.assertNotIn('小订参考曲线', book.sheetnames)
         self.assertNotIn('小订来源总量', book.sheetnames)
@@ -355,7 +357,7 @@ class PublicForecastTablesTests(TestCase):
             headers = [c.value for c in book[name][1]]
             self.assertEqual(headers[0], '传播名')
             self.assertEqual(headers[1], '小订阶段')
-            self.assertTrue(all(h.startswith('D') and h[1:].isdigit() for h in headers[2:]))
+            self.assertTrue(all(h.startswith('D') and h[1:].isdigit() for h in headers[headers.index('D1'):]))
         counts = table_records(book, SMALL_DAILY_SHEET)[0]
         curve = table_records(book, SMALL_CURVE_SHEET)[0]
         self.assertEqual((counts['D1'], counts['D2']), (0, 10))
@@ -400,7 +402,7 @@ class PublicForecastTablesTests(TestCase):
         book = self.make_public(target_start='2026-01-05')
         curves = book[SMALL_CURVE_SHEET]
         for sheet in (curves, book[SMALL_DAILY_SHEET]):
-            self.assertEqual(sheet.cell(1, 3).value, 'D1')
+            self.assertEqual(sheet.cell(1, 3 if sheet is curves else 4).value, 'D1')
             self.assertEqual(sheet.cell(1, sheet.max_column).value, '小订开始')
         start_column = curves.max_column
         self.assertEqual(curves.cell(2, start_column).value.date(), date(2026, 1, 1))
