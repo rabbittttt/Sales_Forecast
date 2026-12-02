@@ -1200,7 +1200,7 @@ def append_forecast_inputs(workbook, source, mapping_path, orders_dir, as_of_dat
                 if inventory is not None:
                     inventory[path] = subject_evidence(book)
                 source_ranges[path.name] = _source_date_range(WorkbookItem(path, book))
-            campaign_names = campaign_sheet_names(book.sheetnames)
+            campaign_names = campaign_sheet_names(book) if kind == "历史" else ()
             for sheet in book.worksheets:
                 if kind == "历史" and sheet.title not in campaign_names and not (sheet is book.worksheets[0] and sheet.title != "小订进度" and stage_records(path)):
                     continue

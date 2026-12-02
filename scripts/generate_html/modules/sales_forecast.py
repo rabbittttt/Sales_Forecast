@@ -16,7 +16,7 @@ from core.forecast_calendar import (
 )
 from core.china_calendar import calendar_payload
 from core.forecast_headers import launch_end_value
-from core.campaign_source import campaign_sheet_names, is_edition, preferred_source, source_available
+from core.campaign_source import campaign_sheet_names, daily_date_header, is_edition, preferred_source, source_available
 from core.data_paths import forecast_summary_path, forecast_reference_directory, model_information_directory
 from core.model_identity import model_key, model_alias_keys, aggregate_generation_name, usable_attribute, stage_records, stage_name, parent_generation, stage_label, resolve_stage_identity, generation_records, has_reservation, FORECAST_SOURCE_PATH
 from core.excel import cell_source_text, join_source_texts, covered_date_source_text, _source_date_ranges, display_period, grain_from_sheet, is_aggregate_generation, parse_metric_sheet, sheet_subject, subject_type, compact_diagnostic_ranges
@@ -283,7 +283,7 @@ def _read_stage_windows() -> tuple[Path | None, dict[str, dict[str, Any]]]:
         return None, {}
     workbook = open_input(source, read_only=True, data_only=True)
     try:
-        summary_name, _ = campaign_sheet_names(workbook.sheetnames)
+        summary_name, _ = campaign_sheet_names(workbook)
         sheet = _integrated_master_sheet(workbook) or (workbook[summary_name] if summary_name in workbook.sheetnames else None)
         if sheet is None:
             return source, {}
@@ -368,12 +368,12 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
         return None, []
     workbook = open_input(source, read_only=False, data_only=True)
     try:
-        summary_name, daily_name = campaign_sheet_names(workbook.sheetnames)
+        summary_name, daily_name = campaign_sheet_names(workbook)
         if daily_name not in workbook.sheetnames:
             LOGGER.warning(
                 "[销量预测数据诊断] 文件=%s | 未找到'%s'Sheet | "
                 "处理=小订历史缺少真实逐日曲线，保留汇总中已知的小订总量",
-                source.name, daily_name,
+                source.name, daily_name or "小订进度（日数量）",
             )
         model_mapping = _read_model_mapping()
         model_master = _read_model_master()
@@ -413,7 +413,7 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
         daily_rows = sheet.iter_rows(values_only=True) if sheet is not None else ()
         for row_number, values in enumerate(daily_rows, start=1):
             label = str(values[0] or "").strip() if values else ""
-            if label in ("小订", "代际名"):
+            if label in ("小订", "代际名") or (label == "车型" and daily_date_header(values)):
                 current_header = list(values)
                 continue
             if "二级代际名" in current_header:

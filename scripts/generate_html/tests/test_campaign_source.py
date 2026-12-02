@@ -98,3 +98,35 @@ class CampaignSourceTests(unittest.TestCase):
                     self.assertEqual(item['source_sheet'], daily if daily_present else summary)
                     self.assertEqual(item['reported_total'], 7)
                     self.assertEqual(item['daily_orders'], [0,7] if daily_present else [])
+
+    def test_partial_renames_in_snapshots_and_workbooks(self):
+        from modules.sales_forecast import _read_small_order_history
+
+        with TemporaryDirectory() as directory:
+            snapshot = Path(directory) / 'published.json'
+            excel = snapshot.with_suffix('.xlsx')
+            for summary_name, daily_name, add_curve in [
+                    ('阶段汇总','小订by天',True), ('车型汇总','小订进度',False),
+                    ('阶段汇总',None,True), ('车型汇总',None,True)]:
+                sheets = [{'name':summary_name, 'headerRows':[1],
+                           'rows':[['代际名','开始大定日期','小订开始日期','小订结束日期','总小订'],
+                                   ['甲','2026-03-03','2026-03-01','2026-03-02',8]]}]
+                if add_curve:
+                    sheets.append({'name':'小订进度','headerRows':[1],
+                                   'rows':[['代际名','D1','D2'],['甲',.5,1]]})
+                if daily_name:
+                    sheets.append({'name':daily_name,'headerRows':[1],
+                                   'rows':[['代际名','2026-03-01','2026-03-02'],['甲',0,8]]})
+                snapshot.write_text(json.dumps({'schemaVersion':1,'revision':1,'sheets':sheets}),encoding='utf-8')
+                workbook = open_source(snapshot)
+                workbook.save(excel)
+                workbook.close()
+                for source in [snapshot,excel]:
+                    with self.subTest(summary=summary_name,daily=daily_name,source=source.suffix), \
+                         patch('modules.sales_forecast._read_model_mapping',return_value={}), \
+                         patch('modules.sales_forecast._read_model_master',return_value={}):
+                        _, rows = _read_small_order_history(source,today=date(2026,4,1))
+                        item, = rows
+                        self.assertEqual(item['daily_orders'], [0,8] if daily_name else [])
+                        self.assertEqual(item['source_sheet'], daily_name or summary_name)
+                        self.assertEqual(item['reported_total'], 8)

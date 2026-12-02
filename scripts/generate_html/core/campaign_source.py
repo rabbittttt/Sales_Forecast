@@ -12,6 +12,7 @@ import sqlite3
 from openpyxl import Workbook, load_workbook
 
 from core.data_paths import PROJECT_ROOT, orders_input_directory
+from core.forecast_calendar import _as_date
 
 
 LEGACY_NAME = "小订及首销数据整理.xlsx"
@@ -21,11 +22,28 @@ OLD_SUMMARY_SHEET = "车型汇总"
 OLD_DAILY_ORDERS_SHEET = "小订by天"
 
 
-def campaign_sheet_names(titles):
-    """The old sheet named 小订进度 held rates, not observed daily counts."""
-    if SUMMARY_SHEET in titles:
-        return SUMMARY_SHEET, DAILY_ORDERS_SHEET
-    return OLD_SUMMARY_SHEET, OLD_DAILY_ORDERS_SHEET
+def daily_date_header(row):
+    if not row or str(row[0]).strip() not in ("代际名", "小订", "车型"):
+        return False
+    for field in row[1:]:
+        # Numeric day indices and ratios must not be converted as Excel date serials.
+        if isinstance(field, (int, float)) and field < 10000:
+            continue
+        if _as_date(field) is not None:
+            return True
+    return False
+
+
+def campaign_sheet_names(workbook):
+    """Mixed-name workbooks exist. Distinguish actual orders from the retired Dn curve."""
+    titles = workbook.sheetnames
+    summary = SUMMARY_SHEET if SUMMARY_SHEET in titles else OLD_SUMMARY_SHEET
+    if OLD_DAILY_ORDERS_SHEET in titles:
+        return summary, OLD_DAILY_ORDERS_SHEET
+    if DAILY_ORDERS_SHEET in titles and any(
+            daily_date_header(row) for row in workbook[DAILY_ORDERS_SHEET].iter_rows(values_only=True)):
+        return summary, DAILY_ORDERS_SHEET
+    return summary, None
 
 
 DATE_HEADERS = {"留资", "小订开始日期", "小订结束日期", "开始大定日期", "小转大结束日期", "首销结束日期"}
@@ -146,7 +164,6 @@ def open_source(path, **options):
     _, payload, _ = _read(path)
     book = Workbook()
     book.remove(book.active)
-    _, daily_orders_sheet = campaign_sheet_names(s["name"] for s in payload["sheets"])
     for sheet in payload["sheets"]:
         ws = book.create_sheet(sheet["name"])
         headers = set(sheet["headerRows"])
@@ -163,7 +180,7 @@ def open_source(path, **options):
                 field = head[c - 1] if c <= len(head) else ""
                 cell = ws.cell(r, c)
                 if (isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value)
-                        and (field in DATE_HEADERS or (is_header and ws.title == daily_orders_sheet))):
+                        and (field in DATE_HEADERS or (is_header and ws.title in (OLD_DAILY_ORDERS_SHEET, DAILY_ORDERS_SHEET)))):
                     cell.value = datetime.fromisoformat(value)
                     cell.number_format = "yyyy-mm-dd"
                 else:
