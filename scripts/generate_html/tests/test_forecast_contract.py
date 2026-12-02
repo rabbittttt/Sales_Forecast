@@ -81,6 +81,19 @@ class ForecastContractTests(unittest.TestCase):
         self.assertEqual(issues[1]['details'],[{'date':'2026-09-01','fields':['gross']}])
         self.assertEqual(_profile_hard_errors(target,profile,date(2026,9,3)),[r['message'] for r in issues])
 
+    def test_launch_validation_starts_on_shared_reservation_end_date(self):
+        target = {'launch_date':'2026-09-03', 'small_end_date':'2026-09-03', 'days':3, 'stage':'active'}
+        today = date(2026, 9, 3)
+        self.assertEqual(_profile_issues(target, {'days':[]}, today), [])
+        issues = _profile_issues(target, {'days':[{'date':'2026-09-02'}]}, today)
+        self.assertEqual([r['code'] for r in issues], ['ACTUAL_START_MISMATCH'])
+        self.assertEqual(self.js("""['2026-09-03','2026-09-04'].map(today => {
+            const t={smallStartDate:'2026-09-01',smallEndDate:'2026-09-03',launchDate:'2026-09-03',days:3};
+            const completed=m.completedSmallOrderDays(t.smallStartDate,t.smallEndDate,today,
+                [1,2,3].map(n=>({date:'2026-09-0'+n,orders:n})));
+            return [m.smallStage(t,today).key,m.launchStage(t,today).day,completed.rows.length];
+        })"""), [['active',1,2], ['ended',2,3]])
+
     def test_live_rows_are_rechecked_after_changing_window(self):
         rows=[{'date':'2026-09-01','gross':10,'small_to_big':2,'direct':8},
               {'date':'2026-09-02','gross':None},

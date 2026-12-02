@@ -141,7 +141,7 @@ class MissingSourceMatrixTests(TestCase):
             value = expected(day, '小订数量', i)
             self.assertEqual(lookup.get(day, {}).get('小订数量'), value, ('小订', day, present))
             small = table_records(book, SMALL_DAILY_SHEET)[0]
-            self.assertEqual(small.get(f'D{i+1}'), value)
+            self.assertEqual(small.get(f'D{i+1}'), [40, 60][i] if maintained == 'complete' else None)
         small_curve = table_records(book, SMALL_CURVE_SHEET)[0]
         small_running = 0
         for i in range(2):

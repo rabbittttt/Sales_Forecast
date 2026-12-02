@@ -10,14 +10,14 @@ assert.equal(brand.lifecycleUnavailable('hourly',{small_hourly_curve:[null,.2,1]
 const root={querySelector:()=>({value:'0'})},data={target:{small_end_date:'2026-10-01'}};
 const small=new Function('root','data','todayIso','sameModel',section('    const scoringSmall=','    const targetState=')+';return scoringSmall;')(root,data,()=> '2026-09-28',(a,b)=>a===b);
 root._smallForecastResult={name:'智界 RX 2027款',date:'2026-09-28',total:18000,error:null};
-assert.deepEqual(small('智界 RX 2027款',{small:0}),{value:18000,estimated:true});
+assert.deepEqual(small('智界 RX 2027款',{small:0,small_end_date:'2026-09-27'},'2026-09-28'),{value:18000,estimated:true});
 root._smallForecastLinked=true;
-assert.equal(small('智界 RX 2027款',{small:0}).value,18000);
+assert.equal(small('智界 RX 2027款',{small:0},'2026-09-28').value,18000);
 root._smallForecastResult.error='缺少分时数据';
-assert(Number.isNaN(small('智界 RX 2027款',{small:123}).value));
+assert(Number.isNaN(small('智界 RX 2027款',{small:123},'2026-09-28').value));
 root._smallForecastResult.error=null;
-assert(Number.isNaN(small('另一车型',{small:123}).value));
-assert.equal(small('智界 RX 2027款',{small:123,small_end_date:'2026-09-27'}).value,123);
+assert(Number.isNaN(small('另一车型',{small:123},'2026-09-28').value));
+assert.equal(small('智界 RX 2027款',{small:123,small_end_date:'2026-10-01'},'2026-09-27').value,123);
 // Exercise the scoring functions used by both the ranking table and reference controls.
 const ForecastMath=require('../templates/forecast-math.js');
 const target={name:'智界 RX 2027款',tier:'中大型SUV',energy:'增程',node:'全新发布',period:'未维护',

@@ -358,7 +358,8 @@ def _first_record_value(record: dict[str, Any], *names: str) -> Any:
     return next((record.get(name) for name in names if record.get(name) not in (None, "")), None)
 
 
-def _read_small_order_history(path: Path | None = None, *, today: date | None = None) -> tuple[Path | None, list[dict[str, Any]]]:
+def _read_small_order_history(path: Path | None = None, *, today: date | None = None,
+                              configured_daily: dict[tuple[str, str], int] | None = None) -> tuple[Path | None, list[dict[str, Any]]]:
     """Read observed daily reservations and preserve independently known summary totals."""
     as_of = (today or date.today()).isoformat()
     source = path or input_path(RAW_FORECAST_DATA)
@@ -486,6 +487,12 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
                     label, generation, first_header_date.isoformat() if first_header_date else "缺失",
                 )
             header_dates = [parsed_date for _, parsed_date in date_columns]
+            # The published quantity sheet uses calendar cells, including dates
+            # after a gap. The historical reference below requires a contiguous prefix.
+            if configured_daily is not None:
+                for stamp, value in zip(header_dates, daily):
+                    if value is not None:
+                        configured_daily[label, stamp.isoformat()] = value
             discontinuity = next((
                 (index, current_date)
                 for index, current_date in enumerate(header_dates)
@@ -2561,13 +2568,13 @@ def _profile_issues(
     """
     current = today or date.today()
     name = str(target.get("name") or profile.get("model") or "未命名代际")
-    # Final small-order volume is an output while reservations are ongoing.
-    # Completed reservation days are validated by the small-order workspace.
+    # Before launch, the small workspace validates its own completed days.
+    # Launch validation starts on D1 even if reservations end that same day.
     small_end = _as_date(target.get("small_end_date"))
-    if small_end is not None and current <= small_end:
+    start = _as_date(target.get("launch_date"))
+    if small_end is not None and current <= small_end and (start is None or current < start):
         return []
     stage = str(target.get("stage") or "unknown")
-    start = _as_date(target.get("launch_date"))
     span = _positive_day_count(target.get("days"))
     errors: list[dict[str, Any]] = []
 
@@ -2790,14 +2797,15 @@ class SalesForecastModule:
             data["small_order_source"] = SourceRef(path.name, DAILY_SHEET, "小订历史参考").to_dict()
         return dashboard
 
-    def _build_from_sources(self, store, subject: Subject) -> Dashboard | None:
+    def _build_from_sources(self, store, subject: Subject, *, configured_daily=None) -> Dashboard | None:
         path, history = _read_history()
         if not history or path is None:
             return None
         stage_window_path, stage_windows = _read_stage_windows()
         raw_profiles, actual_sources = _read_actual_profiles(store, stage_windows, today=self.as_of_date)
         _attach_actual_shapes(history, raw_profiles, today=self.as_of_date)
-        small_history_path, small_history = _read_small_order_history(today=self.as_of_date)
+        small_history_path, small_history = _read_small_order_history(
+            today=self.as_of_date, configured_daily=configured_daily)
         _attach_small_hourly_curves(small_history, raw_profiles, today=self.as_of_date)
         steady_history, steady_sources = _read_steady_history(
             store, stage_windows, today=self.as_of_date

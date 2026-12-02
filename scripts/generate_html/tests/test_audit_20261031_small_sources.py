@@ -134,7 +134,7 @@ class SmallMaintainedCellEndToEndTests(TestCase):
         self.assertEqual([row['orders'] for row in profile['small_daily_days']], [40, 60])
         self.assertEqual(event['daily_orders'], [40, 60])
         row = table_records(book, SMALL_DAILY_SHEET)[0]
-        self.assertEqual([row['D1'], row['D2']], [40, 60])
+        self.assertEqual([row['D1'], row['D2'], row['汇总']], [40, None, 40])
 
     def test_known_zero_wins_over_fallback_with_positive_value(self):
         _, daily, profile, _ = self.build(first=0, fallback=[99, 100])

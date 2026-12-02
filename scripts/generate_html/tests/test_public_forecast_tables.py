@@ -180,6 +180,9 @@ class PublicForecastTablesTests(TestCase):
                     'small_progress': [0, .1], 'standard_progress': [0, .1, .8, 1], 'small_hourly_curve': []}]}
         if customize:
             customize(data)
+        data['configured_small_daily'] = {(item.get('source_model') or item['model'], day): value
+            for item in data['small_order_history'] if item.get('source_sheet') == '小订by天'
+            for day, value in zip(item.get('dates', []), item.get('daily_orders', []))}
         def emit(name, headers, rows, percent_headers=None):
             if name in book.sheetnames:
                 del book[name]
