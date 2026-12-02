@@ -111,12 +111,13 @@ class ReservationCancellationContractTests(TestCase):
         book = Workbook()
         self.addCleanup(book.close)
         book.active.title = MASTER_SHEET
-        fields = ['历史传播名', '订单分析代际名', '首销开始', '首销结束', '首销天数', '总小订', '总退订']
+        fields = ['历史传播名', '订单分析代际名', '首销开始', '首销结束', '首销天数', '小订开始', '小订结束', '总退订']
         book.active.append(fields)
-        book.active.append(['测试车', '测试车', '2026-01-03', '2026-01-04', 2, 100, None])
+        book.active.append(['测试车', '测试车', '2026-01-03', '2026-01-04', 2, '2026-01-01', '2026-01-02', None])
         stamps = [(date(2026, 1, 2)+timedelta(days=i)).isoformat() for i in range(5)]
         values = [20, 25, 28, 40, 55]
-        data = {'resolved_cancel_cumulative': {('测试车', day): value for day, value in zip(stamps, values)},
+        data = {'configured_small_daily': {('测试车', '2026-01-01'): 60, ('测试车', '2026-01-02'): 40},
+                'resolved_cancel_cumulative': {('测试车', day): value for day, value in zip(stamps, values)},
                 'reference_daily': {'小转大当日数量': {'测试车': [1, 1, 1, 1]}}}
         daily = [{'订单分析代际名': '测试车', '日期': day, '退订数量': value}
                  for day, value in zip(stamps[1:], [5, 3, 12, 15])]

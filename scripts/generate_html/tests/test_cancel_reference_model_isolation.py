@@ -15,20 +15,21 @@ class CancelReferenceModelIsolationTests(TestCase):
         self.addCleanup(book.close)
         book.active.title = MASTER_SHEET
         headers = ['历史传播名', '订单分析代际名', '首销开始', '首销结束',
-                   '首销天数', '总小订', '总退订', '退订率']
+                   '首销天数', '小订开始', '小订结束', '总退订', '退订率']
         book.active.append(headers)
         totals = {'甲车': 1000, '乙车': 2000}
         daily_counts = {'甲车': [first_daily, 2, 0], '乙车': [4, 3, 0]}
         cumulative = {'甲车': 40, '乙车': 100}
         for model in master_order:
             book.active.append([model, model, '2026-01-03', '2026-01-05', 3,
-                                totals[model], None, None])
+                                '2026-01-01', '2026-01-01', None, None])
         days = ['2026-01-03', '2026-01-04', '2026-01-05']
         anchors = {(model, days[0]): value for model, value in cumulative.items()}
         if previous is not None:
             anchors.update({(model, '2026-01-02'): value
                             for model, value in previous.items()})
         data = {
+            'configured_small_daily': {(model, '2026-01-01'): total for model, total in totals.items()},
             'actuals': [
                 {'model': model, 'cancel_days': [
                     {'date': days[0], 'cancel': cumulative[model],

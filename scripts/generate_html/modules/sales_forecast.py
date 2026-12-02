@@ -2064,14 +2064,14 @@ def _package_summary_profiles(profiles, targets):
         label = SOURCE_LABELS["summary"]
         days = list(raw.get("days") or [])
         hourly = list(raw.get("hourly_days") or [])
-        total = int(_number(raw.get("total_small")))
-        fields = {"首销日明细": label, "总小订": label if total > 0 else SOURCE_LABELS["missing"],
+        total = _optional_count([raw.get("total_small")], 0)
+        fields = {"首销日明细": label, "总小订": "小订当日数量" if total is not None else SOURCE_LABELS["missing"],
                   "分时进度": label, **{f"首销日·{k}": label for k in ("gross", "net", "small_to_big", "direct", "lock", "cancel")}}
         latest = max((r.get("date", "") for r in [*days, *hourly]), default="")
-        selected = "summary" if days or hourly or total > 0 or raw.get("small_daily_days") else "missing"
+        selected = "summary" if days or hourly or total is not None or raw.get("small_daily_days") else "missing"
         stages = {}
         for key in ("before", "active", "ended", "unknown"):
-            missing = (["首销日真实进度"] if not days and key != "before" else []) + (["总小订"] if total <= 0 else [])
+            missing = (["首销日真实进度"] if not days and key != "before" else []) + (["总小订"] if total is None else [])
             stages[key] = {"stage": key, "priority": ("summary",), "days": days, "hourly_days": hourly,
                 "total_small": total, "total_small_source": "summary", "day_source": raw.get("day_source"),
                 "selected_source": selected, "selected_source_label": SOURCE_LABELS[selected], "field_sources": fields,
@@ -2979,7 +2979,7 @@ class SalesForecastModule:
                 "小订D1当天：分时参考按发布时间、已发生小时的增量斜率与累计占比匹配，不比较参考车型D1绝对量；真实累计加上后续小时预测得到D1终值，再按累计参考曲线的D1占比推算小订总量。",
                 "小订D1已过：已发生累计小订除以主辅参考车型同Dn累计完成率反推最终总量；已结束日期冻结真实值。",
                 "未来小订使用独立主辅到天基础曲线，以前一完整真实日为衔接基准；先剔除历史日历影响，再应用目标日历系数并渐进分配差额。累计进度、到天基础、D1分时分别选择主辅及权重；额外图表对比车型只用于展示。",
-                "小订结束后保留明确维护的最终总小订；缺失时仅用其他来源的明确终值或完整真实日合计，不用转化率/退订率反推。真实日量继续遵守同一小订窗口的来源顺序。",
+                "小订结束后的总小订取自「小订当日数量」在小订窗口内的已填日量合计，全部缺失时留空。真实日量继续遵守同一小订窗口的来源顺序。",
                 "逐日小订按车型配置逐日小订→小订选配比例代际by天→小订退订分析分时汇总逐字段取值；历史需同一小订开始日期及维护窗口。",
             ],
             "steady_rules": [

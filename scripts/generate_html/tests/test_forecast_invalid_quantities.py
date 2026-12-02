@@ -117,8 +117,9 @@ class ForecastInvalidQuantitiesTests(TestCase):
         book = self.build({'总小订': '1,000', '总小转大': '+40',
                            '总大定': '130', '总直接大定': ' 90 '})
         master = self.row(book)
+        self.assertEqual(self.row(book, '小订当日数量')['总小订'], 100)
         self.assertEqual([master[field] for field in ('总小订', '总小转大', '总大定', '总直接大定')],
-                         [1000, 40, 130, 90])
+                         [100, 40, 130, 90])
 
     def test_internal_daily_gap_without_a_real_anchor_keeps_terminal_unknown(self):
         book = self.build({'总小转大': '#DIV/0!'}, launch_quantities={

@@ -64,7 +64,7 @@ class LaunchQuantityReferenceMergeTests(TestCase):
         self.assertEqual(table_records(book, MASTER_SHEET)[0]['总退订'], 7)
 
     def test_g9_cumulative_baseline_continues_with_history_after_source_d1(self):
-        book = self.build(small_total=24088,
+        book = self.build(configured_orders=(16000, 8088),
             history={LAUNCH_CANCEL_DAILY_SHEET: {'测试车': [974, 10, 0]}},
             cancel=[{'date': '2026-01-02', 'cancel': 2646, 'daily_cancel': 347},
                     {'date': '2026-01-03', 'cancel': 3620, 'daily_cancel': 974}])
@@ -80,14 +80,14 @@ class LaunchQuantityReferenceMergeTests(TestCase):
         self.assertEqual(self.cancel_export_issues(book), [])
 
     def test_first_source_cumulative_and_daily_establish_prelaunch_baseline(self):
-        book = self.build(small_total=100,
+        book = self.build(configured_orders=(60, 40),
             history={LAUNCH_CANCEL_DAILY_SHEET: {'测试车': [2, 3, 0]}},
             cancel=[{'date': '2026-01-03', 'cancel': 25, 'daily_cancel': 5}])
         self.assertEqual(self.values(book, '累计退订率'), [.22, .25, .25])
         self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET), [2, 3, 0])
 
     def test_cumulative_d1_seed_does_not_replace_true_daily_d1_in_facts_or_scoring(self):
-        book = self.build(small_total=100, history={LAUNCH_CANCEL_DAILY_SHEET: {'测试车': [32, None, None]}},
+        book = self.build(configured_orders=(60, 40), history={LAUNCH_CANCEL_DAILY_SHEET: {'测试车': [32, None, None]}},
                           cancel=[{'date': '2026-01-03', 'cancel': 38}])
         self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET), [32, None, None])
         self.assertEqual(self.values(book, '累计退订率'), [.38, None, None])
@@ -103,7 +103,7 @@ class LaunchQuantityReferenceMergeTests(TestCase):
         self.assertEqual(self.cancel_export_issues(book), [])
 
     def test_d1_daily_count_does_not_depend_on_total_small_or_later_observations(self):
-        book = self.build(small_total=None, raw_fields={'small_daily_days': [], 'small_daily_sources': {}},
+        book = self.build(configured_orders=(), raw_fields={'small_daily_days': [], 'small_daily_sources': {}},
             cancel=[{'date': '2026-01-03', 'cancel': 8, 'daily_cancel': 2},
                     {'date': '2026-01-04', 'cancel': 11, 'daily_cancel': 3}])
         self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET), [2, 3, None])

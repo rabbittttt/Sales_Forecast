@@ -15,7 +15,8 @@ from tools.refresh_sales_forecast_data import write_rows
 
 class ForecastReferenceBackfillTests(TestCase):
     def build(self, *, daily=None, cumulative=None, small_total=20, as_of=date(2026, 1, 6),
-              history=None, cancel=None, cumulative_start='2026-01-03', maintained=None, raw_fields=None):
+              history=None, cancel=None, cumulative_start='2026-01-03', maintained=None, raw_fields=None,
+              configured_orders=(8, 12)):
         book = Workbook()
         self.addCleanup(book.close)
         book.active.title = MASTER_SHEET
@@ -42,6 +43,8 @@ class ForecastReferenceBackfillTests(TestCase):
                       end_date='2026-01-05', days=3, small_start_date='2026-01-01',
                       small_end_date='2026-01-02')
         data = {'targets': [target], 'actuals': [raw],
+                'configured_small_daily': {('测试车', f'2026-01-0{i}'): value
+                                           for i, value in enumerate(configured_orders, 1)},
                 'history': [{'model': '测试车', 'generation': '测试车', 'launch_date': '2026-01-03',
                              'days': 3, 'daily_orders': []}],
                 'reference_daily': history or {}}
@@ -66,7 +69,7 @@ class ForecastReferenceBackfillTests(TestCase):
                 for i, (s, d) in enumerate(((2, 6), (5, 15), (10, 30)))]
 
     def test_resolved_small_denominator_precedes_all_dependent_features(self):
-        book = self.build(daily=self.quantities(), small_total=None,
+        book = self.build(daily=self.quantities(), small_total=999,
                           cancel=[{'date': f'2026-01-0{i+3}', 'daily_cancel': n, 'cancel': c}
                                   for i, (n, c) in enumerate(((1, 1), (1, 2), (3, 5)))])
         row = self.record(book)
@@ -75,6 +78,16 @@ class ForecastReferenceBackfillTests(TestCase):
         self.assertEqual(self.record(book, '累计小订转化率')['D1'], .1)
         self.assertEqual(self.record(book, '累计退订率')['D3'], .25)
         self.assertEqual(self.record(book, D12_SHEET)['D1退订率'], .05)
+
+    def test_only_filled_configured_days_supply_total_even_when_other_sources_report_orders(self):
+        for configured, total in (((5, None), 5), ((0, None), 0), ((None, None), None)):
+            with self.subTest(configured=configured):
+                book = self.build(daily=self.quantities(), small_total=999, configured_orders=configured)
+                self.assertEqual(self.record(book, '小订当日数量')['总小订'], total)
+                self.assertEqual(self.record(book)['总小订'], total)
+                self.assertEqual(self.record(book, D12_SHEET)['总小订'], total)
+                self.assertEqual(self.record(book, '累计小订转化率')['首销期小订转化率'],
+                                 10 / total if total else None)
 
     def test_g9_available_totals_recalculate_rates_despite_missing_final_breakdown(self):
         book = self.build(daily=[
@@ -119,7 +132,10 @@ class ForecastReferenceBackfillTests(TestCase):
                 row = self.record(book)
                 expected = value if type(value) in (int, float) and 0 <= value <= 1 else None
                 for field in fields:
-                    self.assertEqual(row[field], expected, field)
+                    if field in ('小订转化率', '退订率'):
+                        self.assertIsNone(row[field], field)
+                    else:
+                        self.assertEqual(row[field], expected, field)
 
     def test_real_zero_numerators_recalculate_zero_rates(self):
         book = self.build(daily=[dict(r, net=0, lock=0) for r in self.quantities()],

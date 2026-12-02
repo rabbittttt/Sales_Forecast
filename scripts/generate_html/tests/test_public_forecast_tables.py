@@ -206,7 +206,7 @@ class PublicForecastTablesTests(TestCase):
         book = self.make_public()
         profiles, windows, small, _ = read_public_forecast(book, [])
         self.assertEqual(small[0]['daily_orders'], [0, 10])
-        self.assertEqual(small[0]['small_progress'], [0, .1])
+        self.assertEqual(small[0]['small_progress'], [0, 1])
         self.assertNotIn('standard_progress', small[0])
         self.assertEqual(small[0]['small_hourly_curve'], [])
         self.assertEqual(profiles[0]['days'][0]['gross'], 30)
@@ -333,7 +333,7 @@ class PublicForecastTablesTests(TestCase):
         sheet.cell(2, [c.value for c in sheet[1]].index('D1')+1).value = .1
         history = [{'model': '历史车', 'generation': '测试车'}]
         profiles, _, _, _ = read_public_forecast(book, history)
-        self.assertEqual(profiles[0]['days'][0]['cancel'], 10)
+        self.assertEqual(profiles[0]['days'][0]['cancel'], 1)
         self.assertEqual(history[0]['daily_orders'], [30])
         book.close()
 
@@ -364,7 +364,7 @@ class PublicForecastTablesTests(TestCase):
         counts = table_records(book, SMALL_DAILY_SHEET)[0]
         curve = table_records(book, SMALL_CURVE_SHEET)[0]
         self.assertEqual((counts['D1'], counts['D2']), (0, 10))
-        self.assertEqual((curve['D1'], curve['D2']), (0, .1))
+        self.assertEqual((curve['D1'], curve['D2']), (0, 1))
         self.assertEqual(book[SMALL_CURVE_SHEET].cell(2, 3).number_format,
                          book['直接大定累计完成度'].cell(2, 2).number_format)
         self.assertEqual(book[SMALL_DAILY_SHEET].cell(2, 3).number_format,
@@ -431,7 +431,7 @@ class PublicForecastTablesTests(TestCase):
         item = read_public_forecast(book, [])[2][0]
         self.assertNotIn('leads', item)
         self.assertNotIn('heat', item)
-        self.assertEqual(item['total'], 100)
+        self.assertEqual(item['total'], 10)
         self.assertEqual(item['daily_orders'], [0, 10])
         book.close()
 
@@ -467,9 +467,10 @@ class PublicForecastTablesTests(TestCase):
         book = self.make_public(customize=customize)
         item = read_public_forecast(book, [])[2][0]
         self.assertEqual(item['daily_orders'], [0, None])
-        self.assertEqual(item['small_progress'], [0, None])
-        self.assertTrue(item['total_complete'])  # Explicit maintained total 100 is not erased by a partial source.
-        self.assertEqual(item['total'], 100)
+        self.assertEqual(item['small_progress'], [None, None])
+        self.assertFalse(item['total_complete'])
+        self.assertEqual(item['reported_total'], 0)
+        self.assertEqual(item['total'], 0)
         self.assertIsNone(table_records(book, SMALL_DAILY_SHEET)[0]['D2'])
         self.assertIsNone(table_records(book, SMALL_CURVE_SHEET)[0]['D2'])
         self.assertNotIn('standard_progress', item)
@@ -485,7 +486,7 @@ class PublicForecastTablesTests(TestCase):
                 master.cell(2, headers.index('小订结束') + 1).value = end
                 master.cell(2, headers.index('小订参考总量有效') + 1).value = False
                 item = read_public_forecast(book, [], today=date(2026, 2, 1))[2][0]
-                self.assertEqual(item['reported_total'], 100)
+                self.assertEqual(item['reported_total'], 10)
                 self.assertFalse(item['total_complete'])
                 self.assertIsNone(item['d1_share'])
                 self.assertTrue(all(value is None for value in item['small_progress']))
@@ -507,7 +508,7 @@ class PublicForecastTablesTests(TestCase):
         source_column = [cell.value for cell in master[1]].index('小订参考来源') + 1
         master.cell(2, source_column).value = '小订进度'
         item = read_public_forecast(book, [])[2][0]
-        self.assertEqual(item['total'], 100)
+        self.assertIsNone(item['total'])
         self.assertEqual(item['daily_orders'], [])
         self.assertIsNone(item['d1_share'])
         self.assertNotIn('standard_progress', item)

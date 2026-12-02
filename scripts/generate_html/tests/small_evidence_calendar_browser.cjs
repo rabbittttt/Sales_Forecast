@@ -24,9 +24,13 @@ url.search=new URLSearchParams({module:'sales_forecast',subject:'问界 M9 2026�
         small:100,hard_errors:[],validation_issues:[],data_error:false
        });
        data.small_order_history=(data.small_order_history||[]).filter(item=>!same(item.model)&&!same(item.generation));
+       if(!ongoing)data.small_order_history.push({
+        model:'问界 M9 2026款',small_start_date:'2026-09-01',small_end_date:'2026-09-05',
+        reported_total:100,total:100,total_complete:true,days:5,daily_actual:false
+       });
        for(const profile of data.actuals)if(same(profile.model))for(const item of [profile,...Object.values(profile.stage_profiles||{})])Object.assign(item,{
         small_daily_days:[{date:'2026-09-01',orders:10},{date:'2026-09-03',orders:40},{date:'2026-09-04',orders:20}],
-        small_hourly_days:[],total_small:100,hard_errors:[],validation_issues:[],data_error:false
+        small_hourly_days:[],total_small:999,hard_errors:[],validation_issues:[],data_error:false
        });
       }
       Object.values(data).forEach(visit);

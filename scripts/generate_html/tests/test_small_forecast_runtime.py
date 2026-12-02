@@ -142,13 +142,16 @@ console.log(JSON.stringify({status,reference:select.value,total:kpi('total'),act
                 self.assertEqual(data['completion'], '—')
                 self.assertEqual(data['hidden'], error_hidden)
 
-    def test_ended_kpis_prefer_stage_total_then_maintained_total_then_complete_daily_sum(self):
-        for scenario, expected in [('ended-transition', '70'), ('ended-maintained', '50'), ('ended-daily', '10')]:
+    def test_ended_kpis_use_reported_total_even_with_alternative_daily_and_stage_totals(self):
+        for scenario in ('ended-transition', 'ended-maintained'):
             with self.subTest(scenario=scenario):
                 data = self.render_small_workspace(scenario)
-                self.assertEqual((data['total'], data['actual']), (expected, expected))
+                self.assertEqual((data['total'], data['actual']), ('50', '50'))
                 self.assertEqual(data['completion'], '100.0')
                 self.assertTrue(data['hidden'])
+        daily_only = self.render_small_workspace('ended-daily')
+        self.assertEqual(daily_only['total'], '—')
+        self.assertFalse(daily_only['hidden'])
 
     def test_static_page_move_migrates_only_valid_same_project_file_state(self):
         script = r"""

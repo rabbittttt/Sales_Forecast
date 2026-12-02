@@ -85,7 +85,10 @@ def table_records(workbook, name):
     rows = workbook[name].iter_rows(values_only=True)
     headers = [str(value or "").strip() for value in next(rows, ())]
     result = [dict(zip(headers, values)) for values in rows if any(value is not None for value in values)]
+    total_header = SUMMARY_TOTAL_HEADERS.get(canonical)
     for row in result:
+        if total_header and total_header not in row and "汇总" in row:
+            row[total_header] = row["汇总"]
         if name == DAILY_SHEET:
             # A single read adapter keeps existing consumers and old workbooks
             # compatible; these aliases are never extra exported columns.
@@ -136,6 +139,19 @@ def source_text(value):
 
 SMALL_CURVE_SHEET = "小订累计完成度"
 SMALL_DAILY_SHEET = "小订当日数量"
+SUMMARY_TOTAL_HEADERS = {
+    SMALL_DAILY_SHEET: "总小订",
+    SMALL_CANCEL_DAILY_SHEET: "小订期退订总数",
+    SMALL_CANCEL_SHEET: "小订期退订率",
+    "小转大当日数量": "首销期小转大总数",
+    "累计小订转化率": "首销期小订转化率",
+    "直接大定当日数量": "首销期直接大定总数",
+    "累计直接大定占比": "首销期直接大定占比",
+    "每日直接大定占比": "首销期直接大定占比",
+    LAUNCH_CANCEL_DAILY_SHEET: "累计小订退订数（含首销前）",
+    LAUNCH_CANCEL_SHEET: "累计小订退订率（含首销前）",
+    GROSS_DAILY_SHEET: "首销期大定总数",
+}
 D12_SHEET = "首销D1D2预测指标"
 PUBLIC_SHEET_ORDER = (
     GUIDE_SHEET, MASTER_SHEET, SMALL_HOURLY_SHEET, LAUNCH_HOURLY_SHEET, DAILY_SHEET, WEEKLY_SHEET,
@@ -387,7 +403,7 @@ def public_forecast_tables(book, data, emit, weekly_rows=(), as_of_date=None, ra
     guide = [
         ["口径", "数量与空值", "单位：单；0是已知无销量，空白是未知。未来日期不视为真实完成日。", None, None],
         ["口径", "订单by天", "同代际同日期一行，逐字段按优先级选值；选配比例表覆盖范围内省略日期按0。未更新日期及显式空白不补0。by时保存小时数量及已知小时分项，不存累计列；by天的首销分时核对列记录可用于完整日核对的分项。", None, None],
-        ["口径", "参考曲线", "小订当日数量直接读取车型配置「小订进度」，从小订开始日排列D1，缺值留空。小订累计完成度沿用逐日明细和总小订计算。进行中、当日或未来数据不作为完整终局参考；参考来源与终值资格见车型基本信息，D1/D2另标口径状态。", None, None],
+        ["口径", "参考曲线", "小订当日数量直接读取车型配置「小订进度」，从小订开始日排列D1。总小订为该车型小订窗口内已填日量之和，全空时留空。小订累计完成度沿用逐日明细和总小订计算。进行中、当日或未来数据不作为完整终局参考；参考来源与终值资格见车型基本信息，D1/D2另标口径状态。", None, None],
         ["口径", "小订退订", "两套退订指标均只含小订退订。首销期累计退订率按首销开始日排列D1，小订期累计退订率按小订开始日排列D1，各截取对应维护窗口；分母均为总小订。日量优先取整理表对应阶段的退订进度，缺值再取小订退订分析，真实0有效；累计只用兼容的真实累计，不混入大定退订。", None, None],
         ["口径", "首销期退订数量", "首销期退订当日数量从首销开始日 D1 起，逐日记录当天新增的小订退订，已知为零记 0，未知留空。首销期累计退订率计入已知的首销前累计退订。", None, None],
         ["口径", "小订期退订数量", "按小订开始日排列D1。小订与首销重叠的自然日，两张退订日量表共用逐日明细的同一笔数：首销期退订进度优先，其次小订期退订进度，再取退订分析。已填0有效。首销累计只衔接首销开始日前的退订。", None, None],
@@ -884,8 +900,10 @@ def refresh_small_reference_tables(book, masters, headers, lookup, configured_da
     curves = table_records(book, SMALL_CURVE_SHEET)
     identities = {(r.get("订单分析代际名"), r.get("历史传播名"), iso_day(r.get("小订开始"))) for r in curves}
     for master in masters:
+        # Only a matched reservation window with reported day quantities owns a total.
+        master["总小订"] = None
+        master["小订参考总量有效"] = False
         if has_reservation(master) is False:
-            master["小订参考总量有效"] = False
             continue
         identity = (master.get("订单分析代际名"), master.get("历史传播名"), iso_day(master.get("小订开始")))
         if identity not in identities and identity[2] and iso_day(master.get("小订结束")):
@@ -909,18 +927,14 @@ def refresh_small_reference_tables(book, masters, headers, lookup, configured_da
         values = [lookup.get((model, day), {}).get("小订数量") for day in dates]
         source_name = row.get("原始名称") or name or model
         maintained = [configured_daily.get((source_name, day)) for day in dates]
-        total = master.get("总小订") if master.get("总小订") is not None else row.get("总小订")
+        total = reported_total(maintained)
         ended = bool(end and end < today.isoformat())
-        if values and all(v is not None for v in values):
-            total = master.get("总小订") if master.get("总小订") is not None else sum(values)
-            row["总量来源"] = "车型基本信息" if master.get("总小订") is not None else "汇总实际小订合计"
-            row["来源文件"], row["来源Sheet"] = SUMMARY_NAME, DAILY_SHEET
         curve = cumulative(values, total) if isinstance(total, (int, float)) and total > 0 else [None] * len(values)
+        curve_source = ({"file": SUMMARY_NAME, "sheet": DAILY_SHEET} if values and all(v is not None for v in values)
+                        else {"file": row.get("来源文件"), "sheet": row.get("来源Sheet")})
         # Availability for forecasting is separate from preserving source facts.
-        if master.get("总小订") is None and isinstance(total, (int, float)) and total >= 0:
-            master["总小订"] = total
-        master.update({"小订总量来源": row.get("总量来源"),
-            "小订参考来源": source_text({"file": row.get("来源文件"), "sheet": row.get("来源Sheet")}),
+        master.update({"总小订": total, "小订总量来源": SMALL_DAILY_SHEET if total is not None else None,
+            "小订参考来源": source_text(curve_source),
             "小订参考总量有效": ended and isinstance(total, (int, float)) and total > 0})
         status = "未开始" if start and start > today.isoformat() else "进行中" if end and end >= today.isoformat() else "已结束" if end else "时间未维护"
         small_daily.append((name, status, maintained, start))
@@ -940,7 +954,7 @@ def refresh_small_reference_tables(book, masters, headers, lookup, configured_da
             rows.append(row)
         columns = list(small_headers)
         if name == SMALL_DAILY_SHEET:
-            columns.insert(2, "汇总")
+            columns.insert(2, SUMMARY_TOTAL_HEADERS[name])
         emit(name, columns, rows,
              set(day_headers) if name == SMALL_CURVE_SHEET else set())
 
@@ -997,11 +1011,11 @@ def refresh_small_cancel_reference(masters, data, emit, daily_lookup):
         records.append([name, safe_div(total, master.get("总小订")), *[safe_div(value, master.get("总小订")) for value in counts]])
         span = max(span, count)
     headers = [f"D{i+1}" for i in range(span)]
-    columns = ["传播名", "汇总", *headers]
-    emit(SMALL_CANCEL_DAILY_SHEET, columns,
-         [row+[None]*(len(columns)-len(row)) for row in quantity_records], set())
-    emit(SMALL_CANCEL_SHEET, columns,
-         [row+[None]*(len(columns)-len(row)) for row in records], {"汇总", *headers})
+    for sheet, values in ((SMALL_CANCEL_DAILY_SHEET, quantity_records), (SMALL_CANCEL_SHEET, records)):
+        metrics = [SUMMARY_TOTAL_HEADERS[sheet], *headers]
+        columns = ["传播名", *metrics]
+        emit(sheet, columns, [row+[None]*(len(columns)-len(row)) for row in values],
+             set(metrics) if sheet == SMALL_CANCEL_SHEET else set())
     return prelaunch
 
 
@@ -1016,15 +1030,7 @@ def refresh_reference_tables(book, data, emit, daily, today):
     lookup = {(r["订单分析代际名"], iso_day(r["日期"])): r for r in daily}
     actuals = {p["model"]: p for p in data.get("actuals", [])}
     mapping_status = {p["model"]: p.get("mapping_status") for p in data.get("history", [])}
-    targets = {p["name"]: p for p in data.get("targets", [])}
-    # Resolve the denominator before any rates, D1/D2 features or curves.
-    for r in masters:
-        model = r.get("订单分析代际名")
-        profile = actuals.get(model, {})
-        if has_reservation(r) is False:
-            continue
-        if r.get("总小订") in (None, "") and iso_day(r.get("首销开始")) == targets.get(model, {}).get("launch_date") and profile.get("total_small", 0) > 0:
-            r["总小订"] = profile["total_small"]
+    # Publish the daily-sheet denominator before calculating any rates or D1/D2 features.
     refresh_small_reference_tables(book, masters, headers, lookup, data.get("configured_small_daily", {}), emit, today)
     small_cancel_bases = refresh_small_cancel_reference(masters, data, emit, lookup)
     derived = {name: [] for name in ("小转大当日数量", "直接大定当日数量", GROSS_DAILY_SHEET, LAUNCH_CANCEL_DAILY_SHEET, "小转大累计完成度",
@@ -1087,7 +1093,7 @@ def refresh_reference_tables(book, data, emit, daily, today):
             ("留存大定到锁单率", "首销期锁单", "首销期留存大定"), ("大定到锁单率", "首销期锁单", "总大定")):
             top, bottom, previous = r.get(numerator), r.get(denominator), r.get(output)
             calculated = safe_div(top, bottom) if valid_quantity(top) and valid_quantity(bottom) and bottom > 0 else None
-            maintained_valid = valid_quantity(previous) and previous <= 1
+            maintained_valid = denominator != "总小订" and valid_quantity(previous) and previous <= 1
             # Derive rates after quantity resolution, even when an old rate is nonempty.
             # Without quantities keep only a valid independently maintained rate;
             # never replace unknown inputs with zero or swap lock-rate denominators.
@@ -1161,7 +1167,7 @@ def refresh_reference_tables(book, data, emit, daily, today):
     emit(D12_SHEET, D12_HEADERS, metric_rows, {k for k in D12_HEADERS if "/" in k or k.endswith("率")})
     day_headers = [f"D{i+1}" for i in range(max_days)]
     for title, records in derived.items():
-        metrics = day_headers if "完成度" in title else ["汇总", *day_headers]
+        metrics = [SUMMARY_TOTAL_HEADERS[title], *day_headers] if title in SUMMARY_TOTAL_HEADERS else day_headers
         padded = [row+[None]*(len(metrics)+1-len(row)) for row in records]
         emit(title, ["传播名", *metrics], padded, set(metrics) if "当日数量" not in title else set())
     complete_master_fields(book, masters, headers)
@@ -1255,7 +1261,9 @@ def read_public_forecast(book, history, today=None):
         model = row["订单分析代际名"]
         if model in by_model:
             continue
-        small_total = row.get("总小订") if row.get("小订参考总量有效", True) and has_reservation(row) is not False else None
+        applies = has_reservation(row) is not False
+        reported_small = row.get("总小订")
+        small_total = reported_small if applies and (row.get("小订参考总量有效", True) or reported_small == 0) else None
         windows[model_key(model)] = {"generation": model, "history_model": row.get("历史传播名"),
             "primary_generation": row.get("primary_generation") or model,
             "secondary_generation": row.get("secondary_generation") or "",
@@ -1267,7 +1275,7 @@ def read_public_forecast(book, history, today=None):
                    "days": [], "cancel_days": [], "hourly_days": [], "small_hourly_days": [],
                    "small_daily_days": [], "small_daily_sources": {}}
         if canonical:
-            profile.update(_summary_resolved=True, total_small=small_total or 0,
+            profile.update(_summary_resolved=True, total_small=small_total if applies else 0,
                 day_source={"file": SUMMARY_NAME, "sheet": DAILY_SHEET})
         launch_start = profile["launch_date"]
         launch_end = windows[model_key(model)]["end_date"]
@@ -1287,7 +1295,7 @@ def read_public_forecast(book, history, today=None):
             if canonical and launch_start:
                 index = (date.fromisoformat(order_date)-date.fromisoformat(launch_start)).days+1
                 rate = cancel_curves.get(row.get("历史传播名"), {}).get(f"D{index}")
-                if isinstance(rate, (int, float)) and profile["total_small"] > 0:
+                if isinstance(rate, (int, float)) and small_total is not None and small_total > 0:
                     profile["days"][-1]["cancel"] = rate * profile["total_small"]
             if not canonical:
                 profile["day_source"] = {"file": r.get("来源文件"), "sheet": r.get("来源Sheet")}
@@ -1412,7 +1420,7 @@ def read_public_forecast(book, history, today=None):
             final_total = None
         complete = bool(final_total and end and end < current.isoformat() and row.get("小订参考总量有效", True))
         actual = any(value is not None for value in daily)
-        if complete or final_total == 0:
+        if canonical or complete or final_total == 0:
             total = final_total
         else:
             total = sum(v for v in daily if v is not None) if actual else None

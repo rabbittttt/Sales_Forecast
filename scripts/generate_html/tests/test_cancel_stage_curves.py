@@ -128,7 +128,7 @@ class CancelStageCurvesTests(TestCase):
         self.assertEqual(self.values(book, SMALL_CANCEL_SHEET, 3), [.02, .05, .12])
         self.assertEqual(self.values(book, SMALL_CANCEL_DAILY_SHEET, 3), [2, 3, 7])
         self.assertEqual(self.values(book, LAUNCH_CANCEL_SHEET, 3), [.12, .14, .14])
-        self.assertEqual(table_records(book, LAUNCH_CANCEL_DAILY_SHEET)[0]['汇总'], 14)
+        self.assertEqual(table_records(book, LAUNCH_CANCEL_DAILY_SHEET)[0]['累计小订退订数（含首销前）'], 14)
         self.assertEqual(table_records(book, D12_SHEET)[0]['D1退订'], 7)
 
     def test_missing_launch_value_uses_same_date_small_stage_value_before_report(self):
@@ -144,7 +144,7 @@ class CancelStageCurvesTests(TestCase):
         self.assertEqual(day['退订数量'], 0)
         self.assertEqual(self.values(book, SMALL_CANCEL_DAILY_SHEET, 3), [2, 3, 0])
         self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET, 3), [0, 2, 0])
-        self.assertEqual(table_records(book, LAUNCH_CANCEL_DAILY_SHEET)[0]['汇总'], 7)
+        self.assertEqual(table_records(book, LAUNCH_CANCEL_DAILY_SHEET)[0]['累计小订退订数（含首销前）'], 7)
 
     def test_legacy_source_and_summary_readers_remain_compatible(self):
         book = source_fixtures.SourceBackfillEndToEndTests.build(self, source_quantities={'退订进度': [7, None, 0]})
@@ -160,20 +160,20 @@ class CancelStageCurvesTests(TestCase):
         self.assertEqual(current[0]['cancel_progress'], [.07, .09, .09])
 
     def test_optional_missing_denominator_does_not_fabricate_rate(self):
-        book = reference_fixtures.ForecastReferenceBackfillTests.build(self, small_total=None,
+        book = reference_fixtures.ForecastReferenceBackfillTests.build(self, small_total=None, configured_orders=(),
             raw_fields={'small_daily_days': [], 'small_daily_sources': {}},
             history={SMALL_CANCEL_DAILY_SHEET: {'测试车': [2, 0]}})
         self.assertEqual(self.values(book, SMALL_CANCEL_SHEET), [None, None])
         self.assertEqual(self.values(book, SMALL_CANCEL_DAILY_SHEET), [2, 0])
 
     def test_launch_summary_includes_reservation_cancels_once(self):
-        book = reference_fixtures.ForecastReferenceBackfillTests.build(self, small_total=10000,
+        book = reference_fixtures.ForecastReferenceBackfillTests.build(self, configured_orders=(6000, 4000),
             history={SMALL_CANCEL_DAILY_SHEET: {'测试车': [600, 400]},
                      LAUNCH_CANCEL_DAILY_SHEET: {'测试车': [500, 0, None]}})
         day = table_records(book, LAUNCH_CANCEL_DAILY_SHEET)[0]
         rate = table_records(book, LAUNCH_CANCEL_SHEET)[0]
-        self.assertEqual((day['汇总'], day['D1'], day['D2']), (1500, 500, 0))
-        self.assertEqual((rate['汇总'], rate['D1']), (.15, .15))
+        self.assertEqual((day['累计小订退订数（含首销前）'], day['D1'], day['D2']), (1500, 500, 0))
+        self.assertEqual((rate['累计小订退订率（含首销前）'], rate['D1']), (.15, .15))
 
     def test_matching_stage_name_wins_even_when_legacy_and_small_come_first(self):
         book = Workbook()

@@ -606,8 +606,8 @@ class SourceBackfillEndToEndTests(TestCase):
             book.close()
         book = self.build(maintained={'总小订':1100}, source_edit=source_edit, add_sources=add_sources)
         row = table_records(book, SMALL_DAILY_SHEET)[0]
-        self.assertEqual((row['D1'], row['D2'], row['汇总']), (40, None, 40))
-        self.assertEqual(table_records(book, SMALL_CURVE_SHEET)[0]['D2'], 1)
+        self.assertEqual((row['D1'], row['D2'], row['总小订']), (40, None, 40))
+        self.assertEqual(table_records(book, SMALL_CURVE_SHEET)[0]['D2'], (40 + 1060) / 40)
         self.assertNotIn('.refreshing.xlsx', table_records(book, MASTER_SHEET)[0]['订单来源文件'])
 
     def test_configured_small_progress_keeps_zero_after_gap_on_launch_d1(self):
@@ -620,4 +620,4 @@ class SourceBackfillEndToEndTests(TestCase):
             book.close()
         book = self.build(maintained={'小订结束日期':datetime(2026, 9, 1)}, source_edit=source_edit)
         row = table_records(book, SMALL_DAILY_SHEET)[0]
-        self.assertEqual([row[k] for k in ('D1', 'D2', 'D3', '汇总')], [40, None, 0, 40])
+        self.assertEqual([row[k] for k in ('D1', 'D2', 'D3', '总小订')], [40, None, 0, 40])

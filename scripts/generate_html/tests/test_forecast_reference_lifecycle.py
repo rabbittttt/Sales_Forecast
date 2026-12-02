@@ -69,7 +69,7 @@ class SummaryLifecycleTests(TestCase):
         curve = table_records(book, SMALL_CURVE_SHEET)[0]
         self.assertEqual(daily['小订阶段'], '进行中')
         self.assertEqual((daily['D1'], daily['D2'], daily['D4']), (None, None, None))
-        self.assertEqual(curve['D2'], .1)
+        self.assertIsNone(curve['D2'])
         profiles, _, small, _ = read_public_forecast(book, [], today=date(2026, 1, 4))
         self.assertFalse(small[0]['total_complete'])
         self.assertEqual(small[0]['daily_orders'], [0, 10])
@@ -96,9 +96,28 @@ class SummaryLifecycleTests(TestCase):
         normalize_public_names(book, {}, emit)
         sheet = book[SMALL_CURVE_SHEET]
         col = next(c.column for c in sheet[1] if c.value == 'D2')
-        self.assertEqual(sheet.cell(2, col).value, .1)
+        self.assertEqual(sheet.cell(2, col).value, 1)
         self.assertEqual(sheet.cell(2, col).number_format, '0.0%')
         self.assertNotIn('%', book[SMALL_DAILY_SHEET].cell(2, col).number_format)
+        for title, total in {
+            '小订当日数量': '总小订',
+            '小订期退订当日数量': '小订期退订总数',
+            '小订期累计退订率': '小订期退订率',
+            '小转大当日数量': '首销期小转大总数',
+            '累计小订转化率': '首销期小订转化率',
+            '直接大定当日数量': '首销期直接大定总数',
+            '累计直接大定占比': '首销期直接大定占比',
+            '每日直接大定占比': '首销期直接大定占比',
+            '首销期退订当日数量': '累计小订退订数（含首销前）',
+            '首销期累计退订率': '累计小订退订率（含首销前）',
+            '大定当日数量': '首销期大定总数',
+        }.items():
+            with self.subTest(title=title):
+                headers = [c.value for c in book[title][1]]
+                self.assertNotIn('汇总', headers)
+                self.assertEqual(headers[headers.index('D1')-1], total)
+                self.assertEqual('%' in book[title].cell(2, headers.index(total)+1).number_format,
+                                 '率' in title or '占比' in title)
         book.close()
 
     def test_new_lock_rate_headers_are_distinct_and_new_end_date_is_read(self):

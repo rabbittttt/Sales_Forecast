@@ -147,13 +147,15 @@ class MissingSourceMatrixTests(TestCase):
         for i in range(2):
             value = expected(f'2026-08-{30+i:02d}', '小订数量', i)
             small_running = small_running+value if small_running is not None and value is not None else None
-            self.assertEqual(small_curve.get(f'D{i+1}'), small_running/100 if small_running is not None else None)
+            self.assertEqual(small_curve.get(f'D{i+1}'), small_running/100
+                             if maintained == 'complete' and small_running is not None else None)
         fields = ('大定', '小转大', '直接大定', '留存大定', '交车锁单', '退订数量')
         expected_days = [{f: expected(f'2026-09-{i+1:02d}', f, i) for f in fields} for i in range(3)]
         for i, values in enumerate(expected_days, 1):
             for field, value in values.items():
                 self.assertEqual(lookup.get(f'2026-09-{i:02d}', {}).get(field), value, (field, i, present))
         master = table_records(book, MASTER_SHEET)[0]
+        self.assertEqual(master['总小订'], 100 if maintained == 'complete' else None)
         for field, total in (('大定', '总大定'), ('小转大', '总小转大'), ('直接大定', '总直接大定'),
                              ('留存大定', '首销期留存大定'), ('交车锁单', '首销期锁单'), ('退订数量', '总退订')):
             values = [r[field] for r in expected_days]

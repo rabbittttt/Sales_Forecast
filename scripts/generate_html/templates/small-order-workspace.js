@@ -2,7 +2,7 @@
     const workspace=root.querySelector('[data-small-order-workspace]');if(!workspace)return;
     const history=(data.small_order_history||[]).map(item=>item.daily_actual===false
       ? {...item,daily_orders:[],dates:[],small_progress:[],d1_share:null} : item);
-    const sameModel=context.sameModel,targetState=context.targetState,findActual=context.findActual,findStageActual=context.findStageActual,today=context.todayIso;
+    const sameModel=context.sameModel,targetState=context.targetState,findActual=context.findActual,today=context.todayIso;
     const setEstimate=createForecastEstimateLogger(workspace);
     const targetItem=()=>{const target=targetState(),matches=history.filter(item=>sameModel(item.generation||item.model,target.name)||sameModel(item.model,target.name));return matches.find(item=>item.small_start_date===target.smallStartDate)||matches[0]||null};
     const minimumEvidence=3;
@@ -104,8 +104,8 @@
       workspace.querySelector('[data-small-score]').innerHTML=renderLifecycleScorePage(dailyScore,hourlyScore);
     };
     const enforceDistinctRefs=()=>{const used=new Set();selects.forEach(select=>{if(select.value&&used.has(select.value))select.value='';if(select.value)used.add(select.value)});selects.forEach(select=>{for(const option of select.options)option.disabled=!!option.value&&(sameModel(option.dataset.model||option.textContent,targetState().name)||selects.some(other=>other!==select&&other.value===option.value))})};
-    const update=()=>{enforceDistinctRefs();const target=targetState(),stage=stageFor(target),current=targetItem(),actual=findActual(target.name),transition=findStageActual(target.name,'before'),transitionTotal=Number(transition?.total_small||0),transitionSource=transition?.field_sources?.['总小订']||transition?.selected_source_label||'数据缺失',targetDays=Math.max(stage.days||target.smallDays||current?.daily_orders?.length||1,1),refs=selectedRefs();
-      const stageLabel=stage.key==='active'?`${stage.label} · D${stage.day}`:stage.label,error=root.querySelector('[data-small-error]');let message='',confidence='中置信度',d1=NaN,total=0,actualTotal=0,completion=NaN,intradayFloorInfo='',hourly=null,finalSource=transitionSource;
+    const update=()=>{enforceDistinctRefs();const target=targetState(),stage=stageFor(target),current=targetItem(),actual=findActual(target.name),targetDays=Math.max(stage.days||target.smallDays||current?.daily_orders?.length||1,1),refs=selectedRefs();
+      const stageLabel=stage.key==='active'?`${stage.label} · D${stage.day}`:stage.label,error=root.querySelector('[data-small-error]');let message='',confidence='中置信度',d1=NaN,total=0,actualTotal=0,completion=NaN,intradayFloorInfo='',hourly=null;
       setForecastStageSummary(root,'small',stageLabel,'按小订日期校验已结束完整日；最终总小订由预测得出。');
       const dates=current?.dates||[],daily=current?.daily_orders||[],fallback=current?.daily_actual===true?daily.map((orders,index)=>({date:dates[index],orders})):[],checked=completedSmallOrderDays(target.smallStartDate,target.smallEndDate,today(),actual?.small_daily_days||[],fallback),actualRows=checked.rows;actualTotal=actualRows.length?actualRows.reduce((sum,row)=>sum+row.orders,0):NaN;
       // Known D1 observations remain actuals even when forecasting lacks an
@@ -138,13 +138,11 @@
           if(hourly.dailyFloorRaised)intradayFloorInfo=`同日最新观测${fmt(actualTotal)}单，D1预测已按此下限抬升；重叠快照不相加，当日仍未结束。`;
           const d1Share=referenceCompletion(1,targetDays);if(!Number.isFinite(d1Share)||d1Share<=0)message='所选累计参考缺少有效D1占比，无法由D1推算总小订。';else{total=targetDays===1?d1:d1/d1Share;completion=actualTotal/Math.max(total,1);confidence='中高置信度 · 已发生＋剩余小时预测';}}}
       }else if(stage.key==='ended'){
-        const maintained=current?.reported_total===0?0:current?.total_complete!==false?current?.total:null;
-        const daySum=actualRows.length&&!checked.missing.length?actualTotal:null;
-        total=(transitionTotal>0?transitionTotal:null)??maintained??daySum??NaN;
+        total=window.ForecastMath.observedQuantity(current?.reported_total);
         d1=actualRows.find(row=>row.date===target.smallStartDate)?.orders??NaN;
         if(Number.isFinite(total))actualTotal=total;
         completion=total>0?1:NaN;confidence='真实终值';
-        if(!Number.isFinite(total))message='小订期已结束，但汇总中没有明确最终总量或完整真实日合计。';
+        if(!Number.isFinite(total))message='小订期已结束，「小订当日数量」缺少已填日量，无法计算总小订。';
       }else{
         if(!actualRows.length){message='小订D1已过，但汇总中没有已结束日期的真实小订。'}else{completion=referenceCompletion(checked.expected,targetDays);if(!Number.isFinite(completion)||completion<=0)message=`参考车型D${checked.expected}累计完成率不可用。`;else{total=Math.max(actualTotal,actualTotal/completion);d1=actualRows[0].orders;confidence=actualRows.length>=3?'高置信度 · 真实进度':'中置信度 · 早期进度';}}
       }
@@ -181,7 +179,7 @@
           allocated.forEach((orders,i)=>rows.push({label:`D${indices[i]+1}`,date:calendar(target.smallStartDate,indices[i]).date,orders,actual:false,observed:stage.key==='active'&&i===0?observed:undefined}));
         }
       }
-      if(stage.key==='ended'&&!(transitionTotal>0))finalSource=current?.reported_total!=null||current?.total_complete?current.total_source||'阶段汇总':'完整真实日合计';
+      const finalSource='「小订当日数量」的已填日量合计';
       const displayActual=Number.isFinite(actualTotal)?actualTotal:current?.reported_total;
       const setKpi=(key,value,suffix='')=>{const node=workspace.querySelector(`[data-small-kpi="${key}"]`);if(node)node.textContent=value};setKpi('d1',message||!Number.isFinite(d1)?'—':fmt(d1));setKpi('total',message?'—':fmt(total));setKpi('actual',Number.isFinite(displayActual)?fmt(displayActual):'—');setKpi('completion',message||!Number.isFinite(completion)?'—':(completion*100).toFixed(1));workspace.querySelector('[data-small-confidence]').textContent=message?(target.hasSmall===false?'无小订阶段':'预测条件不足'):confidence;workspace.querySelector('[data-small-chart]').innerHTML=message?(actualRows.length?renderLifecycleBars(actualRows,'orders'):'<div class="empty-image">暂无可绘制的小订数据，具体原因见上方提示</div>'):renderLifecycleBars(rows,'orders');showForecastCondition(error,{stage:'小订预测',state:target.hasSmall===false?'不适用':'条件不足',reasons:[message],impact:target.hasSmall===false?'不执行小订预测；首销和平销仍可预测。':'小订暂不输出预测；已知实际小订保留。'});const source=workspace.querySelector('[data-small-source]'),sourceText=message?message:stage.key==='before'?`按主辅参考最终小订量级测算；不把预测值当作真实进度。`:stage.key==='d1'?'按有效分时快照拟合D1全天，同日最新观测作为下限；再按参考D1占比推算最终总小订。':stage.key==='ended'?`小订期已结束，真实日量按“整理表→小订选配比例→小订退订分时汇总”取值；最终总小订取自${finalSource}。${actualRows.length?'逐日走势取自真实日量。':'当前缺少真实逐日小订。'}`:`已发生${actualRows.length}个完整日，真实累计${fmt(actualTotal)}单 ÷ 参考同期完成率${Number.isFinite(completion)?(completion*100).toFixed(1)+'%':'—'}。`;source.textContent=sourceText+(intradayFloorInfo?' '+intradayFloorInfo:'');setForecastStageSummary(root,'small',stageLabel,source.textContent);
       setEstimate('small_before_estimate',stage.key==='before'&&!message?`${target.name} | 小订终局总量为估算：主辅参考加权；D1=总量×参考D1占比`:'');

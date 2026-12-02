@@ -13,8 +13,12 @@ from tests import test_public_forecast_tables
 
 
 class ResolvedSummaryTests(TestCase):
-    def make(self, customize=None):
-        return test_public_forecast_tables.PublicForecastTablesTests().make_public(customize=customize)
+    def make(self, customize, as_of=date(2026, 1, 4)):
+        def source(data):
+            # The launch ratios below use 100 reported reservations across two days.
+            data['small_order_history'][0]['daily_orders'] = [40, 60]
+            customize(data)
+        return test_public_forecast_tables.PublicForecastTablesTests().make_public(customize=source, as_of=as_of)
 
     def test_launch_partial_fields_survive_blank_gross(self):
         from modules.sales_forecast import _read_actual_profiles
@@ -62,7 +66,7 @@ class ResolvedSummaryTests(TestCase):
                 '总大定当日数量': {'历史车': [20, 40]},
                 '退订当日数量': {'历史车': [2, None]},
             }
-        book = test_public_forecast_tables.PublicForecastTablesTests().make_public(customize=customize, as_of=date(2026, 1, 5))
+        book = self.make(customize, as_of=date(2026, 1, 5))
         metric = table_records(book, D12_SHEET)[0]
         self.assertEqual((metric['D1小转大'], metric['D2小转大'], metric['D1+D2小转大']), (1, 8, 9))
         self.assertEqual((metric['D1大定'], metric['D2大定']), (20, 40))
@@ -111,7 +115,7 @@ class ResolvedSummaryTests(TestCase):
             ]
             raw['cancel_source'] = {'file': '小订退订分析.xlsx', 'sheet': '测试车日度退订'}
             data['reference_daily'] = {'退订当日数量': {'历史车': [32, 5, 7]}}
-        book = test_public_forecast_tables.PublicForecastTablesTests().make_public(customize=customize, as_of=date(2026, 1, 6))
+        book = self.make(customize, as_of=date(2026, 1, 6))
         days = {r['日期']: r for r in table_records(book, DAILY_SHEET)}
         self.assertEqual(days[datetime(2026, 1, 3)]['退订数量'], 32)
         self.assertEqual(days[datetime(2026, 1, 4)]['退订数量'], 5)
