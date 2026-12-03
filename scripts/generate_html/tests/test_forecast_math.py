@@ -524,7 +524,9 @@ class ForecastMathTests(unittest.TestCase):
     def daily_runtime(self, expression):
         script = read_template(ROOT / "templates/dashboard.js")
         declarations = [next(line.strip() for line in script.splitlines() if line.strip().startswith('const '+name+'='))
-                        for name in ('adaptedDailyOrders', 'naturalDailyOrders', 'dailyUnavailable', 'rankedForTask', 'dailyShape')]
+                        for name in ('adaptedDailyOrders', 'naturalDailyOrders', 'dailyUnavailable', 'dailyShape')]
+        start = script.index('    const scoreEligibility=')
+        ranking = script[start:script.index('    const renderScoreDashboard=', start)]
         valid = {'model':'完整参考', 'days':40, 'launch_date':'2026-09-01', 'end_date':'2026-10-10',
                  'daily_orders':[100]+[10]*39}
         partial = dict(valid, model='未收齐参考', daily_orders=[100]+[10]*19)
@@ -532,7 +534,7 @@ class ForecastMathTests(unittest.TestCase):
             + 'const valid='+json.dumps(valid)+',partial='+json.dumps(partial)+';'
             + "const historyList=[partial,valid],scoredForTask=()=>historyList.map(item=>({item,summary:{coverage:1}}));"
             + "const historicalFactor=()=>1,slotWeight=index=>index===0?.7:.3,genericDailyShape=m.genericDailyShape;"
-            + ''.join(declarations) + 'return '+expression+';})()')
+            + ''.join(declarations) + ranking + 'return '+expression+';})()')
 
     def test_page_recommendation_excludes_partial_daily_reference(self):
         result = self.daily_runtime("rankedForTask('daily',{days:40}).map(row=>row.item.model)")

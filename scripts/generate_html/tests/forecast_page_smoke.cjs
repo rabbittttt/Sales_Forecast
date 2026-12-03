@@ -247,9 +247,13 @@ async function checkLayout(page, frame, {singleCampaign}) {
         assert(await tasks.count() >= (stage === 'steady' ? 1 : 2));
         for (const width of [390,1440]) {
           await page.setViewportSize({width,height:900});
-          const dividers = await tasks.evaluateAll(sections => {
-            const pane = sections[0].closest('[data-forecast-stage-pane]');
-            const reference = getComputedStyle(pane.querySelector('.forecast-evidence-controls > .forecast-evidence-group-head'));
+          const measurement = await frame.waitForFunction(stage => {
+            const pane = document.querySelector('[data-forecast-stage-pane="'+stage+'"].active');
+            const referenceHead = pane?.querySelector('.forecast-evidence-controls > .forecast-evidence-group-head');
+            const sections = [...(pane?.querySelectorAll('.forecast-score-page .forecast-score-detail') || [])]
+              .filter(section => section.getBoundingClientRect().width > 0);
+            if (!referenceHead || sections.length < (stage === 'steady' ? 1 : 2)) return false;
+            const reference = getComputedStyle(referenceHead);
             return sections.map(section => {
               const header = section.querySelector(':scope > .forecast-score-section-head');
               const title = header.querySelector('h4');
@@ -270,7 +274,9 @@ async function checkLayout(page, frame, {singleCampaign}) {
                 single:!section.querySelector(':scope > hr') && getComputedStyle(title).borderBottomWidth === '0px',
               };
             });
-          });
+          }, stage);
+          const dividers = await measurement.jsonValue();
+          await measurement.dispose();
           for (const line of dividers) assert(line.sameLine && line.fullWidth && line.belowTitle && line.inlinePurpose && line.single,
             stage + ' ' + width + 'px task divider: ' + JSON.stringify(line));
         }
