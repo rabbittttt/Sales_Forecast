@@ -116,11 +116,12 @@ class ReservationCancellationContractTests(TestCase):
         book.active.append(['测试车', '测试车', '2026-01-03', '2026-01-04', 2, '2026-01-01', '2026-01-02', None])
         stamps = [(date(2026, 1, 2)+timedelta(days=i)).isoformat() for i in range(5)]
         values = [20, 25, 28, 40, 55]
-        data = {'configured_small_daily': {('测试车', '2026-01-01'): 60, ('测试车', '2026-01-02'): 40},
-                'resolved_cancel_cumulative': {('测试车', day): value for day, value in zip(stamps, values)},
+        data = {'resolved_cancel_cumulative': {('测试车', day): value for day, value in zip(stamps, values)},
                 'reference_daily': {'小转大当日数量': {'测试车': [1, 1, 1, 1]}}}
         daily = [{'订单分析代际名': '测试车', '日期': day, '退订数量': value}
                  for day, value in zip(stamps[1:], [5, 3, 12, 15])]
+        daily.extend({'订单分析代际名': '测试车', '日期': day, '小订数量': value}
+                     for day, value in [('2026-01-01', 60), ('2026-01-02', 40)])
         def emit(name, headers, rows, percent_headers=None):
             if name in book.sheetnames:
                 del book[name]

@@ -357,6 +357,26 @@ class SalesForecastStageTests(unittest.TestCase):
         self.assertIn("小订by天表头日期", message)
         self.assertIn("与首日间隔不符", message)
 
+    def test_small_order_dates_align_to_campaign_start_with_reordered_and_repeated_columns(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "小订及首销数据整理.xlsx"
+            workbook = Workbook()
+            summary = workbook.active
+            summary.title = "车型汇总"
+            summary.append(["车型", "小订开始", "小订结束"])
+            summary.append(["测试车", date(2026, 9, 1), date(2026, 9, 3)])
+            sheet = workbook.create_sheet("小订by天")
+            d2, d3 = date(2026, 9, 2), date(2026, 9, 3)
+            sheet.append(["小订", d3, d2, d3, d2, date(2026, 9, 4), date(2026, 8, 31), "总计"])
+            sheet.append(["测试车", 0, None, 99, 12, 123, 456, 999])
+            workbook.save(path)
+            workbook.close()
+            with patch("modules.sales_forecast._read_model_mapping", return_value={}), patch("modules.sales_forecast._read_model_master", return_value={}):
+                _, rows = _read_small_order_history(path)
+        self.assertEqual(rows[0]["dates"], ["2026-09-01", "2026-09-02", "2026-09-03"])
+        self.assertEqual(rows[0]["daily_orders"], [None, 12, 0])
+        self.assertEqual(rows[0]["total"], 12)
+
     def test_small_order_total_prefers_summary_and_flags_mismatch(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "小订及首销数据整理.xlsx"

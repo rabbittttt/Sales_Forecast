@@ -25,7 +25,8 @@ class SummaryLifecycleTests(TestCase):
         book = test_public_forecast_tables.PublicForecastTablesTests().make_public(
             customize=customize, as_of=date(2026, 1, 5))
         small = table_records(book, SMALL_DAILY_SHEET)[0]
-        self.assertEqual([small[f'D{i}'] for i in range(1, 6)], [None]*5)
+        self.assertEqual([small[f'D{i}'] for i in range(1, 6)], [20, 0, 12, 9, 999])
+        self.assertEqual(small['总小订'], 1040)
         for title, expected in [('小转大当日数量', [10, 8, 999]),
                                 ('直接大定当日数量', [20, 32, 999])]:
             row = table_records(book, title)[0]
@@ -68,8 +69,8 @@ class SummaryLifecycleTests(TestCase):
         daily = table_records(book, SMALL_DAILY_SHEET)[0]
         curve = table_records(book, SMALL_CURVE_SHEET)[0]
         self.assertEqual(daily['小订阶段'], '进行中')
-        self.assertEqual((daily['D1'], daily['D2'], daily['D4']), (None, None, None))
-        self.assertIsNone(curve['D2'])
+        self.assertEqual((daily['D1'], daily['D2'], daily['D3'], daily['D4']), (0, 10, None, 999))
+        self.assertEqual(curve['D2'], 10 / 1009)
         profiles, _, small, _ = read_public_forecast(book, [], today=date(2026, 1, 4))
         self.assertFalse(small[0]['total_complete'])
         self.assertEqual(small[0]['daily_orders'], [0, 10])

@@ -43,8 +43,11 @@ class ForecastReferenceBackfillTests(TestCase):
                       end_date='2026-01-05', days=3, small_start_date='2026-01-01',
                       small_end_date='2026-01-02')
         data = {'targets': [target], 'actuals': [raw],
-                'configured_small_daily': {('测试车', f'2026-01-0{i}'): value
-                                           for i, value in enumerate(configured_orders, 1)},
+                'small_order_history': [{'model': '测试车', 'generation': '测试车',
+                                         'daily_actual': True, 'source_sheet': '小订by天',
+                                         'small_start_date': '2026-01-01', 'small_end_date': '2026-01-02',
+                                         'dates': ['2026-01-01', '2026-01-02'],
+                                         'daily_orders': list(configured_orders)}] if configured_orders else [],
                 'history': [{'model': '测试车', 'generation': '测试车', 'launch_date': '2026-01-03',
                              'days': 3, 'daily_orders': []}],
                 'reference_daily': history or {}}
@@ -79,11 +82,14 @@ class ForecastReferenceBackfillTests(TestCase):
         self.assertEqual(self.record(book, '累计退订率')['D3'], .25)
         self.assertEqual(self.record(book, D12_SHEET)['D1退订率'], .05)
 
-    def test_only_filled_configured_days_supply_total_even_when_other_sources_report_orders(self):
-        for configured, total in (((5, None), 5), ((0, None), 0), ((None, None), None)):
+    def test_each_resolved_small_day_supplies_the_total_for_dependent_rates(self):
+        for configured, resolved in (((5, None), (5, 12)), ((0, None), (0, 12)),
+                                     ((None, None), (8, 12)), ((0, 0), (0, 0))):
             with self.subTest(configured=configured):
                 book = self.build(daily=self.quantities(), small_total=999, configured_orders=configured)
-                self.assertEqual(self.record(book, '小订当日数量')['总小订'], total)
+                total = sum(resolved)
+                summary = self.record(book, '小订当日数量')
+                self.assertEqual((summary['D1'], summary['D2'], summary['总小订']), (*resolved, total))
                 self.assertEqual(self.record(book)['总小订'], total)
                 self.assertEqual(self.record(book, D12_SHEET)['总小订'], total)
                 self.assertEqual(self.record(book, '累计小订转化率')['首销期小订转化率'],

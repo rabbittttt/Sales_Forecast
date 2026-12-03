@@ -1637,17 +1637,14 @@ def append_forecast_views(path, as_of_date, workbook=None):
     module.as_of_date = date.fromisoformat(as_of_date) if as_of_date else None
     owns_workbook = workbook is None
     book = load_workbook(path) if owns_workbook else workbook
-    configured_daily = {}
     with summary_scope(path, workbook=book) as summary:
-        dashboard = module._build_from_sources(summary["store"], Subject("summary", "鸿蒙智行", "group"),
-                                               configured_daily=configured_daily)
+        dashboard = module._build_from_sources(summary["store"], Subject("summary", "鸿蒙智行", "group"))
         if dashboard is None:
             raise ValueError("汇总未生成有效销量预测数据，请检查原始历史基准")
         mix_daily = {}
         weekly_rows = forecast_weekly_orders(summary["store"], dashboard, module.as_of_date or date.today(), mix_daily, collect_only=True)
     data = dashboard.views["week"]["pages"]["预测方案"]["workspace"]["data"]
     data["mix_daily"] = mix_daily
-    data["configured_small_daily"] = configured_daily
     data["reference_daily"] = {
         name: {row[0]: list(row[1:]) for row in book[name].iter_rows(min_row=2, values_only=True) if row[0]}
         for name in ("小转大当日数量", "直接大定当日数量", GROSS_DAILY_SHEET, LAUNCH_CANCEL_DAILY_SHEET, SMALL_CANCEL_DAILY_SHEET) if name in book.sheetnames

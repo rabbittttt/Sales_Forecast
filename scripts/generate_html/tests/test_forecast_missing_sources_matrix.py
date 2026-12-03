@@ -136,26 +136,31 @@ class MissingSourceMatrixTests(TestCase):
             if field == '交车锁单' and 'lock_mix' in present and available:
                 return 20
             return None
+        small = table_records(book, SMALL_DAILY_SHEET)[0]
+        known_orders = []
         for i in range(2):
             day = f'2026-08-{30+i:02d}'
             value = expected(day, '小订数量', i)
             self.assertEqual(lookup.get(day, {}).get('小订数量'), value, ('小订', day, present))
-            small = table_records(book, SMALL_DAILY_SHEET)[0]
-            self.assertEqual(small.get(f'D{i+1}'), [40, 60][i] if maintained == 'complete' else None)
+            self.assertEqual(small.get(f'D{i+1}'), value)
+            if value is not None:
+                known_orders.append(value)
+        small_total = sum(known_orders) if known_orders else None
+        self.assertEqual(small['总小订'], small_total)
         small_curve = table_records(book, SMALL_CURVE_SHEET)[0]
         small_running = 0
         for i in range(2):
             value = expected(f'2026-08-{30+i:02d}', '小订数量', i)
             small_running = small_running+value if small_running is not None and value is not None else None
-            self.assertEqual(small_curve.get(f'D{i+1}'), small_running/100
-                             if maintained == 'complete' and small_running is not None else None)
+            self.assertEqual(small_curve.get(f'D{i+1}'), small_running/small_total
+                             if small_total and small_running is not None else None)
         fields = ('大定', '小转大', '直接大定', '留存大定', '交车锁单', '退订数量')
         expected_days = [{f: expected(f'2026-09-{i+1:02d}', f, i) for f in fields} for i in range(3)]
         for i, values in enumerate(expected_days, 1):
             for field, value in values.items():
                 self.assertEqual(lookup.get(f'2026-09-{i:02d}', {}).get(field), value, (field, i, present))
         master = table_records(book, MASTER_SHEET)[0]
-        self.assertEqual(master['总小订'], 100 if maintained == 'complete' else None)
+        self.assertEqual(master['总小订'], small_total)
         for field, total in (('大定', '总大定'), ('小转大', '总小转大'), ('直接大定', '总直接大定'),
                              ('留存大定', '首销期留存大定'), ('交车锁单', '首销期锁单'), ('退订数量', '总退订')):
             values = [r[field] for r in expected_days]
@@ -207,6 +212,30 @@ class MissingSourceMatrixTests(TestCase):
                 for field, family, value in (('大定', 'order_mix', 91), ('留存大定', 'order_mix', 70), ('交车锁单', 'lock_mix', 49)):
                     if family in present:
                         self.assertEqual(weeks.get(period, {}).get(field), value+extra, (period, field, stamp))
+
+    def test_ended_m8_uses_mix_then_hourly_orders_for_missing_configured_days(self):
+        self.model = '问界 M8 2027款'
+        def edit_mix(folder):
+            path = folder / '鸿蒙智行小订选配比例分析.xlsx'
+            book = load_workbook(path)
+            mix = book[self.model + 'by天']
+            mix['D2'], mix['E2'] = 0, None
+            book.save(path)
+            book.close()
+
+        book = self.build_case({'small_mix', 'cancel'}, STAGES[-1], extra_sources=edit_mix)
+        by_date = {iso_day(row['日期']): row for row in table_records(book, DAILY_SHEET)}
+        self.assertEqual(by_date['2026-08-30']['小订数量'], 0)
+        self.assertIn('小订选配比例分析.xlsx', by_date['2026-08-30']['字段来源'])
+        self.assertEqual(by_date['2026-08-31']['小订数量'], 55)
+        self.assertIn('小订退订分析.xlsx', by_date['2026-08-31']['字段来源'])
+        daily = table_records(book, SMALL_DAILY_SHEET)[0]
+        self.assertEqual((daily['D1'], daily['D2'], daily['总小订']), (0, 55, 55))
+        _, _, _, history, _ = self.web_inputs(book, date.fromisoformat(STAGES[-1]))
+        event = next(item for item in history if item['generation'] == self.model)
+        self.assertEqual(event['daily_orders'], [0, 55])
+        self.assertEqual(event['reported_total'], 55)
+        self.assertTrue(event['total_complete'])
 
     def test_smoke_missing_each_family_and_maintained_quantities(self):
         for present, maintained in product((ALL, *(ALL-{family} for family in FAMILIES), frozenset()), ('empty', 'partial', 'complete')):

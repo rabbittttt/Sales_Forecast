@@ -359,8 +359,7 @@ def _first_record_value(record: dict[str, Any], *names: str) -> Any:
     return next((record.get(name) for name in names if record.get(name) not in (None, "")), None)
 
 
-def _read_small_order_history(path: Path | None = None, *, today: date | None = None,
-                              configured_daily: dict[tuple[str, str], int] | None = None) -> tuple[Path | None, list[dict[str, Any]]]:
+def _read_small_order_history(path: Path | None = None, *, today: date | None = None) -> tuple[Path | None, list[dict[str, Any]]]:
     """Read observed daily reservations and preserve independently known summary totals."""
     as_of = (today or date.today()).isoformat()
     source = path or input_path(RAW_FORECAST_DATA)
@@ -456,8 +455,6 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
                 )
             if all(value is None for value in daily):
                 continue
-            partial_daily = any(value is None for value in daily)
-            daily_sum = sum(value for value in daily if value is not None)
             first_header_date = date_columns[0][1]
             generation = _canonical_model(label, model_mapping)
             summary_candidates = [
@@ -466,7 +463,7 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
             ]
             dated_candidates = [
                 record for record in summary_candidates
-                if first_header_date and _as_date(record.get("小订开始日期")) == first_header_date
+                if _as_date(_first_record_value(record, "小订开始日期", "小订开始")) == first_header_date
             ]
             exact_candidates = [
                 record for record in summary_candidates
@@ -489,32 +486,32 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
                     "处理=使用该传播事件的日期列求和",
                     label, generation, first_header_date.isoformat() if first_header_date else "缺失",
                 )
-            header_dates = [parsed_date for _, parsed_date in date_columns]
-            # The published quantity sheet uses calendar cells, including dates
-            # after a gap. The historical reference below requires a contiguous prefix.
-            if configured_daily is not None:
-                for stamp, value in zip(header_dates, daily):
-                    if value is not None:
-                        configured_daily[label, stamp.isoformat()] = value
-            discontinuity = next((
-                (index, current_date)
-                for index, current_date in enumerate(header_dates)
-                if (current_date - first_header_date).days != index
-            ), None)
-            if discontinuity:
-                index, current_date = discontinuity
-                LOGGER.warning(
-                    "[销量预测字段校验] 代际=%s | Sheet=%s | %s表头日期D%d=%s与首日间隔不符（D1=%s）| "
-                    "处理=仅保留中断前%d个完整日参与日期对齐",
-                    generation, sheet.title, daily_name, index + 1, current_date.isoformat(), first_header_date.isoformat(),
-                    index,
-                )
-                daily = daily[:index]
-                header_dates = header_dates[:index]
-            dates = [(first_header_date + timedelta(days=index)).isoformat() for index in range(len(daily))] if first_header_date else []
+            # Align source cells by calendar date. A missing header leaves an
+            # unknown day that another source can fill without shifting D1/Dn.
+            summary_start = _iso(_first_record_value(summary, "小订开始日期", "小订开始"))
+            summary_end = _iso(_first_record_value(summary, "小订结束日期", "小订结束"))
+            window_start = _as_date(summary_start) or first_header_date
+            window_end = _as_date(summary_end)
+            counts_by_offset = {}
+            irregular_header = False
+            for index, ((_, stamp), value) in enumerate(zip(date_columns, daily)):
+                offset = (stamp - window_start).days
+                if offset != index and not irregular_header:
+                    irregular_header = True
+                    LOGGER.warning(
+                        "[销量预测字段校验] 代际=%s | Sheet=%s | %s表头日期%s与首日间隔不符（D1=%s）| "
+                        "处理=按实际日期对齐，缺日留空，窗口外日期忽略，同日取首个有效日量",
+                        generation, sheet.title, daily_name, stamp.isoformat(), window_start.isoformat(),
+                    )
+                if offset >= 0 and (window_end is None or stamp <= window_end) and counts_by_offset.get(offset) is None:
+                    counts_by_offset[offset] = value
+            if all(value is None for value in counts_by_offset.values()):
+                continue
+            daily = [counts_by_offset.get(offset) for offset in range(max(counts_by_offset) + 1)]
+            partial_daily = any(value is None for value in daily)
+            daily_sum = sum(value for value in daily if value is not None)
+            dates = [(window_start + timedelta(days=index)).isoformat() for index in range(len(daily))]
             master_record = _master_record(model_master, label, generation) or {}
-            summary_start = _iso(summary.get("小订开始日期"))
-            summary_end = _iso(summary.get("小订结束日期"))
             summary_total = _optional_count([summary.get("总小订")], 0)
             if summary_total is not None and summary_total > 0 and (
                 (not partial_daily and abs(summary_total - daily_sum) > 1) or summary_total < daily_sum - 1
@@ -538,7 +535,6 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
                     min(running / final_total, 1)
                     if prefix_complete and total_complete and final_total > 0 else None
                 )
-            has_daily = any(value is not None for value in daily)
             item = {
                 "model": generation if modern_names else label,
                 "source_model": label,
@@ -556,13 +552,13 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
                 "reported_total": known_total,
                 "total_complete": total_complete,
                 "total_source": summary_name if summary_total is not None else f"{daily_name}日期列求和" if not partial_daily else f"{daily_name}已填累计（非终值）",
-                "daily_orders": daily if has_daily else [],
-                "dates": dates if has_daily else [],
-                "small_progress": cumulative if has_daily else [],
+                "daily_orders": daily,
+                "dates": dates,
+                "small_progress": cumulative,
                 "d1_share": daily[0] / final_total if daily and daily[0] is not None and total_complete and final_total > 0 else None,
                 "small_hourly_curve": [],
-                "daily_actual": has_daily,
-                "source_sheet": summary_name if not has_daily and summary_total is not None else sheet.title,
+                "daily_actual": True,
+                "source_sheet": sheet.title,
             }
             parsed[(_model_key(label), item["small_start_date"])] = item
         parsed_windows = {
@@ -573,7 +569,7 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
             if has_reservation(summary, modern=modern_names) is False:
                 continue
             generation_key = _model_key(summary.get("_generation"))
-            summary_start_key = _iso(summary.get("小订开始日期"))
+            summary_start_key = _iso(_first_record_value(summary, "小订开始日期", "小订开始"))
             if (generation_key, summary_start_key) in parsed_windows:
                 continue
             model = str(summary.get("_model") or summary.get("二级代际名") or summary.get("代际名") or summary.get("车型") or summary.get("传播名") or "").strip()
@@ -582,7 +578,7 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
             if total is None:
                 continue
             master_record = _master_record(model_master, model, generation) or {}
-            summary_end = _iso(summary.get("小订结束日期"))
+            summary_end = _iso(_first_record_value(summary, "小订结束日期", "小订结束"))
             parsed[(_model_key(model), summary_start_key)] = {
                 "model": model,
                 "generation": generation,
@@ -592,7 +588,7 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
                 "energy": usable_attribute(master_record.get("能源类型")),
                 "node": usable_attribute(master_record.get("发布类型") or master_record.get("发布节点")),
                 "launch_period": usable_attribute(master_record.get("小订发布时段")),
-                "small_start_date": _iso(summary.get("小订开始日期")),
+                "small_start_date": summary_start_key,
                 "small_end_date": summary_end,
                 "days": max(int(_number(summary.get("小订天数"), 1)), 1),
                 "total": total,
@@ -2802,15 +2798,14 @@ class SalesForecastModule:
             data["small_order_source"] = SourceRef(path.name, DAILY_SHEET, "小订历史参考").to_dict()
         return dashboard
 
-    def _build_from_sources(self, store, subject: Subject, *, configured_daily=None) -> Dashboard | None:
+    def _build_from_sources(self, store, subject: Subject) -> Dashboard | None:
         path, history = _read_history()
         if not history or path is None:
             return None
         stage_window_path, stage_windows = _read_stage_windows()
         raw_profiles, actual_sources = _read_actual_profiles(store, stage_windows, today=self.as_of_date)
         _attach_actual_shapes(history, raw_profiles, today=self.as_of_date)
-        small_history_path, small_history = _read_small_order_history(
-            today=self.as_of_date, configured_daily=configured_daily)
+        small_history_path, small_history = _read_small_order_history(today=self.as_of_date)
         _attach_small_hourly_curves(small_history, raw_profiles, today=self.as_of_date)
         steady_history, steady_sources = _read_steady_history(
             store, stage_windows, today=self.as_of_date
@@ -2979,7 +2974,7 @@ class SalesForecastModule:
                 "小订D1当天：分时参考按发布时间、已发生小时的增量斜率与累计占比匹配，不比较参考车型D1绝对量；真实累计加上后续小时预测得到D1终值，再按累计参考曲线的D1占比推算小订总量。",
                 "小订D1已过：已发生累计小订除以主辅参考车型同Dn累计完成率反推最终总量；已结束日期冻结真实值。",
                 "未来小订使用独立主辅到天基础曲线，以前一完整真实日为衔接基准；先剔除历史日历影响，再应用目标日历系数并渐进分配差额。累计进度、到天基础、D1分时分别选择主辅及权重；额外图表对比车型只用于展示。",
-                "小订结束后的总小订取自「小订当日数量」在小订窗口内的已填日量合计，全部缺失时留空。真实日量继续遵守同一小订窗口的来源顺序。",
+                "小订结束后的总小订取自「小订当日数量」在小订窗口内的已知日量合计，全部缺失时留空。小订日量与「小订首销平销by天」按同一车型、同一日期取值。",
                 "逐日小订按车型配置逐日小订→小订选配比例代际by天→小订退订分析分时汇总逐字段取值；历史需同一小订开始日期及维护窗口。",
             ],
             "steady_rules": [

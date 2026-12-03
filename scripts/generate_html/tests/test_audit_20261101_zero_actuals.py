@@ -123,11 +123,13 @@ class ZeroMaintainedActualEndToEndTests(TestCase):
         self.assertEqual([rows[d]['小订数量'] for d in ('2026-08-30', '2026-08-31')], [0, 30])
         self.assertIn('小订及首销数据整理.xlsx', rows['2026-08-30']['字段来源'])
         self.assertIn('小订选配比例分析.xlsx', rows['2026-08-31']['字段来源'])
+        daily = table_records(book, SMALL_DAILY_SHEET)[0]
+        self.assertEqual([daily['D1'], daily['D2'], daily['总小订']], [0, 30, 30])
         curve = table_records(book, SMALL_CURVE_SHEET)[0]
-        self.assertEqual([curve['D1'], curve['D2']], [None, None])
+        self.assertEqual([curve['D1'], curve['D2']], [0, 1])
 
     def test_all_unknown_days_do_not_become_zero_facts(self):
         _, book, rows, _, _ = self.build([None, None], total=None)
         self.assertTrue(all(rows.get(d, {}).get('小订数量') is None for d in ('2026-08-30', '2026-08-31')))
         daily = table_records(book, SMALL_DAILY_SHEET)[0]
-        self.assertEqual([daily['D1'], daily['D2']], [None, None])
+        self.assertEqual([daily['D1'], daily['D2'], daily['总小订']], [None, None, None])

@@ -134,12 +134,14 @@ class SmallMaintainedCellEndToEndTests(TestCase):
         self.assertEqual([row['orders'] for row in profile['small_daily_days']], [40, 60])
         self.assertEqual(event['daily_orders'], [40, 60])
         row = table_records(book, SMALL_DAILY_SHEET)[0]
-        self.assertEqual([row['D1'], row['D2'], row['总小订']], [40, None, 40])
+        self.assertEqual([row['D1'], row['D2'], row['总小订']], [40, 60, 100])
 
     def test_known_zero_wins_over_fallback_with_positive_value(self):
-        _, daily, profile, _ = self.build(first=0, fallback=[99, 100])
+        book, daily, profile, _ = self.build(first=0, fallback=[99, 100])
         self.assertEqual([daily[d]['小订数量'] for d in ('2026-08-30', '2026-08-31')], [0, 100])
         self.assertEqual([row['orders'] for row in profile['small_daily_days']], [0, 100])
+        row = table_records(book, SMALL_DAILY_SHEET)[0]
+        self.assertEqual([row['D1'], row['D2'], row['总小订']], [0, 100, 100])
 
     def test_missing_fallback_stays_unknown_without_erasing_the_known_day(self):
         _, daily, _, event = self.build()

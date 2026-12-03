@@ -29,7 +29,6 @@ class CancelReferenceModelIsolationTests(TestCase):
             anchors.update({(model, '2026-01-02'): value
                             for model, value in previous.items()})
         data = {
-            'configured_small_daily': {(model, '2026-01-01'): total for model, total in totals.items()},
             'actuals': [
                 {'model': model, 'cancel_days': [
                     {'date': days[0], 'cancel': cumulative[model],
@@ -44,6 +43,8 @@ class CancelReferenceModelIsolationTests(TestCase):
         daily = [{'订单分析代际名': model, '日期': day, '退订数量': count}
                  for model, counts in daily_counts.items()
                  for day, count in zip(days, counts)]
+        daily.extend({'订单分析代际名': model, '日期': '2026-01-01', '小订数量': total}
+                     for model, total in totals.items())
 
         def emit(name, fields, rows, percent_headers=None):
             if name in book.sheetnames:

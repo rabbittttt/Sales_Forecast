@@ -403,7 +403,7 @@ def public_forecast_tables(book, data, emit, weekly_rows=(), as_of_date=None, ra
     guide = [
         ["口径", "数量与空值", "单位：单；0是已知无销量，空白是未知。未来日期不视为真实完成日。", None, None],
         ["口径", "订单by天", "同代际同日期一行，逐字段按优先级选值；选配比例表覆盖范围内省略日期按0。未更新日期及显式空白不补0。by时保存小时数量及已知小时分项，不存累计列；by天的首销分时核对列记录可用于完整日核对的分项。", None, None],
-        ["口径", "参考曲线", "小订当日数量直接读取车型配置「小订进度」，从小订开始日排列D1。总小订为该车型小订窗口内已填日量之和，全空时留空。小订累计完成度沿用逐日明细和总小订计算。进行中、当日或未来数据不作为完整终局参考；参考来源与终值资格见车型基本信息，D1/D2另标口径状态。", None, None],
+        ["口径", "参考曲线", "小订当日数量取「小订首销平销by天」的小订数量，从小订开始日排列D1。每个车型、每个日期依次取车型配置「小订进度」、小订选配比例分析「代际by天」、小订退订分析「小订分时退订」的「小订数」按日合计。总小订为窗口内已知日量之和，全空时留空。小订累计完成度使用同一组日量和总小订。进行中、当日或未来数据不作为完整终局参考；参考来源与终值资格见车型基本信息，D1/D2另标口径状态。", None, None],
         ["口径", "小订退订", "两套退订指标均只含小订退订。首销期累计退订率按首销开始日排列D1，小订期累计退订率按小订开始日排列D1，各截取对应维护窗口；分母均为总小订。日量优先取整理表对应阶段的退订进度，缺值再取小订退订分析，真实0有效；累计只用兼容的真实累计，不混入大定退订。", None, None],
         ["口径", "首销期退订数量", "首销期退订当日数量从首销开始日 D1 起，逐日记录当天新增的小订退订，已知为零记 0，未知留空。首销期累计退订率计入已知的首销前累计退订。", None, None],
         ["口径", "小订期退订数量", "按小订开始日排列D1。小订与首销重叠的自然日，两张退订日量表共用逐日明细的同一笔数：首销期退订进度优先，其次小订期退订进度，再取退订分析。已填0有效。首销累计只衔接首销开始日前的退订。", None, None],
@@ -894,7 +894,7 @@ def reported_total(values, cumulative=()):
     return sum(observed) if observed else None
 
 
-def refresh_small_reference_tables(book, masters, headers, lookup, configured_daily, emit, today):
+def refresh_small_reference_tables(book, masters, headers, lookup, emit, today):
     """Finalize reservation quantities once, before launch features consume them."""
     from tools.refresh_sales_forecast_data import cumulative
     curves = table_records(book, SMALL_CURVE_SHEET)
@@ -925,19 +925,17 @@ def refresh_small_reference_tables(book, masters, headers, lookup, configured_da
         count = max((date.fromisoformat(end)-date.fromisoformat(start)).days+1, 0) if start and end else int(row.get("小订天数") or 0)
         dates = [(date.fromisoformat(start)+timedelta(days=i)).isoformat() for i in range(count)] if start else [""]*count
         values = [lookup.get((model, day), {}).get("小订数量") for day in dates]
-        source_name = row.get("原始名称") or name or model
-        maintained = [configured_daily.get((source_name, day)) for day in dates]
-        total = reported_total(maintained)
+        total = reported_total(values)
         ended = bool(end and end < today.isoformat())
         curve = cumulative(values, total) if isinstance(total, (int, float)) and total > 0 else [None] * len(values)
-        curve_source = ({"file": SUMMARY_NAME, "sheet": DAILY_SHEET} if values and all(v is not None for v in values)
+        curve_source = ({"file": SUMMARY_NAME, "sheet": DAILY_SHEET} if total is not None
                         else {"file": row.get("来源文件"), "sheet": row.get("来源Sheet")})
         # Availability for forecasting is separate from preserving source facts.
         master.update({"总小订": total, "小订总量来源": SMALL_DAILY_SHEET if total is not None else None,
             "小订参考来源": source_text(curve_source),
             "小订参考总量有效": ended and isinstance(total, (int, float)) and total > 0})
         status = "未开始" if start and start > today.isoformat() else "进行中" if end and end >= today.isoformat() else "已结束" if end else "时间未维护"
-        small_daily.append((name, status, maintained, start))
+        small_daily.append((name, status, values, start))
         small_curves.append((name, status, curve, start))
         small_span = max(small_span, count, len(curve))
     day_headers = [f"D{i+1}" for i in range(small_span)]
@@ -1031,7 +1029,7 @@ def refresh_reference_tables(book, data, emit, daily, today):
     actuals = {p["model"]: p for p in data.get("actuals", [])}
     mapping_status = {p["model"]: p.get("mapping_status") for p in data.get("history", [])}
     # Publish the daily-sheet denominator before calculating any rates or D1/D2 features.
-    refresh_small_reference_tables(book, masters, headers, lookup, data.get("configured_small_daily", {}), emit, today)
+    refresh_small_reference_tables(book, masters, headers, lookup, emit, today)
     small_cancel_bases = refresh_small_cancel_reference(masters, data, emit, lookup)
     derived = {name: [] for name in ("小转大当日数量", "直接大定当日数量", GROSS_DAILY_SHEET, LAUNCH_CANCEL_DAILY_SHEET, "小转大累计完成度",
         "直接大定累计完成度", GROSS_PROGRESS_SHEET, "累计小订转化率", LAUNCH_CANCEL_SHEET, "累计直接大定占比", "每日直接大定占比")}
