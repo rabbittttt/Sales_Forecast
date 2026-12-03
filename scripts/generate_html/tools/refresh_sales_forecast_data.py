@@ -638,6 +638,7 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
         summary = read_summary(source_workbook, header_index)
 
         raw_curves: dict[str, dict[str, list[Any]]] = {}
+        gross_sheet = GROSS_DAILY_SHEET
         day_counts = []
         small_cancel_days = 0
         published = is_edition(source)
@@ -660,6 +661,8 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
                 LOGGER.debug("整理表缺少%s，按对应阶段从小订退订分析补缺", PROGRESS_SPECS[target_name]["preferred"])
                 continue
             raw_curves[target_name] = curves
+            if target_name == "gross":
+                gross_sheet = recognized_sheet
             if target_name == "small_cancel":
                 small_cancel_days = count
             else:
@@ -723,6 +726,7 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
 
     base_rows = []
     daily_small_rows, daily_direct_rows, daily_gross_rows, daily_cancel_rows, small_cancel_rows = [], [], [], [], []
+    campaign_gross_sources = {}
     model_data: list[dict[str, Any]] = []
     for record in summary:
         record = dict(record)
@@ -799,7 +803,14 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
         cancel_curve = pad_curve(curve_for(model, raw_curves["cancel"], mapping, aliases, "退订"), day_count)
         small_cancel_curve = pad_curve(curve_for(model, raw_curves["small_cancel"], mapping, aliases, "小订期退订"), small_cancel_days)
         # Only a declared direct launch makes a missing conversion count zero.
-        combined = direct_curve if has_reservation(record) is False else combine_daily(small_curve, direct_curve)
+        direct_launch = has_reservation(record) is False
+        combined = direct_curve if direct_launch else combine_daily(small_curve, direct_curve)
+        if published and orders_dir is not None:
+            component_source = "直接大定进度" if direct_launch else "小转大进度＋直接大定进度"
+            for index, value in enumerate(gross_curve):
+                if value not in (None, "") or combined[index] is not None:
+                    campaign_gross_sources[model, f"D{index+1}"] = (
+                        gross_sheet if value not in (None, "") else component_source)
         gross_curve = [value if value not in (None, "") else combined[index]
                        for index, value in enumerate(gross_curve)]
         daily_small_rows.append([model, *small_curve])
@@ -965,7 +976,7 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
                 normalize_reference_sheet(workbook[name])
         timings['读取整理订单来源'] = perf_counter() - stage_started
         stage_started = perf_counter()
-        append_forecast_views(temporary, as_of_date, workbook=workbook)
+        append_forecast_views(temporary, as_of_date, workbook=workbook, campaign_gross_sources=campaign_gross_sources)
         timings['合并计算与结果排版'] = perf_counter() - stage_started
     stage_started = perf_counter()
     reorder_summary_sheets(workbook)
@@ -1627,7 +1638,7 @@ def audit_final_forecast(workbook, today, data=None, raw_profiles=None):
     return messages
 
 
-def append_forecast_views(path, as_of_date, workbook=None):
+def append_forecast_views(path, as_of_date, workbook=None, *, campaign_gross_sources=None):
     """Resolve sources once, then write only the visible forecast domain tables."""
     from modules.sales_forecast import SalesForecastModule
     from core.models import Subject
@@ -1645,6 +1656,7 @@ def append_forecast_views(path, as_of_date, workbook=None):
         weekly_rows = forecast_weekly_orders(summary["store"], dashboard, module.as_of_date or date.today(), mix_daily, collect_only=True)
     data = dashboard.views["week"]["pages"]["预测方案"]["workspace"]["data"]
     data["mix_daily"] = mix_daily
+    data["campaign_gross_sources"] = campaign_gross_sources or {}
     data["reference_daily"] = {
         name: {row[0]: list(row[1:]) for row in book[name].iter_rows(min_row=2, values_only=True) if row[0]}
         for name in ("小转大当日数量", "直接大定当日数量", GROSS_DAILY_SHEET, LAUNCH_CANCEL_DAILY_SHEET, SMALL_CANCEL_DAILY_SHEET) if name in book.sheetnames

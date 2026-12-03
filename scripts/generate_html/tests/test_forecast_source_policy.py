@@ -45,6 +45,26 @@ class ForecastSourcePolicyTests(TestCase):
         for field in ('小订数量', '小转大', '直接大定'):
             self.assertIsNone(row.get(field))
 
+    def test_published_field_sources_use_config_sections_and_keep_report_names(self):
+        target = self.target()
+        model = target['name']
+        raw = '测试发布库.sqlite3'
+        data = {
+            'targets': [target],
+            'campaign_gross_sources': {(model, 'D1'): '小转大进度＋直接大定进度', (model, 'D2'): '大定进度'},
+            'reference_daily': {'大定当日数量': {model: [7, 0]}, '小转大当日数量': {model: [3]},
+                                '直接大定当日数量': {model: [4]}},
+            'history': [dict(model=model, launch_date=target['launch_date'], days=2)],
+        }
+        candidates = [self.row('2026-01-01', '历史小订', 小订数量=0, 来源文件=raw, 来源Sheet='小订by天'),
+                      self.row('2026-01-03', '首销订单', 交车锁单=1, 来源文件='订单节奏.xlsx', 来源Sheet='分日')]
+        rows = resolved_daily_rows(candidates, data, [], raw, date(2026, 1, 10))
+        label = '车型配置｜车型日程与填报｜'
+        self.assertEqual(rows[0]['字段来源'], '小订数量=' + label + '小订进度')
+        self.assertIn('大定=' + label + '小转大进度＋直接大定进度', rows[1]['字段来源'])
+        self.assertIn('交车锁单=订单节奏.xlsx｜分日', rows[1]['字段来源'])
+        self.assertIn('大定=' + label + '大定进度', rows[2]['字段来源'])
+
     def test_unknown_window_keeps_actuals(self):
         rows = self.resolve([], targets=[{'name': '测试车'}],
             mix_daily={('测试车', '2026-01-03', 'gross'): (40, '大定选配比例.xlsx')})

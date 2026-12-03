@@ -11,7 +11,7 @@ import logging
 
 from openpyxl import load_workbook
 
-from core.campaign_source import open_source, preferred_source
+from core.campaign_source import is_edition, open_source, preferred_source
 from core.excel import WorkbookItem, WorkbookStore, join_source_texts, source_files_text
 from core.model_identity import has_reservation
 
@@ -26,6 +26,12 @@ LAUNCH_CANCEL_SHEET = "首销期累计退订率"
 LAUNCH_CANCEL_DAILY_SHEET = "首销期退订当日数量"
 SMALL_CANCEL_SHEET = "小订期累计退订率"
 SMALL_CANCEL_DAILY_SHEET = "小订期退订当日数量"
+CAMPAIGN_MODULE = "车型配置｜车型日程与填报"
+CAMPAIGN_PROGRESS_NAMES = {
+    "小订by天": "小订进度", "车型汇总": "阶段汇总",
+    "小转大当日数量": "小转大进度", "直接大定当日数量": "直接大定进度",
+    LAUNCH_CANCEL_DAILY_SHEET: "首销期退订进度", SMALL_CANCEL_DAILY_SHEET: "小订期退订进度",
+}
 REFERENCE_SHEET_ALIASES = {"总大定当日数量": GROSS_DAILY_SHEET, "累计大定完成度": GROSS_PROGRESS_SHEET,
                            "累计退订率": LAUNCH_CANCEL_SHEET, "退订当日数量": LAUNCH_CANCEL_DAILY_SHEET}
 SMALL_HOURLY_SHEET = "小订by时"
@@ -239,6 +245,7 @@ def public_forecast_tables(book, data, emit, weekly_rows=(), as_of_date=None, ra
     sources = table_records(book, INDEX_SHEET)
     history_file = next((r.get("原始文件") for r in sources if "历史" in str(r.get("来源类型"))), None)
     history_file = history_file or "小订及首销数据整理.xlsx"
+    history_label = CAMPAIGN_MODULE if is_edition(history_file) else history_file
     raw_profiles = list(raw_profiles if raw_profiles is not None else data.get("actuals", []))
     targets = {r["name"]: r for r in data.get("targets", [])}
     mix_sources = {}
@@ -276,7 +283,8 @@ def public_forecast_tables(book, data, emit, weekly_rows=(), as_of_date=None, ra
         files += [r.get("source_file") for r in data.get("steady_history", []) if r["model"] == target["name"]]
         files += list(mix_sources.get(target["name"], {}))
         files = [history_file if filename and filename.endswith(".refreshing.xlsx") else filename for filename in files]
-        row["订单来源文件"] = "、".join(dict.fromkeys(f for f in files if f)) or history_file
+        row["订单来源文件"] = "、".join(dict.fromkeys(
+            history_label if f == history_file else f for f in files if f)) or history_label
     master_headers = ["历史传播名", "订单分析代际名", "原始表简称/别名", "品牌", "产品档位", "能源类型",
         "发布类型", "小订发布时段", "首销发布时段", "有小订", "小订开始", "小订结束", "首销开始", "首销结束", "小订天数", "首销天数",
         "总小订", "总小转大", "小订转化率", "总大定", "总直接大定", "直接大定占比",
@@ -419,7 +427,8 @@ def public_forecast_tables(book, data, emit, weekly_rows=(), as_of_date=None, ra
         ["生成", "数据判定日期", (as_of_date or date.today()).isoformat(), None, None],
     ]
     for record in sources:
-        guide.append(["来源", record.get("原始文件"), record.get("包含内容"),
+        filename = record.get("原始文件")
+        guide.append(["来源", history_label if filename == history_file else filename, record.get("包含内容"),
                       record.get("文件数据开始日期"), record.get("文件数据结束日期")])
     if "汇总说明" in book.sheetnames:
         info = dict(book["汇总说明"].iter_rows(min_row=2, values_only=True))
@@ -649,6 +658,8 @@ def resolved_daily_rows(candidates, data, masters, history_file, today, raw_prof
             origins.setdefault(key, {})[field] = source.get("_origins", {}).get(field) or source_text({"file": source.get("来源文件"), "sheet": source.get("来源Sheet")})
     backfill_launch_cumulative(rows, ranks, origins, data, targets,
                                raw_profiles if raw_profiles is not None else data.get("actuals", []), today)
+    campaign_prefix = f"{history_file}｜" if is_edition(history_file) else None
+    gross_sources = data.get("campaign_gross_sources", {})
     result = []
     for key, row in sorted(rows.items()):
         model, day = key
@@ -676,6 +687,13 @@ def resolved_daily_rows(candidates, data, masters, history_file, today, raw_prof
             row["生命周期"] = f"D{(date.fromisoformat(day)-date.fromisoformat(target['launch_date'])).days+1}"
         by_origin = {}
         for field, origin in origins.get(key, {}).items():
+            if campaign_prefix and origin.startswith(campaign_prefix):
+                sheet = origin[len(campaign_prefix):]
+                section = CAMPAIGN_PROGRESS_NAMES.get(sheet, sheet)
+                if sheet == GROSS_DAILY_SHEET:
+                    stage = target.get("history_model") or model
+                    section = gross_sources.get((stage, row.get("生命周期")), sheet)
+                origin = f"{CAMPAIGN_MODULE}｜{section}"
             by_origin.setdefault(origin, []).append(field)
         row["字段来源"] = "；".join(f"{'/'.join(fields)}={origin}" for origin, fields in by_origin.items())
         result.append(row)
