@@ -42,7 +42,7 @@ from core.forecast_headers import (
 from core.model_identity import has_reservation, model_key, usable_attribute, stage_records, stage_name, resolve_stage_identity, generation_records, FORECAST_SOURCE_PATH
 from core.forecast_summary import SUMMARY_NAME, INDEX_SHEET, GUIDE_SHEET, DAILY_SHEET, WEEKLY_SHEET, D12_SHEET, D12_HEADERS, public_forecast_tables, summary_scope, summary_quality, table_records, iso_day
 from core.forecast_summary import GROSS_DAILY_SHEET, GROSS_PROGRESS_SHEET, LAUNCH_CANCEL_SHEET, LAUNCH_CANCEL_DAILY_SHEET, SMALL_CANCEL_SHEET, SMALL_CANCEL_DAILY_SHEET
-from core.forecast_summary import PUBLIC_SHEET_ORDER, SMALL_HOURLY_SHEET, LAUNCH_HOURLY_SHEET
+from core.forecast_summary import PUBLIC_SHEET_ORDER, SMALL_HOURLY_SHEET, LAUNCH_HOURLY_SHEET, calendar_day
 from core.excel import WorkbookItem, _source_date_range, grain_from_sheet, load_data_workbook, compact_diagnostic_ranges, reset_conflict_diagnostics
 from core.campaign_source import campaign_sheet_names, campaign_batch, edition_signature, is_edition, open_source, published_path
 from core.build_lock import file_lock
@@ -1684,37 +1684,48 @@ def normalize_public_names(book, data, emit):
     """Persist only generation/campaign identities; old labels are read adapters."""
     parents = {r["name"]: (r.get("primary_generation") or r["name"], r.get("secondary_generation") or "")
                for r in data.get("targets", [])}
-    releases = {}
-    for record in table_records(book, "车型基本信息"):
-        release = iso_day(record.get("首销开始"))
-        for key in ("历史传播名", "订单分析代际名"):
-            event = record.get(key)
-            releases[event] = max(releases.get(event, ""), release)
+    masters = table_records(book, "车型基本信息")
+    for record in masters:
         if record.get("primary_generation"):
             parents[stage_name(record)] = (record["primary_generation"], record.get("secondary_generation") or "")
+
+    def identity(row):
+        if row.get("代际名") and "二级代际名" in row:
+            return row["代际名"], row.get("二级代际名") or ""
+        event = str(row.get("历史传播名") or row.get("传播名") or row.get("订单分析代际名") or "")
+        fallback = str(row.get("订单分析代际名") or row.get("代际名") or event)
+        return parents.get(event, parents.get(fallback, (fallback, "")))
+
+    releases = {}
+    undated = ("", -1)
+    for record in masters:
+        day = calendar_day(record.get("首销开始"))
+        if day:
+            hour = record.get("首销开始小时")
+            release = (day, hour if type(hour) in (int, float) and hour in range(24) else -1)
+            model = identity(record)
+            releases[model] = max(releases.get(model, undated), release)
     identity_headers = {"传播名", "历史传播名", "订单分析代际名", "代际名", "二级代际名", "映射状态", "原始表简称/别名"}
     for sheet in list(book.worksheets):
         values = list(sheet.iter_rows(values_only=True))
         if not values:
             continue
         headers = [str(v or "") for v in values[0]]
-        if not set(headers) & {"传播名", "历史传播名", "订单分析代际名"}:
+        dated_detail = sheet.title in (SMALL_HOURLY_SHEET, LAUNCH_HOURLY_SHEET, DAILY_SHEET, WEEKLY_SHEET)
+        if not set(headers) & {"传播名", "历史传播名", "订单分析代际名"} and not (dated_detail and "代际名" in headers):
             continue
         remaining = [(i, h) for i, h in enumerate(headers) if h not in identity_headers]
         remaining.sort(key=lambda col: "来源" in col[1] or "说明" in col[1])
         output = []
-        dated_detail = sheet.title in (SMALL_HOURLY_SHEET, LAUNCH_HOURLY_SHEET, DAILY_SHEET, WEEKLY_SHEET)
         for values in values[1:]:
             row = dict(zip(headers, values))
-            event = str(row.get("历史传播名") or row.get("传播名") or row.get("订单分析代际名") or "")
-            fallback = str(row.get("订单分析代际名") or row.get("代际名") or event)
-            primary, secondary = parents.get(event, parents.get(fallback, (fallback, "")))
+            primary, secondary = identity(row)
             if not primary:
                 continue  # Formatting-only rows are not forecast identities.
             output.append([primary, secondary or None, *[values[i] if i < len(values) else None for i, _ in remaining]])
-        # Identity normalization must preserve formats on Dn progress columns.
         if dated_detail:
-            output.sort(key=lambda row: releases.get(row[1] or row[0], ""), reverse=True)
+            output.sort(key=lambda row: releases.get((row[0], row[1] or ""), undated), reverse=True)
+        # Identity normalization must preserve formats on Dn progress columns.
         percent_headers = {headers[cell.column - 1] for row in sheet.iter_rows(min_row=2, max_row=2)
                            for cell in row if "%" in cell.number_format}
         emit(sheet.title, ["代际名", "二级代际名", *[h for _, h in remaining]], output,

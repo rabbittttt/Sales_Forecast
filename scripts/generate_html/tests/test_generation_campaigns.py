@@ -199,6 +199,51 @@ class GenerationCampaignTests(TestCase):
             normalize_public_names(book, data, emit)
         self.assertEqual(list(book.active.values), [('代际名', '二级代际名', 'D1'), (PARENT, ULTRA, .5)])
 
+    def test_four_detail_sheets_order_campaigns_by_release_date_and_hour(self):
+        book = Workbook()
+        self.addCleanup(book.close)
+        master = book.active
+        master.title = MASTER_SHEET
+        master.append(['代际名', '二级代际名', '首销开始', '首销开始小时', '品牌'])
+        release = date(2026, 4, 22)
+        campaigns = [
+            (PARENT, PRO, release, 14),
+            (PARENT, ULTRA, release, 19),
+            ('问界 M6', None, None, 21),
+            ('尚界 Z7', None, release, 19),
+            ('尚界 H5', None, release, None),
+            ('智界 S7', None, date(2026, 4, 21), 21),
+            ('享界 S9', None, release, 0),
+            ('享界 S9T', None, date(2026, 4, 23), None),
+        ]
+        for campaign in campaigns:
+            master.append([*campaign, campaign[0].split()[0]])
+        detail_sheets = ('小订by时', '首销by时', '小订首销平销by天', '首销平销by周')
+        for name in detail_sheets:
+            sheet = book.create_sheet(name)
+            public_headers = name == '首销平销by周'
+            identity_headers = ['代际名', '二级代际名'] if public_headers else ['订单分析代际名']
+            sheet.append([*identity_headers, '明细序号'])
+            for primary, secondary, _, _ in campaigns:
+                identity = [primary, secondary] if public_headers else [secondary or primary]
+                for index in (1, 2):
+                    sheet.append([*identity, index])
+
+        def emit(name, headers, rows, percent_headers):
+            del book[name]
+            sheet = book.create_sheet(name)
+            sheet.append(headers)
+            for row in rows:
+                sheet.append(row)
+
+        normalize_public_names(book, {}, emit)
+        expected = [('享界 S9T', None), (PARENT, ULTRA), ('尚界 Z7', None), (PARENT, PRO),
+                    ('享界 S9', None), ('尚界 H5', None), ('智界 S7', None), ('问界 M6', None)]
+        for name in detail_sheets:
+            with self.subTest(sheet=name):
+                self.assertEqual(list(book[name].values)[1:],
+                                 [(p, s, i) for p, s in expected for i in (1, 2)])
+
     def test_primary_selector_and_exact_secondary_sheet_pairing(self):
         book = Workbook(); book.remove(book.active)
         # Deliberately reverse file order: hourly sheets must pair by edition.
