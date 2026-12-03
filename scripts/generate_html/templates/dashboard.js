@@ -1249,8 +1249,8 @@
       };
     });
     const table = renderForecastRankingTable({title, metrics, candidates, empty, targetName});
-    const scope = referenceScope ? `<p class="forecast-score-scope">${esc(referenceScope)}</p>` : '';
-    const ranking = `<section class="forecast-score-detail"><div class="forecast-score-section-head"><div><h4>${esc(title)}</h4>${scope}</div><span>TOP ${scoreCandidateLimit} · ${esc(orderLabel)}</span></div>${table}</section>`;
+    const scope = referenceScope ? `<p class="forecast-score-purpose forecast-score-scope">${esc(referenceScope)}</p>` : '';
+    const ranking = `<section class="forecast-score-detail"><div class="forecast-score-section-head"><h4>${esc(title)}</h4><span>TOP ${scoreCandidateLimit} · ${esc(orderLabel)}</span></div>${scope}${table}</section>`;
     const ruleRows = rules.map((rule, index) => `<tr><td><b>${esc(rule.label)}</b></td><td>${metrics[index].weight}</td><td>${esc(rule.rule)}</td><td>${esc(rule.missing || '任一侧缺失时不参与，并按剩余有效项重新平均')}</td></tr>`).join('');
     const methodology = `<div class="forecast-score-formula">${methodologyHeading}${ruleLabel ? `<h4>${esc(ruleLabel)}</h4>` : ''}<span>${weighted ? '有效相似度 × 对应权重之和' : '有效单项相似度之和'}</span><i>÷</i><span>${weighted ? '有效权重之和' : '有效项数'}</span><strong>= 有效总分</strong></div><p data-score-explanation>${esc(description)} 自动推荐至少需 ${minimumEvidence} 项有效证据，证据不足的车型仍可人工选择。</p><div class="forecast-score-rule-box"><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div></div>`;
     return {ranking, methodology};

@@ -245,6 +245,32 @@ async function checkLayout(page, frame, {singleCampaign}) {
         }
         const tasks = scores.locator('.forecast-score-detail');
         assert(await tasks.count() >= (stage === 'steady' ? 1 : 2));
+        for (const width of [390,1440]) {
+          await page.setViewportSize({width,height:900});
+          const dividers = await tasks.evaluateAll(sections => {
+            const pane = sections[0].closest('[data-forecast-stage-pane]');
+            const reference = getComputedStyle(pane.querySelector('.forecast-evidence-controls > .forecast-evidence-group-head'));
+            return sections.map(section => {
+              const header = section.querySelector(':scope > .forecast-score-section-head');
+              const title = header.querySelector('h4');
+              const purpose = section.querySelector('.forecast-score-purpose,.forecast-score-scope');
+              const style = getComputedStyle(header);
+              const rule = header.getBoundingClientRect();
+              const bounds = section.getBoundingClientRect();
+              return {
+                title:title.textContent, sameLine:style.borderBottom === reference.borderBottom &&
+                  style.borderBottomWidth === '1px' && style.borderBottomStyle === 'solid',
+                fullWidth:Math.abs(rule.left - bounds.left) <= 1 && Math.abs(rule.right - bounds.right) <= 1,
+                belowTitle:rule.bottom > title.getBoundingClientRect().bottom,
+                abovePurpose:!purpose || (purpose.getBoundingClientRect().top >= rule.bottom - 1 &&
+                  getComputedStyle(purpose).borderTopWidth === '0px'),
+                single:!section.querySelector(':scope > hr') && getComputedStyle(title).borderBottomWidth === '0px',
+              };
+            });
+          });
+          for (const line of dividers) assert(line.sameLine && line.fullWidth && line.belowTitle && line.abovePurpose && line.single,
+            stage + ' ' + width + 'px task divider: ' + JSON.stringify(line));
+        }
         assert.equal(await tasks.locator('.forecast-score-detail-table,.score-ledger').count(), 0);
         for (const task of await tasks.all()) {
           const matrix = task.locator('.forecast-ranking-scroll > .forecast-ranking-table');

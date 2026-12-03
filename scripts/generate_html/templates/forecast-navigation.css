@@ -651,8 +651,10 @@
 .forecast-workspace.forecast-studio .forecast-evidence-groups{gap:12px}
 .forecast-workspace.forecast-studio .forecast-evidence-group{padding:0;border:0;border-radius:0;background:none}
 .forecast-workspace.forecast-studio .forecast-evidence-group-head{
-  margin:0 0 10px;padding:0 0 6px;align-items:center;gap:10px;
-  box-sizing:border-box;width:100%;border-bottom:1px solid var(--line-strong,#d7dbe4);
+  margin:0 0 10px;align-items:center;gap:10px;
+}
+.forecast-workspace.forecast-studio :is(.forecast-evidence-group-head,.forecast-score-section-head){
+  box-sizing:border-box;width:100%;padding-bottom:6px;border-bottom:1px solid var(--line-strong,#d7dbe4);
 }
 .forecast-workspace.forecast-studio .forecast-evidence-group-head>div{display:flex;flex-direction:row-reverse;align-items:baseline;gap:12px}
 .forecast-workspace.forecast-studio .forecast-evidence-group-head h4{margin:0;font-size:14px;color:var(--ink);white-space:nowrap}

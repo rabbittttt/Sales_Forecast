@@ -911,7 +911,6 @@
 .forecast-score-methodology>h3{margin:0 0 8px;font-size:15px;font-weight:700}
 .forecast-score-methodology>.forecast-score-rules{margin-top:2px}
 .forecast-score-methodology>.forecast-score-rule-box{margin-top:10px}
-.forecast-score-section-head .forecast-score-scope{margin:3px 0 0;color:var(--muted);font-size:var(--type-note);line-height:1.5}
 .forecast-score-methodology [data-score-explanation]{margin:4px 0;line-height:1.5}
 @media(max-width:960px){.forecast-v2 .forecast-score-formula{width:100%;justify-content:flex-start}}
 
