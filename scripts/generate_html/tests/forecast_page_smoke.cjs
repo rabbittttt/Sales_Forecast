@@ -299,15 +299,17 @@ async function checkLayout(page, frame, {singleCampaign}) {
             const cards = headerCells.map(cell => cell.querySelector('.forecast-ranking-card'));
             const outline = getComputedStyle(table.parentElement);
             const sides = ['Top','Right','Bottom','Left'];
-            const rows = [table.tHead.rows[1], ...table.tBodies[0].rows];
             return {
               sharedOutline:sides.every(side => outline['border'+side+'Width'] === '1px' &&
                 outline['border'+side+'Style'] === 'solid') && parseFloat(outline.borderRadius) > 0 &&
                 getComputedStyle(table).borderWidth === '0px' && getComputedStyle(table).borderSpacing === '0px',
-              continuousDividers:candidates.every((header, index) => {
-                const cells = [header, ...rows.map(row => row.cells[2 + index * 3])];
-                return cells.every(cell => getComputedStyle(cell).borderInlineStart === outline.borderLeft);
-              }),
+              modelGutters:[...table.rows].every(row => [...row.cells].every(cell => {
+                const style = getComputedStyle(cell);
+                const startsModel = cell.matches('[data-candidate-rank],.forecast-ranking-reference');
+                return style.borderInlineEndWidth === '0px' && style.boxShadow === 'none' &&
+                  (startsModel ? style.borderInlineStart === '8px solid rgb(248, 249, 250)' :
+                    style.borderInlineStartWidth === '0px');
+              })),
               joinedEnds:[...table.tBodies[0].rows[table.tBodies[0].rows.length - 1].cells].every(cell =>
                 getComputedStyle(cell).borderBottomWidth === '0px' && getComputedStyle(cell).borderRadius === '0px'),
               currentModel:criteria.matches('th.forecast-ranking-criteria[scope="colgroup"][colspan="2"]') &&
@@ -356,7 +358,7 @@ async function checkLayout(page, frame, {singleCampaign}) {
           assert(result.currentModel, stage + ' shared column group identifies the current model');
           assert(result.evenHeight, stage + ' model cards in the same row have the same height');
           assert(result.sharedOutline && result.flatHeaders && result.joinedEnds, stage + ' one outer outline surrounds all model headings and metrics');
-          assert(result.continuousDividers, stage + ' a single continuous divider separates adjacent model groups');
+          assert(result.modelGutters, stage + ' model groups have continuous 8px light gray gutters without extra edges');
           assert(result.joinedHeaders, stage + ' all model headings join their detail columns without a vertical gap');
           assert.deepEqual(result.labels, ['评分指标','配置权重']);
           assert(result.consistentHeaders, stage + ' aligned subheaders share scope and background');
@@ -399,7 +401,7 @@ async function checkLayout(page, frame, {singleCampaign}) {
                 boundary:parseFloat(getComputedStyle(cells[0]).borderInlineStartWidth) + parseFloat(getComputedStyle(cells[2]).borderInlineEndWidth),
               };
             }));
-            assert(groups.every(group => group.cardAligned && (group.cardGap === null || Math.abs(group.cardGap - 1) <= 0.5) && Math.abs(group.tableGap) <= 1),
+            assert(groups.every(group => group.cardAligned && (group.cardGap === null || Math.abs(group.cardGap - 8) <= 0.5) && Math.abs(group.tableGap) <= 1),
               stage+' '+width+'px model cards and their three columns: '+JSON.stringify(groups));
             assert(groups.length >= 2 && groups.every(group => group.spacingError <= 2 && group.textSpacingError <= 2 && group.boundary >= 1),
               stage+' '+width+'px candidate columns: '+JSON.stringify(groups));

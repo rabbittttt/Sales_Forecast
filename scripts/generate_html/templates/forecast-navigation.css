@@ -984,7 +984,7 @@
 /* Score panels use the workbench accent and neutral surfaces throughout. */
 .forecast-studio .forecast-score-page {
   --score-accent:var(--primary); --score-ink:#0b0d17; --score-muted:#60656e;
-  --score-line:#e4e5e8; --score-wash:#f5f5f6;
+  --score-line:#e4e5e8; --score-wash:#f5f5f6; --score-gutter:#f8f9fa;
   color:var(--score-ink); gap:16px;
 }
 .forecast-workspace.forecast-studio .forecast-score-page .forecast-score-methodology {
@@ -1195,13 +1195,14 @@
 }
 .forecast-ranking-scroll {
   container:ranking / inline-size; box-sizing:border-box; max-width:100%; overflow-x:auto;
-  border:1px solid var(--score-line); border-radius:10px; background:var(--card);
+  border:1px solid var(--score-line); border-radius:8px; background:var(--card);
 }
 /* Candidate colgroups share the remaining width equally across all three fields. */
 .forecast-ranking-table {
   --ranking-metric-width:clamp(7rem,10vw,11.5rem);
   --ranking-weight-width:4.75rem;
   --ranking-group-width:14.5rem;
+  --ranking-gutter:8px;
   width:100%; min-width:calc(var(--ranking-metric-width) + var(--ranking-weight-width) + var(--ranking-count) * var(--ranking-group-width));
   table-layout:fixed; border-collapse:separate; border-spacing:0; color:var(--score-ink);
   font-size:var(--type-note); font-variant-numeric:tabular-nums; line-height:1.45;
@@ -1222,9 +1223,13 @@
 .forecast-ranking-table thead tr:nth-child(2) th {
   padding-block:4px; font-size:12px; font-weight:500; color:var(--score-muted); background:var(--score-wash); white-space:nowrap;
 }
-/* One divider per model, from its heading through the final metric. */
+/* Each model owns the gutter on its leading edge, from the title to the last row. */
 .forecast-ranking-table :is(th[data-candidate-rank],.forecast-ranking-reference) {
-  border-inline-start:1px solid var(--score-line);
+  border-inline-start:var(--ranking-gutter) solid var(--score-gutter);
+}
+/* Keep the middle score halfway between the reference and contribution labels. */
+.forecast-ranking-table .forecast-ranking-reference + :is(th,td) {
+  padding-inline-start:calc(6px + var(--ranking-gutter) / 2);
 }
 .forecast-ranking-table :is(.forecast-ranking-criteria,.forecast-ranking-metric-label),.forecast-ranking-table tbody th {
   position:sticky; left:0; z-index:2; text-align:start;
