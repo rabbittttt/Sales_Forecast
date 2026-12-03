@@ -1222,7 +1222,7 @@
     const rules = sections.map(section => section.methodology).join('');
     return `<div class="forecast-score-page">${rankings}<section class="forecast-score-methodology">${single ? '' : title}${rules}</section></div>`;
   }
-  const scoreCandidateLimit = 4;
+  const scoreCandidateLimit = 5;
   function lifecycleScoreMarkup({title,ruleLabel='',referenceScope='',orderLabel='按有效总分降序',description,rules,rows,selected,empty,minimumEvidence=3,weighted=false}, methodologyHeading) {
     const metrics = rules.map(rule => ({
       key:rule.key,
@@ -1271,8 +1271,14 @@
     if(!candidates.length)return `<div class="empty-image">${esc(empty)}</div>`;
     const headers=candidates.map(({name,status,selected,score,coverage,quality},index)=>{
       const points=Math.round(score*100);
-      const scoreBar=`<div class="forecast-score-bar" role="progressbar" aria-label="${esc(name)}有效总分" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${points}"><b>${points}分</b></div>`;
-      return `<th scope="col" colspan="3" data-candidate-rank="${index+1}"><div class="forecast-ranking-name"><span class="forecast-ranking-rank">${index+1}</span><b>${esc(name)}</b><em class="forecast-score-status${selected?' selected':''}">${esc(status)}</em></div><div class="forecast-ranking-summary">有效总分 ${scoreBar}<span>${esc(coverage)}</span></div>${quality?`<small>${esc(quality)}</small>`:''}</th>`;
+      return `<th scope="colgroup" colspan="3" data-candidate-rank="${index+1}">
+        <div class="forecast-ranking-name"><span class="forecast-ranking-rank">${index+1}</span><b>${esc(name)}</b></div>
+        <div class="forecast-ranking-summary">
+          <span>有效总分</span><span class="forecast-score-bar" role="progressbar" aria-label="${esc(name)}有效总分" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${points}"><b>${points}分</b></span>
+          <em class="forecast-score-status${selected?' selected':''}">${esc(status)}</em>
+        </div>
+        <small class="forecast-ranking-coverage">${esc(coverage)}</small>${quality?`<small>${esc(quality)}</small>`:''}
+      </th>`;
     }).join('');
     const fields=candidates.map(()=>'<th scope="col">参考值</th><th scope="col">单项打分</th><th scope="col">贡献分</th>').join('');
     const rows=metrics.map(({label,key,weight})=>{
@@ -1294,8 +1300,8 @@
       }).join('');
       return `<tr><th scope="row">${esc(label)}${currentLabel}${referenceLabel}</th><td class="forecast-ranking-weight">${esc(weight)}</td>${values}</tr>`;
     }).join('');
-    const columns=candidates.map(()=>'<col><col class="forecast-ranking-points"><col class="forecast-ranking-points">').join('');
-    return `<div class="forecast-ranking-scroll" tabindex="0" role="region" aria-label="${esc(title)}候选车型对比"><table class="forecast-ranking-table" style="--ranking-count:${candidates.length}" aria-label="${esc(title)}候选车型排名"><colgroup><col class="forecast-ranking-metric"><col class="forecast-ranking-percent">${columns}</colgroup><thead><tr><th scope="col" rowspan="2">评分指标</th><th scope="col" rowspan="2">配置权重</th>${headers}</tr><tr>${fields}</tr></thead><tbody>${rows}</tbody></table></div>`;
+    const columns=candidates.map(()=>'<colgroup class="forecast-ranking-candidate" span="3"></colgroup>').join('');
+    return `<div class="forecast-ranking-scroll" tabindex="0" role="region" aria-label="${esc(title)}候选车型对比"><table class="forecast-ranking-table" style="--ranking-count:${candidates.length}" aria-label="${esc(title)}候选车型排名"><colgroup><col class="forecast-ranking-metric"><col class="forecast-ranking-percent"></colgroup>${columns}<thead><tr><th scope="col" rowspan="2">评分指标</th><th scope="col" rowspan="2">配置权重</th>${headers}</tr><tr>${fields}</tr></thead><tbody>${rows}</tbody></table></div>`;
   }
   function createForecastEstimateLogger(owner){
     const logs=owner._forecastEstimateLogs||(owner._forecastEstimateLogs=new Map());

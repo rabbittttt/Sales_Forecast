@@ -35,7 +35,7 @@ function run(input){
  if('hour' in input)actual.small_hourly_days.push({date:today,orders:input.hour,last_hour:input.last_hour,hours:input.hours??[]});
  const calendarType=(start,index)=>({date:new Date(Date.parse(start+'T00:00:00Z')+index*86400000).toISOString().slice(0,10),type:'workday'});
  const ctx={window:{ForecastMath:math},console:{warn:()=>{}},smallReferenceScore:math.smallReferenceScore,completedSmallOrderDays:math.completedSmallOrderDays,
-  scoreCandidateLimit:4,fmt:String,esc:String,renderLifecycleBars:()=>'',renderLifecycleLineChart:()=>'',renderLifecycleScorePage:()=>'',
+  scoreCandidateLimit:5,fmt:String,esc:String,renderLifecycleBars:()=>'',renderLifecycleLineChart:()=>'',renderLifecycleScorePage:()=>'',
   forecastDateRanges:dates=>dates.join(', '),setForecastStageSummary:()=>{},
   showForecastCondition:(node,{reasons})=>{node.hidden=!reasons.filter(Boolean).length;node.textContent=reasons.filter(Boolean).join('; ');}};
  vm.createContext(ctx);vm.runInContext(helpers+binding+';globalThis.bindSmallOrderForecast=bindSmallOrderForecast;',ctx);

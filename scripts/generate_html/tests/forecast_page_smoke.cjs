@@ -239,10 +239,11 @@ async function checkLayout(page, frame, {singleCampaign}) {
           }
           assert.equal(await matrix.count(), 1);
           const result = await matrix.evaluate(table => {
-            const candidates = [...table.querySelectorAll('thead th[scope="col"][data-candidate-rank]')];
+            const candidates = [...table.querySelectorAll('thead th[scope="colgroup"][data-candidate-rank]')];
             return {
               width:[...table.tHead.rows[0].cells].reduce((sum, cell)=>sum + cell.colSpan, 0),
               ranks:candidates.map(th => Number(th.dataset.candidateRank)),
+              groupCount:table.querySelectorAll('colgroup.forecast-ranking-candidate').length,
               completeHeaders:candidates.every(th => th.querySelector('.forecast-score-status') && th.querySelector('.forecast-score-bar')),
               rows:[...table.querySelectorAll('tbody tr:has(th[scope="row"])')].map(tr => ({
                 cells:[...tr.cells].reduce((sum, cell) => sum + cell.colSpan, 0), weight:tr.querySelector('.forecast-ranking-weight')?.textContent.trim(),
@@ -251,8 +252,9 @@ async function checkLayout(page, frame, {singleCampaign}) {
               })),
             };
           });
-          assert(result.ranks.length > 0 && result.ranks.length <= 4 && result.completeHeaders);
+          assert(result.ranks.length > 0 && result.ranks.length <= 5 && result.completeHeaders);
           assert.deepEqual(result.ranks, result.ranks.map((_, i) => i+1));
+          assert.equal(result.groupCount, result.ranks.length);
           assert(result.rows.length > 0);
           for (const row of result.rows) {
             assert.equal(row.cells, result.width);
@@ -261,19 +263,63 @@ async function checkLayout(page, frame, {singleCampaign}) {
             assert.match(row.weight, /%|等权/);
           }
         }
+        const comparison = tasks.locator('.forecast-ranking-table').filter({has:frame.locator('th[data-candidate-rank="2"]')}).first();
+        if (await comparison.count()) {
+          for (const width of [1920, 2560]) {
+            await page.setViewportSize({width,height:900});
+            const groups = await comparison.evaluate(table => [...table.tBodies[0].rows[0].querySelectorAll('[data-score-field="score"]')].map((score, index) => {
+              const cells = [score.previousElementSibling, score, score.nextElementSibling];
+              const centers = cells.map(cell => { const r=cell.getBoundingClientRect(); return r.left + r.width / 2; });
+              const labels = [...table.tHead.rows[1].cells].slice(index * 3, index * 3 + 3);
+              const textCenters = labels.map(label => {
+                const range = document.createRange();
+                range.selectNodeContents(label);
+                const bounds = range.getBoundingClientRect();
+                return bounds.left + bounds.width / 2;
+              });
+              return {
+                textSpacingError:Math.abs((textCenters[1]-textCenters[0]) - (textCenters[2]-textCenters[1])),
+                spacingError:Math.abs((centers[1]-centers[0]) - (centers[2]-centers[1])),
+                boundary:parseFloat(getComputedStyle(cells[0]).borderInlineStartWidth) + parseFloat(getComputedStyle(cells[2]).borderInlineEndWidth),
+              };
+            }));
+            assert(groups.length >= 2 && groups.every(group => group.spacingError <= 2 && group.textSpacingError <= 2 && group.boundary >= 1),
+              stage+' '+width+'px candidate columns: '+JSON.stringify(groups));
+          }
+        }
         await page.setViewportSize({width:390, height:900});
         const scrolling = tasks.locator('.forecast-ranking-scroll').filter({has:frame.locator('th[data-candidate-rank="2"]')}).first();
         if (await scrolling.count()) {
           const layout = await scrolling.evaluate(node => {
             const fixed = node.querySelector('tbody th[scope="row"]');
+            fixed.scrollIntoView({block:'center'});
             const start = fixed.getBoundingClientRect().left;
             node.scrollLeft = node.scrollWidth;
-            const result = {offset:node.scrollLeft, drift:fixed.getBoundingClientRect().left-start,
+            const last = node.querySelector('tbody tr:first-child td:last-child').getBoundingClientRect();
+            const frame = node.getBoundingClientRect();
+            const fixedRect = fixed.getBoundingClientRect();
+            const fixedOnTop = [0.25, 0.5, 0.75, 0.95].every(ratio => fixed.contains(document.elementFromPoint(
+              fixedRect.left + fixedRect.width * ratio, fixedRect.top + fixedRect.height / 2)));
+            const result = {offset:node.scrollLeft, drift:fixedRect.left-start, fixedOnTop,
+              lastScoreFits:last.right <= frame.right + 1 && last.left >= fixed.getBoundingClientRect().right - 1,
               documentFits:document.documentElement.scrollWidth <= innerWidth+1};
+            node.scrollLeft = 0;
+            const header = node.querySelector('thead tr:first-child th[scope="col"]');
+            const score = node.querySelector('thead .forecast-score-bar b');
+            header.scrollIntoView({block:'center'});
+            const headerRect = header.getBoundingClientRect();
+            const visibleScore = score.getBoundingClientRect();
+            node.scrollLeft = (visibleScore.left + visibleScore.width / 2) - (headerRect.left + headerRect.width / 2);
+            const coveredScore = score.getBoundingClientRect();
+            const x = coveredScore.left + coveredScore.width / 2;
+            const y = coveredScore.top + coveredScore.height / 2;
+            result.headerCoversScore = x > headerRect.left && x < headerRect.right &&
+              y > headerRect.top && y < headerRect.bottom && header.contains(document.elementFromPoint(x, y));
             node.scrollLeft = 0;
             return result;
           });
-          assert(layout.offset > 0 && Math.abs(layout.drift) <= 1 && layout.documentFits);
+          assert(layout.offset > 0 && Math.abs(layout.drift) <= 1 && layout.lastScoreFits && layout.documentFits && layout.fixedOnTop);
+          assert(layout.headerCoversScore, stage + ' fixed metric heading covers the scrolled candidate score');
         }
         await page.setViewportSize({width:1440,height:900});
         if (stage === 'small') {

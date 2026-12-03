@@ -227,12 +227,14 @@ async function checkParameterRows(controls) {
         if (await matrix.count()) {
           assert.equal(await matrix.count(), 1, task);
           const columns = await matrix.locator('thead th[data-candidate-rank]').count();
-          assert(columns > 0 && columns <= 4, task);
+          assert(columns > 0 && columns <= 5, task);
           checked += columns;
         } else {
           assert((await section.locator('.empty-image').innerText()).trim());
         }
       }
+      assert(await sections.locator('thead th[data-candidate-rank="5"]').count() > 0,
+        stage + ': the M9 historical dataset has enough candidates to show fifth place');
       if (stage === 'launch') {
         await page.locator('[data-forecast-tab="evidence"]').click();
         const jump = scope.locator('[data-forecast-score-jump]').last();
