@@ -281,13 +281,36 @@ async function checkLayout(page, frame, {singleCampaign}) {
               currentModel:criteria.matches('th.forecast-ranking-criteria[scope="colgroup"][colspan="2"]') &&
                 criteria.innerText.includes('当前车型') && criteria.innerText.includes(document.querySelector('#subjectSelect').selectedOptions[0].text),
               evenHeight:cards.every(card => card && Math.abs(card.offsetHeight - cards[0].offsetHeight) <= 1),
-              cardStyles:cards.every(card => card && background(card) === 'rgb(255, 255, 255)' &&
-                parseFloat(getComputedStyle(card).borderTopLeftRadius) >= 4),
+              cardStyles:cards.every(card => {
+                if (!card) return false;
+                const style = getComputedStyle(card);
+                return background(card) === 'rgb(255, 255, 255)' &&
+                  parseFloat(style.borderTopLeftRadius) >= 4 && parseFloat(style.borderTopRightRadius) >= 4 &&
+                  style.borderBottomLeftRadius === '0px' && style.borderBottomRightRadius === '0px';
+              }),
+              joinedHeaders:headerCells.every((header, index) => {
+                const start = index === 0 ? 0 : 2 + 3 * (index - 1);
+                const groupLabels = labels.slice(start, start + header.colSpan);
+                const card = cards[index].getBoundingClientRect();
+                const detailRows = [table.tHead.rows[1], ...table.tBodies[0].rows];
+                const edgesAligned = detailRows.every(row => {
+                  const first = row.cells[start];
+                  const last = row.cells[start + header.colSpan - 1];
+                  const leftGutter = index === 0 ? 0 : parseFloat(getComputedStyle(first).borderInlineStartWidth);
+                  const rightGutter = index === cards.length - 1 ? 0 : parseFloat(getComputedStyle(last).borderInlineEndWidth);
+                  return Math.abs(card.left - first.getBoundingClientRect().left - leftGutter) <= 1 &&
+                    Math.abs(card.right - last.getBoundingClientRect().right + rightGutter) <= 1;
+                });
+                return edgesAligned && groupLabels.every(label => Math.abs(label.getBoundingClientRect().top - card.bottom) <= 1) &&
+                  Math.abs(table.tBodies[0].rows[0].cells[start].getBoundingClientRect().top -
+                    groupLabels[0].getBoundingClientRect().bottom) <= 1;
+              }),
               transparentHeaders:candidates.every(cell =>
                 getComputedStyle(cell).backgroundColor === 'rgba(0, 0, 0, 0)'),
               labels:labels.slice(0, 2).map(cell => cell.textContent),
               allLabels:labels.length,
               consistentHeaders:labels.every(cell => cell.scope === 'col' && cell.rowSpan === 1 &&
+                getComputedStyle(cell).borderTopLeftRadius === '0px' && getComputedStyle(cell).borderTopRightRadius === '0px' &&
                 getComputedStyle(cell).backgroundColor === getComputedStyle(labels[0]).backgroundColor),
               width:[...table.tHead.rows[0].cells].reduce((sum, cell)=>sum + cell.colSpan, 0),
               ranks:candidates.map(th => Number(th.dataset.candidateRank)),
@@ -305,7 +328,8 @@ async function checkLayout(page, frame, {singleCampaign}) {
           assert.equal(result.groupCount, result.ranks.length);
           assert(result.currentModel, stage + ' shared column group identifies the current model');
           assert(result.evenHeight, stage + ' model cards in the same row have the same height');
-          assert(result.cardStyles && result.transparentHeaders, stage + ' white model cards sit directly on the page');
+          assert(result.cardStyles && result.transparentHeaders, stage + ' white model headings have rounded top corners and square lower corners');
+          assert(result.joinedHeaders, stage + ' all model headings join their detail columns without a vertical gap');
           assert.deepEqual(result.labels, ['评分指标','配置权重']);
           assert(result.consistentHeaders, stage + ' aligned subheaders share scope and background');
           assert.equal(result.width, 2 + 3 * result.ranks.length);
@@ -347,7 +371,7 @@ async function checkLayout(page, frame, {singleCampaign}) {
                 boundary:parseFloat(getComputedStyle(cells[0]).borderInlineStartWidth) + parseFloat(getComputedStyle(cells[2]).borderInlineEndWidth),
               };
             }));
-            assert(groups.every(group => group.cardAligned && (group.cardGap === null || group.cardGap > 1) && group.tableGap > 1),
+            assert(groups.every(group => group.cardAligned && (group.cardGap === null || group.cardGap > 1) && Math.abs(group.tableGap) <= 1),
               stage+' '+width+'px model cards and their three columns: '+JSON.stringify(groups));
             assert(groups.length >= 2 && groups.every(group => group.spacingError <= 2 && group.textSpacingError <= 2 && group.boundary >= 1),
               stage+' '+width+'px candidate columns: '+JSON.stringify(groups));
@@ -373,7 +397,11 @@ async function checkLayout(page, frame, {singleCampaign}) {
             const fullNameVisible = nameRects.length > 0 && nameRects.every(rect =>
               rect.left >= frame.left - 1 && rect.right <= fixedRect.right + 1);
             const lastCard = node.querySelector('thead [data-candidate-rank]:last-child .forecast-ranking-card').getBoundingClientRect();
+            const currentCard = node.querySelector('thead .forecast-ranking-criteria .forecast-ranking-card').getBoundingClientRect();
+            const labelTop = node.querySelector('thead tr:nth-child(2) th').getBoundingClientRect().top;
             const result = {offset:node.scrollLeft, drift:fixedRect.left-start, fixedOnTop, fullNameVisible,
+              cardsJoined:[currentCard,lastCard].every(card => Math.abs(card.bottom - labelTop) <= 1),
+              pinnedEdgeAligned:Math.abs(currentCard.right - fixedRect.right) <= 1,
               lastCardFits:lastCard.right <= frame.right + 1 && lastCard.left >= fixedRect.right - 1 &&
                 lastCard.left <= fixedRect.right + 8,
               lastScoreFits:last.right <= frame.right + 1 && last.left >= fixed.getBoundingClientRect().right - 1,
@@ -400,6 +428,7 @@ async function checkLayout(page, frame, {singleCampaign}) {
             return result;
           });
           assert(layout.offset > 0 && Math.abs(layout.drift) <= 1 && layout.lastScoreFits && layout.documentFits && layout.fixedOnTop);
+          assert(layout.cardsJoined && layout.pinnedEdgeAligned, stage + ' sticky and last candidate headings remain aligned after scrolling');
           assert(layout.lastCardFits, stage + ' last candidate card fits beside the sticky indicator column');
           assert(layout.fullNameVisible, stage + ' current model name remains visible at the end of the table');
           assert(layout.metricHeaderAligned, stage + ' sticky metric subheader stays aligned with the body');

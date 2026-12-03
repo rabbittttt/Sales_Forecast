@@ -1196,7 +1196,7 @@
 .forecast-ranking-table {
   --ranking-metric-width:clamp(7rem,10vw,11.5rem);
   --ranking-weight-width:4.75rem;
-  --ranking-gutter:5px;
+  --ranking-gutter:4px;
   --ranking-group-width:14.5rem;
   width:100%; min-width:calc(var(--ranking-metric-width) + var(--ranking-weight-width) + var(--ranking-count) * var(--ranking-group-width));
   table-layout:fixed; border-collapse:separate; border-spacing:0; color:var(--score-ink);
@@ -1210,25 +1210,31 @@
 }
 .forecast-ranking-table thead th {font-weight:600}
 .forecast-ranking-table th[scope="colgroup"] {
-  height:1px; padding:0 4px 10px; border:0; background:transparent; vertical-align:top; text-align:start;
+  height:1px; padding:0 var(--ranking-gutter); border:0; background:transparent; vertical-align:top; text-align:start;
 }
 .forecast-ranking-table th[scope="colgroup"]:first-child {padding-inline-start:0}
 .forecast-ranking-table th[scope="colgroup"]:last-child {padding-inline-end:0}
 .forecast-ranking-card {
-  box-sizing:border-box; height:100%; padding:10px 12px; background:var(--card);
-  border:1px solid var(--score-line); border-radius:12px;
+  box-sizing:border-box; height:100%; padding:8px 10px; background:var(--card);
+  border:1px solid var(--score-line); border-bottom:0; border-radius:10px 10px 0 0;
 }
 .forecast-ranking-table thead tr:nth-child(2) th {
   padding-block:4px; font-size:12px; font-weight:500; color:var(--score-muted); background:var(--score-wash); white-space:nowrap;
 }
-.forecast-ranking-table .forecast-ranking-reference {border-inline-start:var(--ranking-gutter) solid var(--score-wash)}
-.forecast-ranking-table :is(.forecast-ranking-contribution,[data-score-field="contribution"]) {border-inline-end:var(--ranking-gutter) solid var(--score-wash)}
+/* Carry the model header edges through the labels and every metric row. */
+.forecast-ranking-table .forecast-ranking-reference {
+  border-inline-start:var(--ranking-gutter) solid var(--page); box-shadow:inset 1px 0 var(--score-line);
+}
+.forecast-ranking-table :is(thead tr:nth-child(2),tbody tr)>:nth-child(2),
+.forecast-ranking-table :is(.forecast-ranking-contribution,[data-score-field="contribution"]) {
+  border-inline-end:var(--ranking-gutter) solid var(--page); box-shadow:inset -1px 0 var(--score-line);
+}
 .forecast-ranking-table :is(.forecast-ranking-criteria,.forecast-ranking-metric-label),.forecast-ranking-table tbody th {
   position:sticky; left:0; z-index:2; text-align:start;
 }
 /* Only the metric column stays pinned when the weight column scrolls away. */
 .forecast-ranking-table th.forecast-ranking-criteria {
-  left:calc(0px - var(--ranking-weight-width)); background:var(--page);
+  left:calc(var(--ranking-gutter) - var(--ranking-weight-width)); background:var(--page);
 }
 .forecast-ranking-target {position:sticky; left:10px; width:fit-content; max-width:100%; font-size:clamp(13px,.8vw,15px); line-height:1.4}
 @container ranking (max-width:1440px) {
@@ -1242,16 +1248,15 @@
 .forecast-ranking-table thead tr:nth-child(2)>th {border-top:1px solid var(--score-line)}
 .forecast-ranking-table :is(thead tr:nth-child(2),tbody tr)>:first-child {padding-inline:10px; border-inline-start:1px solid var(--score-line)}
 .forecast-ranking-table :is(thead tr:nth-child(2),tbody tr)>:last-child {
-  border-inline-end:1px solid var(--score-line); padding-inline-end:calc(6px + var(--ranking-gutter) - 1px);
+  border-inline-end:1px solid var(--score-line); padding-inline-end:calc(6px + var(--ranking-gutter) - 1px); box-shadow:none;
 }
-.forecast-ranking-table thead tr:nth-child(2)>:first-child {border-top-left-radius:10px}
-.forecast-ranking-table thead tr:nth-child(2)>:last-child {border-top-right-radius:10px}
-.forecast-ranking-table tbody tr:last-child>:first-child {border-bottom-left-radius:10px}
-.forecast-ranking-table tbody tr:last-child>:last-child {border-bottom-right-radius:10px}
+.forecast-ranking-table tbody tr:last-child>:is(:first-child,.forecast-ranking-reference) {border-bottom-left-radius:10px}
+.forecast-ranking-table tbody tr:last-child>:is(.forecast-ranking-weight,[data-score-field="contribution"]) {border-bottom-right-radius:10px}
 .forecast-ranking-table :is(.forecast-ranking-values,.forecast-ranking-weight) {white-space:nowrap}
 .forecast-ranking-table [data-score-field="contribution"] {font-weight:600}
 .forecast-ranking-table .forecast-ranking-weight {color:var(--score-muted)}
-.forecast-ranking-reference,.forecast-ranking-context {word-break:keep-all; text-wrap:balance}
+.forecast-ranking-reference,.forecast-ranking-context {text-wrap:balance}
+.forecast-ranking-context {word-break:keep-all}
 @media (hover:hover) {
   .forecast-ranking-table tbody tr:hover>:is(th,td) {background-color:var(--score-wash)}
 }
