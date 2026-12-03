@@ -42,7 +42,8 @@ function run(input){
  const context={sameModel:(a,b)=>a===b,targetState:()=>target,findActual:()=>actual,findStageActual:()=>actual,todayIso:()=>today,
   calendarType,factors:()=>({workday:1,weekend:1,holiday:1}),
   planBridge:(_stage,args)=>math.anchoredAllocate({...args,factors:args.dates.map(()=>1),weights:math.defaultBridgeWeights(args.dates.length)})};
- const current=input.fallback?{model:'current',daily_actual:input.fallback_actual!==false,dates:input.fallback.map(row=>row.date),daily_orders:input.fallback.map(row=>row.orders)}:null;
+ const current=input.fallback?{model:'current',daily_actual:input.fallback_actual!==false,dates:input.fallback.map(row=>row.date),daily_orders:input.fallback.map(row=>row.orders)}:
+  'reported_total' in input?{model:'current',reported_total:input.reported_total}:null;
  ctx.bindSmallOrderForecast(root,{small_order_history:[reference,...current?[current]:[]]},context);
  return {total:root._smallForecastResult.total,stage:root._smallForecastResult.stage,error:root._smallForecastResult.error,
   actual:node('[data-small-kpi="actual"]').textContent,d1:node('[data-small-kpi="d1"]').textContent,
@@ -146,7 +147,7 @@ console.log(JSON.stringify(JSON.parse(process.argv[1]).map(run)));
         d1 = {'today': '2026-09-01', 'fixed': [], 'hour': 20,
               'hours': [{'hour': 0, 'orders': 10}, {'hour': 1, 'orders': 10}]}
         fixed = [{'date': f'2026-09-0{i}', 'orders': i * 100} for i in range(1, 5)]
-        ended = {'today': '2026-09-05', 'fixed': fixed, 'terminal': 1000}
+        ended = {'today': '2026-09-05', 'fixed': fixed, 'reported_total': 1000, 'terminal': 555}
         base_d1, with_day, base_ended, with_snapshots = self.run_cases([
             d1, {**d1, 'day': 0}, ended, {**ended, 'day': 9999, 'hour': 12000}])
         self.assertEqual(base_d1['stage'], 'd1')

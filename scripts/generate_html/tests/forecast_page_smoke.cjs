@@ -185,11 +185,19 @@ async function checkLayout(page, frame, {singleCampaign}) {
         await disclosure.click();
       }
       if (view === 'result') {
-        const charts = stagePane.locator('.forecast-result-chart-scroll:visible');
         const expectLaunchCharts = singleCampaign && stage === 'launch';
-        if (expectLaunchCharts) await charts.nth(1).waitFor();
-        const heights = await charts.evaluateAll(nodes => nodes.map(node =>
-          node.querySelector(':scope > svg.forecast-decision-svg')?.getBoundingClientRect().height));
+        const measurement = await frame.waitForFunction(({stage, expectLaunchCharts}) => {
+          const pane = document.querySelector('[data-forecast-stage-pane="'+stage+'"].active');
+          if (!pane) return false;
+          const charts = [...pane.querySelectorAll('.forecast-result-chart-scroll')]
+            .filter(node => node.getBoundingClientRect().width > 0);
+          if (expectLaunchCharts && charts.length < 2) return false;
+          const heights = charts.map(node =>
+            node.querySelector(':scope > svg.forecast-decision-svg')?.getBoundingClientRect().height);
+          return heights.every(height => height > 0) && heights;
+        }, {stage, expectLaunchCharts});
+        const heights = await measurement.jsonValue();
+        await measurement.dispose();
         if (expectLaunchCharts) assert.equal(heights.length, 2, 'Expected both fixture launch charts');
         for (const height of heights) assert(Math.abs(height-320) < 1, stage+' result chart height '+height);
       }

@@ -26,10 +26,11 @@ const section=(start,end)=>{const i=source.indexOf(start);assert(i>=0,start);con
         return self.run_js(r"""
 const block=section("      }else if(stage.key==='ended'){",'      }else{');
 const body=block.slice(block.indexOf('{')+1);
-const run=new Function('daily','current','actualRows','target','transitionTotal','checked','actualTotal',
+const run=new Function('window','current','actualRows','target','actualTotal',
  'let total=0,d1=NaN,completion=NaN,confidence="",message="";'+body+';return {d1:Number.isFinite(d1)?d1:null,total,message};');
-console.log(JSON.stringify(run(INPUT.daily,{total:100,total_complete:true,daily_actual:!INPUT.derived},INPUT.actual,
- {smallStartDate:'2026-09-01'},100,{missing:[]},100)));
+console.log(JSON.stringify(run({ForecastMath:require('./templates/forecast-math.js')},
+ {daily_orders:INPUT.daily,reported_total:100,daily_actual:!INPUT.derived},INPUT.actual,
+ {smallStartDate:'2026-09-01'},0)));
 """.replace('INPUT', json.dumps({'daily': daily, 'actual': actual, 'derived': derived})))
 
     def test_ended_d1_prefers_resolved_actual_over_history(self):
