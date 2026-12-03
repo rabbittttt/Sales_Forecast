@@ -297,23 +297,26 @@ async function checkLayout(page, frame, {singleCampaign}) {
             const labels = [...table.tHead.rows[1].cells];
             const headerCells = [criteria, ...candidates];
             const cards = headerCells.map(cell => cell.querySelector('.forecast-ranking-card'));
-            const background = element => {
-              for (let el = element; el; el = el.parentElement) {
-                const color = getComputedStyle(el).backgroundColor;
-                if (color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') return color;
-              }
-            };
+            const outline = getComputedStyle(table.parentElement);
+            const sides = ['Top','Right','Bottom','Left'];
+            const rows = [table.tHead.rows[1], ...table.tBodies[0].rows];
             return {
+              sharedOutline:sides.every(side => outline['border'+side+'Width'] === '1px' &&
+                outline['border'+side+'Style'] === 'solid') && parseFloat(outline.borderRadius) > 0 &&
+                getComputedStyle(table).borderWidth === '0px' && getComputedStyle(table).borderSpacing === '0px',
+              continuousDividers:candidates.every((header, index) => {
+                const cells = [header, ...rows.map(row => row.cells[2 + index * 3])];
+                return cells.every(cell => getComputedStyle(cell).borderInlineStart === outline.borderLeft);
+              }),
+              joinedEnds:[...table.tBodies[0].rows[table.tBodies[0].rows.length - 1].cells].every(cell =>
+                getComputedStyle(cell).borderBottomWidth === '0px' && getComputedStyle(cell).borderRadius === '0px'),
               currentModel:criteria.matches('th.forecast-ranking-criteria[scope="colgroup"][colspan="2"]') &&
                 criteria.innerText.includes('当前车型') && criteria.innerText.includes(document.querySelector('#subjectSelect').selectedOptions[0].text),
               evenHeight:cards.every(card => card && Math.abs(card.offsetHeight - cards[0].offsetHeight) <= 1),
-              cardStyles:cards.every(card => {
-                if (!card) return false;
-                const style = getComputedStyle(card);
-                return background(card) === 'rgb(255, 255, 255)' &&
-                  parseFloat(style.borderTopLeftRadius) >= 4 && parseFloat(style.borderTopRightRadius) >= 4 &&
-                  style.borderBottomLeftRadius === '0px' && style.borderBottomRightRadius === '0px';
-              }),
+              flatHeaders:headerCells.every((cell,index) =>
+                getComputedStyle(cell).backgroundColor === 'rgb(255, 255, 255)' &&
+                [cell,cards[index]].every(element => getComputedStyle(element).borderRadius === '0px') &&
+                getComputedStyle(cards[index]).borderWidth === '0px'),
               joinedHeaders:headerCells.every((header, index) => {
                 const start = index === 0 ? 0 : 2 + 3 * (index - 1);
                 const groupLabels = labels.slice(start, start + header.colSpan);
@@ -331,8 +334,6 @@ async function checkLayout(page, frame, {singleCampaign}) {
                   Math.abs(table.tBodies[0].rows[0].cells[start].getBoundingClientRect().top -
                     groupLabels[0].getBoundingClientRect().bottom) <= 1;
               }),
-              transparentHeaders:candidates.every(cell =>
-                getComputedStyle(cell).backgroundColor === 'rgba(0, 0, 0, 0)'),
               labels:labels.slice(0, 2).map(cell => cell.textContent),
               allLabels:labels.length,
               consistentHeaders:labels.every(cell => cell.scope === 'col' && cell.rowSpan === 1 &&
@@ -354,7 +355,8 @@ async function checkLayout(page, frame, {singleCampaign}) {
           assert.equal(result.groupCount, result.ranks.length);
           assert(result.currentModel, stage + ' shared column group identifies the current model');
           assert(result.evenHeight, stage + ' model cards in the same row have the same height');
-          assert(result.cardStyles && result.transparentHeaders, stage + ' white model headings have rounded top corners and square lower corners');
+          assert(result.sharedOutline && result.flatHeaders && result.joinedEnds, stage + ' one outer outline surrounds all model headings and metrics');
+          assert(result.continuousDividers, stage + ' a single continuous divider separates adjacent model groups');
           assert(result.joinedHeaders, stage + ' all model headings join their detail columns without a vertical gap');
           assert.deepEqual(result.labels, ['评分指标','配置权重']);
           assert(result.consistentHeaders, stage + ' aligned subheaders share scope and background');
@@ -397,7 +399,7 @@ async function checkLayout(page, frame, {singleCampaign}) {
                 boundary:parseFloat(getComputedStyle(cells[0]).borderInlineStartWidth) + parseFloat(getComputedStyle(cells[2]).borderInlineEndWidth),
               };
             }));
-            assert(groups.every(group => group.cardAligned && (group.cardGap === null || group.cardGap > 1) && Math.abs(group.tableGap) <= 1),
+            assert(groups.every(group => group.cardAligned && (group.cardGap === null || Math.abs(group.cardGap - 1) <= 0.5) && Math.abs(group.tableGap) <= 1),
               stage+' '+width+'px model cards and their three columns: '+JSON.stringify(groups));
             assert(groups.length >= 2 && groups.every(group => group.spacingError <= 2 && group.textSpacingError <= 2 && group.boundary >= 1),
               stage+' '+width+'px candidate columns: '+JSON.stringify(groups));
