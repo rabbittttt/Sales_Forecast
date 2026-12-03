@@ -1181,3 +1181,43 @@
 [data-forecast-score-dashboard] .forecast-score-rule-table td:nth-child(2) {
   width:30%; min-width:180px; white-space:normal; font-weight:400;
 }
+
+/* 同一任务共用指标和权重，横向滚动时保留指标名。 */
+.forecast-score-page {grid-template-columns:minmax(0,1fr)}
+.forecast-score-detail {min-width:0}
+.forecast-ranking-scroll {max-width:100%; overflow-x:auto; border:1px solid var(--score-line); border-radius:9px}
+.forecast-ranking-table {
+  width:100%; min-width:calc(13rem + var(--ranking-count) * 14rem); table-layout:fixed;
+  border-collapse:separate; border-spacing:0; color:var(--score-ink);
+  font-size:var(--type-note); font-variant-numeric:tabular-nums; line-height:1.45;
+}
+.forecast-ranking-metric {width:clamp(8rem,12vw,12rem)}
+.forecast-ranking-percent {width:4.6rem}
+.forecast-ranking-points {width:4rem}
+.forecast-ranking-table :is(th,td) {
+  padding:6px 8px; vertical-align:top; text-align:start; overflow-wrap:anywhere; border-bottom:1px solid var(--score-line);
+}
+.forecast-ranking-table thead th {background:var(--score-wash); font-weight:600; vertical-align:middle}
+.forecast-ranking-table thead tr:nth-child(2) th {font-size:12px; font-weight:500; color:var(--score-muted)}
+.forecast-ranking-table thead tr:nth-child(2) th:not(:nth-child(3n+1)),
+.forecast-ranking-table :is(.forecast-ranking-values,.forecast-ranking-weight) {text-align:right; white-space:nowrap}
+.forecast-ranking-table :is(th[data-candidate-rank],.forecast-ranking-reference),
+.forecast-ranking-table thead tr:nth-child(2) th:nth-child(3n+1) {border-left:1px solid var(--score-line)}
+.forecast-ranking-table thead tr:first-child>th:first-child,
+.forecast-ranking-table tbody th {position:sticky; left:0; z-index:1}
+.forecast-ranking-table tbody th {background:white; font-weight:600}
+.forecast-ranking-table tbody tr:last-child>* {border-bottom:0}
+.forecast-ranking-table tbody [data-score-field="contribution"] {font-weight:600}
+.forecast-ranking-name,.forecast-ranking-summary {display:flex; align-items:center; flex-wrap:wrap; gap:4px 6px}
+.forecast-ranking-rank {
+  display:inline-grid; place-items:center; width:20px; height:20px; flex:none;
+  border:1px solid var(--score-muted); border-radius:50%; font-size:12px;
+}
+.forecast-ranking-name .forecast-score-status {margin:0; padding:1px 6px; font-size:12px; font-weight:500}
+.forecast-ranking-summary,.forecast-ranking-table small,.forecast-ranking-context {
+  margin-top:4px; color:var(--score-muted); font-size:12px; font-weight:400;
+}
+.forecast-ranking-summary>span {white-space:nowrap}
+.forecast-ranking-context>span {margin-inline-end:4px}
+.forecast-ranking-table details {display:inline-block; vertical-align:top; max-width:100%}
+.forecast-ranking-table summary {cursor:pointer; color:var(--score-accent)}

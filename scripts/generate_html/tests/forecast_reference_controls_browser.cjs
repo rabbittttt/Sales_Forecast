@@ -54,9 +54,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.join(project,'.test
      await page.locator(`[data-forecast-tab="${view}"]`).click();await pause();
      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`${stage}/${view}/${width}: page overflow`);
      if(view==='score'){
-      const details=page.locator('.forecast-score-detail-table:visible .forecast-candidate-heading');
-      assert(await details.count()>0,'At least one scoring task must contain comparable candidates');
-      assert.equal(await page.locator('.forecast-score-detail-table:visible .forecast-candidate-heading + .score-ledger:visible').count(),await details.count());
+      assert(await page.locator('.forecast-ranking-table:visible th[data-candidate-rank]').count()>0);
       assert.equal(await page.locator('.forecast-score-summary').count(),0);
       assert(await page.locator('.forecast-score-methodology:visible').count()>0);
      }

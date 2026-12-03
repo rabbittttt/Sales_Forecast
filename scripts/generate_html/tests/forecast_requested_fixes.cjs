@@ -31,7 +31,7 @@ const {scoreSummary:score,scoredForTask,rankedForTask}=new Function(
   'window','sameModel','actualSignals','absoluteStage','calendarProfile','calendarSimilarity','fmt',
   'adaptationText','rebasedForecastCompletionCurve','historyList',
   section('    const observed=window.ForecastMath.observedQuantity','    const updateWeightSummary=')+
-  section('    const minimumScoreCoverage=','    const scoreBar=')+
+  section('    const minimumScoreCoverage=','    const renderScoreDashboard=')+
   ';return {scoreSummary,scoredForTask,rankedForTask};')(
   {ForecastMath},(a,b)=>a===b,()=>({days:d1?[d1]:[],d1}),
   candidate=>ForecastMath.launchStage(candidate,asOf),()=>({}),()=>NaN,String,

@@ -148,7 +148,6 @@
     const minimumScoreCoverage=.45;
     const scoredForTask=(task,target)=>historyList.filter(item=>!sameModel(item.model,target.name)).map(item=>({item,summary:scoreSummary(item,task,target)})).filter(row=>row.summary.score>=0).sort((a,b)=>b.summary.score-a.summary.score);
     const rankedForTask=(task,target,limit=historyList.length)=>scoredForTask(task,target).filter(row=>(task!=='daily'||!dailyUnavailable(row.item,target.days))&&row.summary.coverage>=(task==='hourly'?.2:minimumScoreCoverage)&&(!['small_progress','direct_progress'].includes(task)||rebasedForecastCompletionCurve(row.item,task,target.days).some(Number.isFinite))&&(!['conversion','direct_share','lock'].includes(task)||window.ForecastMath.referenceParameter([{item:row.item,weight:1}],task==='lock'?'lock_rate':task).used.length)).slice(0,limit);
-    const scoreBar=(score,label='匹配分')=>`<div class="forecast-score-bar" role="progressbar" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(Math.max(score,0)*100)}"><i style="width:${Math.max(0,Math.min(score,1))*100}%"></i><b>${score>=0?`${Math.round(score*100)}分`:'—'}</b></div>`;
     const renderScoreDashboard=target=>{
       // Ranking for recommendations is unchanged; build the large explanation only on demand.
       if(state.forecastStage!=='launch'||state.forecastView!=='score')return;
@@ -168,7 +167,7 @@
           if(!rules.has(id))rules.set(id,{label,rule,missing:scoreMissingRule(key),weights:[]});
           rules.get(id).weights.push(`${task.label} ${Math.round(weight*100)}%`);
         }
-        const detailRows=scored.slice(0,scoreCandidateLimit).map(({item,summary},index)=>{
+        const candidates=scored.slice(0,scoreCandidateLimit).map(({item,summary})=>{
           const sufficient=summary.coverage>=(taskKey==='hourly'?.2:minimumScoreCoverage);
           const unavailable=taskKey==='daily' && dailyUnavailable(item,target.days);
           let status='候选';
@@ -176,19 +175,17 @@
           else if(!sufficient)status='证据不足';
           else if(item.model===selectedRefs[0])status='主参考';
           else if(item.model===selectedRefs[1])status='辅助参考';
-          const partMap=new Map(summary.parts.map(part=>[part.key,part]));
-          const parts=specs.map(([label,key])=>{
-            const part=partMap.get(key);
-            return renderScorePart(label,part,part?.contribution);
-          }).join('');
-          const quality=item.quality_status&&item.quality_status!=='通过'?`<small>${esc(item.quality_status)}${item.quality_issues?` · ${esc(item.quality_issues)}`:''}</small>`:'';
-          return `<tr><td>${index+1}</td><td><b>${esc(item.model)}</b><em class="forecast-score-status ${status==='候选'||unavailable?'':'selected'}">${esc(status)}</em>${quality}</td><td>${scoreBar(summary.score,`${item.model}有效总分`)}</td><td>${(summary.effectiveWeight*100).toFixed(0)}% / ${(summary.configuredWeight*100).toFixed(0)}%${sufficient?'':' · 不自动推荐'}</td><td>${renderScoreLedger(parts)}</td></tr>`;
-        }).join('');
-        sections.push(`<section class="forecast-score-detail" data-launch-score-task="${esc(taskKey)}" tabindex="-1"><div class="forecast-score-section-head"><h4>${esc(task.label)}</h4><span>TOP ${scoreCandidateLimit}</span></div><p class="forecast-score-purpose">${esc(task.purpose||'')}</p><div class="forecast-score-table forecast-score-detail-table"><table><thead><tr><th>排名</th><th>候选车型</th><th>有效总分</th><th>有效/配置权重</th><th>实际对比与得分贡献</th></tr></thead><tbody>${detailRows || '<tr><td colspan="5">暂无可比较的候选车型</td></tr>'}</tbody></table></div></section>`);
+          const quality=item.quality_status&&item.quality_status!=='通过'?[item.quality_status,item.quality_issues].filter(Boolean).join(' · '):'';
+          return {name:item.model,status,selected:status==='主参考'||status==='辅助参考',score:summary.score,
+            coverage:`有效/配置权重 ${Math.round(summary.effectiveWeight*100)}% / ${Math.round(summary.configuredWeight*100)}%${sufficient?'':' · 不自动推荐'}`,
+            quality,parts:new Map(summary.parts.map(part=>[part.key,part]))};
+        });
+        const metrics=specs.map(([label,key,weight])=>({label,key,weight:`${Math.round(weight*100)}%`}));
+        const ranking=renderForecastRankingTable({title:task.label,metrics,candidates,empty:'暂无可比较的候选车型'});
+        sections.push(`<section class="forecast-score-detail" data-launch-score-task="${esc(taskKey)}" tabindex="-1"><div class="forecast-score-section-head"><h4>${esc(task.label)}</h4><span>TOP ${scoreCandidateLimit}</span></div><p class="forecast-score-purpose">${esc(task.purpose||'')}</p>${ranking}</section>`);
       }
       const ruleRows=[...rules.values()].map(({label,weights,rule,missing})=>`<tr><td><b>${esc(label)}</b></td><td>${weights.map(esc).join(' · ')}</td><td>${esc(rule)}</td><td>${esc(missing)}</td></tr>`).join('');
-      node.innerHTML=`<div class="forecast-score-page"><div class="forecast-score-formula"><span>单项相似度 <b>0–100%</b></span><i>×</i><span>配置权重</span><i>÷</i><span>有效权重</span><strong>= 有效总分</strong></div><p data-score-explanation>当前阶段 · <b>${esc(stage)}</b>。自动推荐要求有效权重达到 45%，D1 分时可先按发布时间的 20% 权重初选。结构、斜率和累计曲线只比较真实已发生部分；总小订量级可引用上一阶段小订预测，并明确标注。</p><div class="forecast-score-rule-box"><p class="forecast-score-similarity-formula">数值型相似度统一为：1 − |当前值 − 历史值| ÷ max（|当前值|，|历史值|，该指标最小阈值），结果限制在0–100%。</p><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>适用任务及配置权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div><p>候选车型有效总分 = Σ（单项相似度 × 配置权重）÷ Σ有效指标权重。某项不参与时，其权重从分母移除，不按0分处理；明确规定缺失分的曲线可用性指标除外。</p></div>${sections.join('')}</div>`;
-      compactForecastScorePage(node);
+      node.innerHTML=`<div class="forecast-score-page">${sections.join('')}<section class="forecast-score-methodology"><div class="forecast-score-formula"><h3>评分规则与缺失处理</h3><span>Σ（单项打分 × 配置权重）</span><i>÷</i><span>有效权重之和</span><strong>= 有效总分</strong></div><p data-score-explanation>当前阶段 · <b>${esc(stage)}</b>。自动推荐要求有效权重达到 45%，D1 分时可先按发布时间的 20% 权重初选。结构、斜率和累计曲线只比较真实已发生部分；总小订量级可引用上一阶段小订预测，并明确标注。</p><div class="forecast-score-rule-box"><p class="forecast-score-similarity-formula">数值型相似度统一为：1 − |当前值 − 历史值| ÷ max（|当前值|，|历史值|，该指标最小阈值），结果限制在0–100%。</p><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>适用任务及配置权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div><p>候选车型有效总分 = Σ（单项相似度 × 配置权重）÷ Σ有效指标权重。某项不参与时，其权重从分母移除，不按0分处理；明确规定缺失分的曲线可用性指标除外。</p></div></section></div>`;
     };
     root._renderLaunchScoreDashboard=()=>renderScoreDashboard(targetState());
     const refreshCardExplanation=(card,target)=>{

@@ -194,10 +194,10 @@ async function checkParameterRows(controls) {
     report.checks.push('both launch method charts and value tables use existing daily quantities without changing predictions');
 
     // Exercise missing values and true zero directly through the production adapters.
-    const adapters = await page.evaluate(({quantity, decision, score}) => {
+    const adapters = await page.evaluate(({quantity, decision}) => {
       const fmt = value => typeof value === 'number' && Number.isFinite(value) ? new Intl.NumberFormat('zh-CN').format(value) : '—';
       const esc = value => String(value ?? '').replace(/[&<>\"]/g, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[char]));
-      const api = new Function('fmt', 'esc', `'use strict';\n${quantity}\n${decision}\n${score}\nreturn {renderForecastDecisionChartV2,compactForecastScorePage};`)(fmt, esc);
+      const api = new Function('fmt', 'esc', `'use strict';\n${quantity}\n${decision}\nreturn {renderForecastDecisionChartV2};`)(fmt, esc);
       const rows = Object.freeze([
         Object.freeze({day: 'D1', date: '2026-11-01', actual: true, daily_gross: 0, cumulative_gross: 100}),
         Object.freeze({day: 'D2', date: '2026-11-02', missing: true, daily_gross: null, cumulative_gross: null}),
@@ -208,21 +208,12 @@ async function checkParameterRows(controls) {
       api.renderForecastDecisionChartV2(container, rows, 'progress');
       const values = [...container.querySelectorAll('tbody tr')].map(row => row.cells[2].textContent);
       const labels = [...container.querySelectorAll('[data-forecast-quantity-label]')].map(label => label.textContent);
-      const scores = document.createElement('div');
-      scores.innerHTML = '<div class="forecast-score-page"><div class="forecast-score-detail-table"><table><thead><tr><th>排名</th><th>车型</th><th>总分</th><th>有效项</th><th>明细</th></tr></thead><tbody><tr><td>1</td><td>测试车型</td><td>80</td><td>3</td><td>真实明细</td></tr></tbody></table></div></div>';
-      api.compactForecastScorePage(scores);
-      api.compactForecastScorePage(scores);
-      const headings = scores.querySelectorAll('.forecast-candidate-heading');
-      return {values, labels, unchanged: JSON.stringify(rows) === before, headingCount: headings.length,
-        heading: headings[0].textContent, detail: headings[0].nextSibling.textContent};
-    }, {quantity: productionFunction('renderForecastQuantityChart'), decision: productionFunction('renderForecastDecisionChartV2'), score: productionFunction('compactForecastScorePage')});
+      return {values, labels, unchanged: JSON.stringify(rows) === before};
+    }, {quantity: productionFunction('renderForecastQuantityChart'), decision: productionFunction('renderForecastDecisionChartV2')});
     assert.deepEqual(adapters.values, ['0', '—', '37']);
     assert.deepEqual(adapters.labels, ['0', '37']);
     assert(adapters.unchanged);
-    assert.equal(adapters.headingCount, 1);
-    assert.match(adapters.heading, /测试车型/);
-    assert.equal(adapters.detail, '真实明细');
-    report.checks.push('true zero and missing daily data remain distinct; compaction preserves one candidate heading and its evidence');
+    report.checks.push('true zero and missing daily data remain distinct');
 
     for (const stage of ['small', 'launch', 'steady']) {
       await page.locator(`[data-forecast-nav="${stage}"]`).click();
@@ -232,15 +223,15 @@ async function checkParameterRows(controls) {
       let checked = 0;
       for (const section of await sections.all()) {
         const task = await section.locator('h4').innerText();
-        const table = section.locator('.forecast-score-detail-table');
-        const headings = table.locator('.forecast-candidate-heading');
-        const count = await headings.count();
-        assert.equal(await table.locator('.forecast-candidate-heading + .score-ledger:visible').count(), count, stage + '/' + task);
-        assert.equal(await table.locator('details .score-ledger').count(), 0);
-        for (const heading of await headings.all()) {
-          assert.doesNotMatch(await heading.innerText(), /评分明细/);
+        const matrix = section.locator('.forecast-ranking-table');
+        if (await matrix.count()) {
+          assert.equal(await matrix.count(), 1, task);
+          const columns = await matrix.locator('thead th[data-candidate-rank]').count();
+          assert(columns > 0 && columns <= 4, task);
+          checked += columns;
+        } else {
+          assert((await section.locator('.empty-image').innerText()).trim());
         }
-        checked += count;
       }
       if (stage === 'launch') {
         await page.locator('[data-forecast-tab="evidence"]').click();
@@ -252,7 +243,7 @@ async function checkParameterRows(controls) {
           await scope.locator('[data-forecast-score-jump]').evaluateAll(buttons => buttons.map(b => b.dataset.forecastScoreJump).sort()));
       }
       assert(checked > 0, `${stage}: at least one score task must have detail rows`);
-      report.checks.push(`${stage}: ${checked} candidate score ledgers permanently visible`);
+      report.checks.push(`${stage}: ${checked} ranked candidates visible`);
     }
     assert.equal(await snapshot(page), original, 'Viewing scoring details must not alter launch predictions');
     await screenshot(page, 'desktop-expanded-scores'); report.screenshots.push('desktop-expanded-scores.png');

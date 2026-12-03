@@ -199,10 +199,10 @@ async function checkLayout(page, frame, {singleCampaign}) {
         for (const score of await scores.all()) {
           assert.equal(await score.locator('.forecast-score-summary,.forecast-score-hero').count(), 0);
           assert(await score.locator(':scope > :first-child').evaluate(el =>
-            el.matches('.forecast-score-methodology,.forecast-score-detail')));
+            el.matches('.forecast-score-detail')));
         }
         assert.equal(await scores.locator('.forecast-score-methodology').count(), 1);
-        const methodology = scores.first().locator(':scope > section.forecast-score-methodology:first-child');
+        const methodology = scores.last().locator(':scope > section.forecast-score-methodology:last-child');
         assert.equal(await methodology.getByRole('heading', {name:'评分规则与缺失处理', exact:true}).count(), 1);
         assert.equal(await methodology.locator('summary').count(), 0);
         const formulas = methodology.locator('.forecast-score-formula');
@@ -228,31 +228,54 @@ async function checkLayout(page, frame, {singleCampaign}) {
             term.top < heading.bottom && heading.top < term.bottom,
             stage+' score heading and first term: '+JSON.stringify(positions));
         }
-        const candidates = scores.locator('.forecast-score-detail-table');
-        assert.equal(await candidates.locator('details .score-ledger').count(), 0);
-        assert.equal(await candidates.locator('.forecast-candidate-heading + .score-ledger:visible').count(),
-          await candidates.locator('.forecast-candidate-heading').count());
-        assert.equal(await scores.locator('.forecast-score-detail-table .forecast-score-part-rule').count(), 0);
-        for (const list of await scores.locator('.forecast-score-detail-table').all()) {
-          assert(await list.locator('.forecast-candidate-heading').count() <= 4);
-        }
-        const ledger = scores.locator('.score-ledger:visible').first();
-        if (await ledger.count()) {
-          assert.deepEqual(await ledger.getByRole('columnheader').allTextContents(), ['评分指标','当前车型 ↔ 参考车型','相似度','单项打分','贡献分']);
-          for (const [width, expectedColumns] of [[1920,4], [1440,2], [768,1], [390,1], [320,1]]) {
-            await page.setViewportSize({width, height:900});
-            const columns = await ledger.evaluate(el => getComputedStyle(el.closest('tbody')).gridTemplateColumns.split(' ').length);
-            assert.equal(columns, expectedColumns);
-            const bounds = await ledger.boundingBox();
-            assert(bounds.x >= 0 && bounds.x + bounds.width <= width + 1);
+        const tasks = scores.locator('.forecast-score-detail');
+        assert(await tasks.count() >= (stage === 'steady' ? 1 : 2));
+        assert.equal(await tasks.locator('.forecast-score-detail-table,.score-ledger').count(), 0);
+        for (const task of await tasks.all()) {
+          const matrix = task.locator('.forecast-ranking-scroll > .forecast-ranking-table');
+          if (!await matrix.count()) {
+            assert((await task.locator('.empty-image').innerText()).trim());
+            continue;
           }
-          await page.setViewportSize({width:1440, height:900});
+          assert.equal(await matrix.count(), 1);
+          const result = await matrix.evaluate(table => {
+            const candidates = [...table.querySelectorAll('thead th[scope="col"][data-candidate-rank]')];
+            return {
+              width:[...table.tHead.rows[0].cells].reduce((sum, cell)=>sum + cell.colSpan, 0),
+              ranks:candidates.map(th => Number(th.dataset.candidateRank)),
+              completeHeaders:candidates.every(th => th.querySelector('.forecast-score-status') && th.querySelector('.forecast-score-bar')),
+              rows:[...table.querySelectorAll('tbody tr:has(th[scope="row"])')].map(tr => ({
+                cells:[...tr.cells].reduce((sum, cell) => sum + cell.colSpan, 0), weight:tr.querySelector('.forecast-ranking-weight')?.textContent.trim(),
+                scores:tr.querySelectorAll('[data-score-field="score"]').length,
+                contributions:tr.querySelectorAll('[data-score-field="contribution"]').length,
+              })),
+            };
+          });
+          assert(result.ranks.length > 0 && result.ranks.length <= 4 && result.completeHeaders);
+          assert.deepEqual(result.ranks, result.ranks.map((_, i) => i+1));
+          assert(result.rows.length > 0);
+          for (const row of result.rows) {
+            assert.equal(row.cells, result.width);
+            assert.equal(row.scores, result.ranks.length);
+            assert.equal(row.contributions, result.ranks.length);
+            assert.match(row.weight, /%|等权/);
+          }
         }
-        if (stage === 'launch') {
-          const tasks = await scores.locator('[data-launch-score-task]').all();
-          assert(tasks.length > 1);
-          for (const task of tasks) assert(await task.locator('.forecast-score-detail-table').isVisible());
+        await page.setViewportSize({width:390, height:900});
+        const scrolling = tasks.locator('.forecast-ranking-scroll').filter({has:frame.locator('th[data-candidate-rank="2"]')}).first();
+        if (await scrolling.count()) {
+          const layout = await scrolling.evaluate(node => {
+            const fixed = node.querySelector('tbody th[scope="row"]');
+            const start = fixed.getBoundingClientRect().left;
+            node.scrollLeft = node.scrollWidth;
+            const result = {offset:node.scrollLeft, drift:fixed.getBoundingClientRect().left-start,
+              documentFits:document.documentElement.scrollWidth <= innerWidth+1};
+            node.scrollLeft = 0;
+            return result;
+          });
+          assert(layout.offset > 0 && Math.abs(layout.drift) <= 1 && layout.documentFits);
         }
+        await page.setViewportSize({width:1440,height:900});
         if (stage === 'small') {
           const scopes = await scores.locator('.forecast-score-scope').allTextContents();
           assert.equal(scopes.length, 2);

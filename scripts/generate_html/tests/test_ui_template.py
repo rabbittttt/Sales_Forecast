@@ -646,13 +646,14 @@ assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small
         self.assertIn("const scored=scoredForTask(taskKey,target)", script)
         self.assertIn("part.value*part.weight/effectiveWeight*100", script)
         self.assertIn("单项相似度", script)
-        self.assertIn("renderScorePart(label,part,part?.contribution)", script)
+        self.assertIn("renderForecastRankingTable({title:task.label,metrics,candidates", script)
+        self.assertIn('class="forecast-ranking-weight"', script)
         self.assertIn("const scoreRuleText=", script)
         self.assertIn("const scoreRuleFor=", script)
         self.assertNotIn("为什么这样打分", script)
         self.assertIn("相似度计算规则", script)
         self.assertIn("缺失处理", script)
-        self.assertIn("实际对比与得分贡献", script)
+        self.assertIn('data-score-field="contribution"', script)
         self.assertIn('.forecast-pane[data-forecast-pane="score"].active', css)
         self.assertIn(".forecast-score-rule-box", css)
         self.assertIn(".forecast-score-detail-table th:nth-child(2),.forecast-score-detail-table td:nth-child(2){width:210px;min-width:210px;max-width:210px;white-space:normal;overflow-wrap:anywhere}", css)
@@ -666,8 +667,8 @@ assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small
         self.assertIn("const steadyScoreRules=", script)
         self.assertIn("steadyReferenceScore({...item,...right},target,left,minimumEvidence)", script)
         self.assertIn("有效单项相似度之和", script)
-        self.assertIn("实际对比与得分贡献", script)
-        self.assertIn("renderScorePart(rule.label,part,contribution)", script)
+        self.assertIn('data-score-field="contribution"', script)
+        self.assertIn("renderForecastRankingTable({title, metrics, candidates, empty})", script)
         self.assertIn("主辅权重不改变候选得分", script)
         self.assertIn("以全首销直接大定归一化形状为主", script)
         self.assertIn("证据不足的车型仍可人工选择", script)
@@ -676,6 +677,29 @@ assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small
         self.assertIn("基线优先本车型已有平销真实日", module)
         self.assertIn("所有平销KPI、图表、周合计和来源说明均为交车锁单口径", module)
         self.assertNotIn("最近2至4周稳健周均", module)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js required for scoring markup")
+    def test_lifecycle_comparison_preserves_weights_and_missing_evidence(self):
+        script = read_template(ROOT / "templates/dashboard.js")
+        helpers = script[script.index("  function renderLifecycleScorePage("):script.index("  const observedDailyPrefix")]
+        renderer = script[script.index("  function renderForecastRankingTable("):script.index("  function createForecastEstimateLogger(")]
+        checks = r"""
+const assert=require('node:assert/strict'), esc=String;
+const group={title:'逐日',rules:[{key:'tier',label:'档位',weight:.6,rule:'档位'},
+ {key:'energy',label:'动力',weight:.4,rule:'动力'}],rows:[
+ {item:{model:'车型甲',event_id:'a'},eligible:false,score:.5,meta:'已人工选择',
+ parts:[{key:'tier',value:.5,weight:.6,evidence:'当前 ↔ 历史'}]},
+ {item:{model:'车型乙',event_id:'b'},eligible:true,score:.3,
+ parts:[{key:'tier',value:.5,weight:.6,evidence:'当前 ↔ 历史'},{key:'energy',value:0,weight:.4,evidence:'类型不同'}]}],
+ selected:['a','b'],description:'逐项比较',empty:'无数据',weighted:true};
+const html=renderLifecycleScorePage(group,{...group,title:'分时',rows:[],empty:'无分时记录'});
+assert(html.includes('主参考·人工') && html.includes('辅助参考') && html.includes('已人工选择'));
+assert(html.includes('有效项 1/2项') && html.includes('60%') && html.includes('40%'));
+assert.deepEqual([...html.matchAll(/data-score-field="contribution">([^<]*)/g)].map(m=>m[1]),['50.0','30.0','—','0.0']);
+assert(html.indexOf('无分时记录') < html.indexOf('评分规则与缺失处理'));
+assert.equal((html.match(/评分规则与缺失处理/g)||[]).length,1);
+"""
+        subprocess.run([shutil.which("node"), "-e", helpers + renderer + checks], check=True, capture_output=True)
 
     def test_lifecycle_result_and_evidence_share_launch_structure(self):
         script = read_template(ROOT / "templates/dashboard.js")
@@ -758,7 +782,7 @@ assert(renderLifecycleLineChart({...args,series:[],empty:'缺少D1分时'}).incl
         script = read_template(ROOT / "templates/dashboard.js")
         helpers = script[script.index("  const displayText ="):script.index("  const colors =")]
         helpers += script[script.index("  function forecastStageDay("):script.index("  function renderForecastDecisionChartV2(")]
-        helpers += script[script.index("  function renderForecastEvidenceLines("):script.index("  function compactForecastScorePage(")]
+        helpers += script[script.index("  function renderForecastEvidenceLines("):script.index("  function renderLifecycleScorePage(")]
         checks = r'''
 const assert=require('node:assert/strict');
 const dates=['2026-12-31','2027-01-02'];

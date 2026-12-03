@@ -1214,69 +1214,46 @@
   function renderLifecycleLineChart({series,labels,stageStart,ariaLabel,unit='percent',hourly=false,slope=false,title='',note='',compact=false,table=true,readoutHint,empty='暂无可比较曲线'}){
     return renderForecastEvidenceLines({series:series.map(item=>({...item,name:item.label,role:item.role||'reference',core:true,dash:item.dashed?'7 5':''})),labels,stageStart,ariaLabel,unit:unit==='percent'?'rate':'number',hourly,slope,title,note,lifecycle:true,table,compact,readoutHint,empty});
   }
-  function compactForecastScorePage(container){
-    const pages=[...container.querySelectorAll('.forecast-score-page')].filter(page=>!page.dataset.compactScore);
-    if(!pages.length)return;
-    const methodology=document.createElement('section');methodology.className='forecast-score-methodology';
-    const title=document.createElement('h3');title.textContent='评分规则与缺失处理';methodology.append(title);
-    for(const page of pages){
-      page.dataset.compactScore='true';
-      for(const table of page.querySelectorAll('.forecast-score-detail-table table')){
-        const headings=[...table.querySelectorAll('thead th')].map(th=>th.textContent);
-        for(const row of table.querySelectorAll('tbody tr')){
-          [...row.cells].forEach((cell,i)=>cell.dataset.label=headings[i]||'');
-          if(row.cells.length<5)continue;
-          const cell = row.cells[4];
-          const heading = document.createElement('div');
-          heading.className = 'forecast-candidate-heading';
-          for (const field of [...row.cells].slice(0, 4)) {
-            const item = document.createElement('span');
-            item.className = 'forecast-candidate-field';
-            if (heading.childElementCount >= 2) item.append(field.dataset.label + ' ');
-            item.append(...field.childNodes);
-            heading.append(item);
-            field.remove();
-          }
-          cell.colSpan = 5;
-          cell.prepend(heading);
-        }
-      }
-      for(const block of page.querySelectorAll('.forecast-score-rules,.forecast-score-rule-box,.forecast-score-formula,[data-score-explanation]'))methodology.append(block);
-    }
-    const formulas = methodology.querySelectorAll('.forecast-score-formula');
-    if (formulas.length === 1 && !formulas[0].querySelector('h4')) {
-      formulas[0].prepend(title);
-    }
-    pages[0].prepend(methodology);
-  }
-  function renderLifecycleScorePage(...groups){
-    const container=document.createElement('div');
-    container.innerHTML=groups.map(lifecycleScoreMarkup).join('');
-    compactForecastScorePage(container);
-    return container.innerHTML;
+  function renderLifecycleScorePage(...groups) {
+    const title = '<h3>评分规则与缺失处理</h3>';
+    const single = groups.length === 1;
+    const sections = groups.map(group => lifecycleScoreMarkup(group, single ? title : ''));
+    const rankings = sections.map(section => section.ranking).join('');
+    const rules = sections.map(section => section.methodology).join('');
+    return `<div class="forecast-score-page">${rankings}<section class="forecast-score-methodology">${single ? '' : title}${rules}</section></div>`;
   }
   const scoreCandidateLimit = 4;
-  function renderScoreLedger(parts) {
-    const headings = ['评分指标','当前车型 ↔ 参考车型','相似度','单项打分','贡献分'];
-    return `<div class="score-ledger" role="table" aria-label="指标评分"><div class="score-ledger-head" role="row">${headings.map(text=>`<span role="columnheader">${text}</span>`).join('')}</div>${parts}</div>`;
-  }
-  function renderScorePart(label, part, contribution) {
-    const comparisons = String(part?.evidence || '').split('；').filter(Boolean);
-    const evidence = comparisons.length > 1
-      ? `<details><summary>${comparisons.length} 项对比</summary>${comparisons.map(text=>`<div>${esc(text)}</div>`).join('')}</details>`
-      : esc(comparisons[0] || '缺少可比数据');
-    return `<div class="score-ledger-row" role="row"><b role="rowheader">${esc(label)}</b><div role="cell" class="score-ledger-comparison">${evidence}</div><span role="cell">${part ? Math.round(part.value*100)+'%' : '—'}</span><span role="cell">${part ? (part.value*100).toFixed(1) : '—'}</span><span role="cell">${part ? contribution.toFixed(1) : '—'}</span></div>`;
-  }
-  function lifecycleScoreMarkup({title,ruleLabel='',referenceScope='',orderLabel='按有效总分降序',description,rules,rows,selected,empty,minimumEvidence=3,weighted=false}){
-    const scoreBar=(score,label)=>`<div class="forecast-score-bar" role="progressbar" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(score*100)}"><i style="width:${Math.max(0,Math.min(score,1))*100}%"></i><b>${Math.round(score*100)}分</b></div>`;
-    const ruleRows=rules.map(rule=>`<tr><td><b>${esc(rule.label)}</b></td><td>${weighted?Math.round((rule.weight||0)*100)+'%':'等权'}</td><td>${esc(rule.rule)}</td><td>${esc(rule.missing||'任一侧缺失时不参与，并按剩余有效项重新平均')}</td></tr>`).join('');
-    const detailRows=rows.map((row,index)=>{const partMap=new Map(row.parts.map(part=>[part.key,part])),effective=row.parts.length,totalWeight=row.parts.reduce((sum,part)=>sum+(weighted?(part.weight||0):1),0),itemKey=row.item.event_id||row.item.model,selectedRole=itemKey===selected[0]?'主参考':itemKey===selected[1]?'辅助参考':'',role=selectedRole?(row.eligible===false?`${selectedRole}·人工`:selectedRole):(row.eligible===false?'证据不足':'候选'),parts=rules.map(rule=>{
-      const part=partMap.get(rule.key);
-      const contribution=part?part.value*(weighted?part.weight:1)/Math.max(totalWeight,.001)*100:0;
-      return renderScorePart(rule.label,part,contribution);
-    }).join('');return `<tr><td>${index+1}</td><td><b>${esc(row.item.model)}</b><em class="forecast-score-status ${role==='候选'?'':'selected'}">${role}</em>${row.meta?`<small>${esc(row.meta)}</small>`:''}</td><td>${scoreBar(row.score,`${row.item.model}有效总分`)}</td><td>${effective}/${rules.length}项</td><td>${renderScoreLedger(parts)}</td></tr>`}).join('');
-    const markup=`<div class="forecast-score-page"><div class="forecast-score-formula">${ruleLabel ? `<h4>${esc(ruleLabel)}</h4>` : ''}<span>${weighted?'有效相似度 × 对应权重之和':'有效单项相似度之和'}</span><i>÷</i><span>${weighted?'有效权重之和':'有效项数'}</span><strong>= 有效总分</strong></div><p data-score-explanation>${esc(description)} 自动推荐至少需 ${minimumEvidence} 项有效证据，证据不足的车型仍可人工选择。</p><section class="forecast-score-detail"><div class="forecast-score-section-head"><div><h4>${esc(title)}</h4>${referenceScope?`<p class="forecast-score-scope">${esc(referenceScope)}</p>`:''}</div><span>TOP ${scoreCandidateLimit} · ${esc(orderLabel)}</span></div><div class="forecast-score-rule-box"><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div></div><div class="forecast-score-table forecast-score-detail-table"><table><thead><tr><th>排名</th><th>候选车型</th><th>有效总分</th><th>有效项</th><th>实际对比与得分贡献</th></tr></thead><tbody>${detailRows||`<tr><td colspan="5">${esc(empty)}</td></tr>`}</tbody></table></div></section></div>`;
-    return markup;
+  function lifecycleScoreMarkup({title,ruleLabel='',referenceScope='',orderLabel='按有效总分降序',description,rules,rows,selected,empty,minimumEvidence=3,weighted=false}, methodologyHeading) {
+    const metrics = rules.map(rule => ({
+      key:rule.key,
+      label:rule.label,
+      weight:weighted ? Math.round(rule.weight * 100) + '%' : '等权',
+    }));
+    const candidates = rows.slice(0, scoreCandidateLimit).map(row => {
+      const itemKey = row.item.event_id || row.item.model;
+      const role = itemKey === selected[0] ? '主参考' : itemKey === selected[1] ? '辅助参考' : '';
+      const status = role ? role + (row.eligible === false ? '·人工' : '') : row.eligible === false ? '证据不足' : '候选';
+      const effectiveWeight = row.parts.reduce((sum, part) => sum + (weighted ? part.weight : 1), 0);
+      const parts = new Map(row.parts.map(part => {
+        const detail = {...part, contribution:part.value * (weighted ? part.weight : 1) / Math.max(effectiveWeight, .001) * 100};
+        const pair = String(part.evidence || '').split(' ↔ ');
+        if (pair.length === 2 && !detail.current && !detail.reference && !part.evidence.includes('；')) {
+          [detail.current, detail.reference] = pair;
+        }
+        return [part.key, detail];
+      }));
+      return {
+        name:row.item.model, status, selected:!!role, quality:row.meta || '', parts,
+        coverage:`有效项 ${row.parts.length}/${rules.length}项${weighted ? ' · 有效权重 ' + Math.round(effectiveWeight * 100) + '%' : ''}`,
+        score:row.score,
+      };
+    });
+    const table = renderForecastRankingTable({title, metrics, candidates, empty});
+    const scope = referenceScope ? `<p class="forecast-score-scope">${esc(referenceScope)}</p>` : '';
+    const ranking = `<section class="forecast-score-detail"><div class="forecast-score-section-head"><div><h4>${esc(title)}</h4>${scope}</div><span>TOP ${scoreCandidateLimit} · ${esc(orderLabel)}</span></div>${table}</section>`;
+    const ruleRows = rules.map((rule, index) => `<tr><td><b>${esc(rule.label)}</b></td><td>${metrics[index].weight}</td><td>${esc(rule.rule)}</td><td>${esc(rule.missing || '任一侧缺失时不参与，并按剩余有效项重新平均')}</td></tr>`).join('');
+    const methodology = `<div class="forecast-score-formula">${methodologyHeading}${ruleLabel ? `<h4>${esc(ruleLabel)}</h4>` : ''}<span>${weighted ? '有效相似度 × 对应权重之和' : '有效单项相似度之和'}</span><i>÷</i><span>${weighted ? '有效权重之和' : '有效项数'}</span><strong>= 有效总分</strong></div><p data-score-explanation>${esc(description)} 自动推荐至少需 ${minimumEvidence} 项有效证据，证据不足的车型仍可人工选择。</p><div class="forecast-score-rule-box"><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div></div>`;
+    return {ranking, methodology};
   }
   const observedDailyPrefix=values=>{const gap=values.findIndex(value=>value===null||value===undefined||value===''||!Number.isFinite(Number(value))||Number(value)<0);return gap<0?values:values.slice(0,gap)};
   // Preserve observed decreases: stretchCompletion must reject, not repair, invalid cumulative curves.
@@ -1285,6 +1262,41 @@
   const adaptedForecastCompletion=(item,field,targetDays)=>{const curve=forecastReferenceCurve(item,field),horizon=Math.max(1,Math.round(targetDays||1)),values=curve.length===Number(item?.days||curve.length)?window.ForecastMath.stretchCompletion(curve,horizon):[];return {values,horizon,sourceDays:curve.length}};
   const rebasedForecastCompletion=(item,field,day,targetDays)=>{const adapted=adaptedForecastCompletion(item,field,targetDays),current=Math.min(Math.max(1,Math.round(day||1)),adapted.horizon);return {value:adapted.values[current-1]??NaN,extrapolated:false,sourceDays:adapted.sourceDays}};
   const rebasedForecastCompletionCurve=(item,field,targetDays)=>{const adapted=adaptedForecastCompletion(item,field,targetDays);return Array.from({length:adapted.horizon},(_,index)=>adapted.values[index]??NaN)};
+  function renderForecastRankingTable({title,metrics,candidates,empty}){
+    const rankingValue=text=>{
+      const entries=String(text).split('；').filter(Boolean);
+      if(entries.length<2)return esc(text);
+      return `<details><summary>${entries.length} 项对比</summary>${entries.map(value=>`<div>${esc(value)}</div>`).join('')}</details>`;
+    };
+    if(!candidates.length)return `<div class="empty-image">${esc(empty)}</div>`;
+    const headers=candidates.map(({name,status,selected,score,coverage,quality},index)=>{
+      const points=Math.round(score*100);
+      const scoreBar=`<div class="forecast-score-bar" role="progressbar" aria-label="${esc(name)}有效总分" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${points}"><b>${points}分</b></div>`;
+      return `<th scope="col" colspan="3" data-candidate-rank="${index+1}"><div class="forecast-ranking-name"><span class="forecast-ranking-rank">${index+1}</span><b>${esc(name)}</b><em class="forecast-score-status${selected?' selected':''}">${esc(status)}</em></div><div class="forecast-ranking-summary">有效总分 ${scoreBar}<span>${esc(coverage)}</span></div>${quality?`<small>${esc(quality)}</small>`:''}</th>`;
+    }).join('');
+    const fields=candidates.map(()=>'<th scope="col">参考值</th><th scope="col">单项打分</th><th scope="col">贡献分</th>').join('');
+    const rows=metrics.map(({label,key,weight})=>{
+      const parts=candidates.map(candidate=>candidate.parts.get(key));
+      const available=parts.filter(Boolean);
+      const first=available[0];
+      const current=first?.current;
+      const commonCurrent=current&&available.every(part=>part.current===current);
+      const reference=first?.reference||first?.evidence;
+      const commonReference=parts.length>1&&reference&&parts.every(part=>part&&(part.reference||part.evidence)===reference);
+      const sameValue=commonCurrent&&commonReference&&current===reference;
+      const context=(label,value)=>`<div class="forecast-ranking-context"><span>${label}</span>${rankingValue(value)}</div>`;
+      const currentLabel=commonCurrent?context(sameValue?'当前及候选':'当前',current):'';
+      const referenceLabel=commonReference&&!sameValue?context(first.reference?'候选均为':'共同口径',reference):'';
+      const values=parts.map(part=>{
+        const observed=part?.reference||part?.evidence||'—';
+        const sample=part?.current&&!commonCurrent?rankingValue(`${part.current} ↔ ${observed}`):commonReference?'':rankingValue(observed);
+        return `<td class="forecast-ranking-reference"${commonReference?' aria-label="参考值见本行指标"':''}>${sample}</td><td class="forecast-ranking-values" data-score-field="score">${part?(part.value*100).toFixed(1):'—'}</td><td class="forecast-ranking-values" data-score-field="contribution">${part?part.contribution.toFixed(1):'—'}</td>`;
+      }).join('');
+      return `<tr><th scope="row">${esc(label)}${currentLabel}${referenceLabel}</th><td class="forecast-ranking-weight">${esc(weight)}</td>${values}</tr>`;
+    }).join('');
+    const columns=candidates.map(()=>'<col><col class="forecast-ranking-points"><col class="forecast-ranking-points">').join('');
+    return `<div class="forecast-ranking-scroll" tabindex="0" role="region" aria-label="${esc(title)}候选车型对比"><table class="forecast-ranking-table" style="--ranking-count:${candidates.length}" aria-label="${esc(title)}候选车型排名"><colgroup><col class="forecast-ranking-metric"><col class="forecast-ranking-percent">${columns}</colgroup><thead><tr><th scope="col" rowspan="2">评分指标</th><th scope="col" rowspan="2">配置权重</th>${headers}</tr><tr>${fields}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  }
   function createForecastEstimateLogger(owner){
     const logs=owner._forecastEstimateLogs||(owner._forecastEstimateLogs=new Map());
     return (key,message)=>{
