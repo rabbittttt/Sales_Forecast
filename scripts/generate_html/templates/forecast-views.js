@@ -119,7 +119,7 @@
       <section id="steady-forecast-pane-score" aria-labelledby="forecast-tab-score" class="forecast-lifecycle-subpane${state.forecastView==='score'?' active':''}" role="tabpanel" data-lifecycle-subpane="steady-score"><div data-steady-score></div></section>
     </div>`;
   }
-  function renderForecastWorkspaceV2(data){
+  function renderForecastWorkspaceV2(data,embedConfig=true){
     const target=data.target||{},tasks=data.tasks||[];
     const activeForecastStage=forecastStages.some(item=>item.id===state.forecastStage)?state.forecastStage:"launch";
     const activeForecastView=forecastViews.includes(state.forecastView)?state.forecastView:"result";
@@ -149,7 +149,7 @@
       {label:'小订转大',attribute:`data-forecast-value="${key}-small"`,unit:'单',noteAttribute:`data-forecast-kpi-note="${key}-small"`},
       {label:'直接大定',attribute:`data-forecast-value="${key}-direct"`,unit:'单',noteAttribute:`data-forecast-kpi-note="${key}-direct"`}
     ],meta:`<span>小订转化率 <b data-forecast-value="${key}-conversion">—</b>%</span><span>直接大定占比 <b data-forecast-value="${key}-share">—</b>%</span>`});
-    return `<div class="forecast-workspace forecast-v2 forecast-studio" data-forecast-config="${esc(JSON.stringify(data))}">
+    return `<div class="forecast-workspace forecast-v2 forecast-studio" data-forecast-config="${embedConfig?esc(JSON.stringify(data)):''}">
       <div class="forecast-scroll-body">
       <section class="forecast-target">
         <div class="forecast-target-heading"><small>销量预测 · 工作台</small><h3 data-forecast-target-title>${esc(target.name)}</h3></div>

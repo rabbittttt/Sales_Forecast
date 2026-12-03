@@ -906,7 +906,10 @@
       const workspace=state.module==="sales_forecast"?{...page.workspace,data:linkedForecastData(page.workspace.data)}:page.workspace;
       if(state.module==="sales_forecast")workspace.source=linkedForecastSource(workspace);
       $("#page").innerHTML=renderWorkspacePage(workspace);
-      if(FORECAST_APP)prepareForecastStandalone($('#page .forecast-workspace'));
+      const forecastRoot=$('#page .forecast-workspace');
+      // Assign the payload directly so the HTML parser only processes visible markup.
+      if(forecastRoot)forecastRoot.dataset.forecastConfig=displayText(JSON.stringify(workspace.data));
+      if(FORECAST_APP)prepareForecastStandalone(forecastRoot);
       if(state.module!=="sales_forecast")document.querySelector("[data-workspace-source]")?.addEventListener("click",()=>jumpToSource(workspace.source));
       bindForecastWorkspaceV2();restoreForecastDraft();bindReferencePickers($('#page'));
       return;
@@ -965,7 +968,7 @@
   }
   function renderWorkspacePage(item){
     const renderer={forecast_workspace:renderForecastWorkspaceV2}[item.kind]||renderUnknown;
-    return `<section class="page-workspace forecast-page"><div class="page-workspace-body">${renderer(item.data)}</div></section>`;
+    return `<section class="page-workspace forecast-page"><div class="page-workspace-body">${renderer(item.data,false)}</div></section>`;
   }
   const channelPanelData=new Map();
   let channelPanelResizeObserver=null;
@@ -1154,10 +1157,18 @@
     return `<section class="forecast-common-controls forecast-stage-common forecast-result-section" data-forecast-region="common"><div class="forecast-block-head"><div><small>日历影响与逐日分配</small><h4>公共参数</h4></div><span>修改后实时重算</span></div>${renderBridgeControls(stage)}</section>`;
   }
   function bridgeSettings(root,stage,count){
-    const panel=root.querySelector(`[data-bridge-stage="${stage}"]`),factors={workday:1,weekend:1.15,holiday:1.3};
+    const panels=root._forecastBridgePanels ||= new Map();
+    let controls=panels.get(stage);
+    if(!controls){
+      const panel=root.querySelector(`[data-bridge-stage="${stage}"]`);
+      controls={panel};
+      for(const field of panel?.querySelectorAll('[data-bridge-control]')||[])controls[field.dataset.bridgeControl]=field;
+      if(panel)panels.set(stage,controls);
+    }
+    const {panel}=controls,factors={workday:1,weekend:1.15,holiday:1.3};
     let error='';
-    for(const key of Object.keys(factors)){const control=panel?.querySelector(`[data-bridge-control="${key}"]`);if(control){const value=Number(control.value);if(!control.value.trim()||!Number.isFinite(value)||value<=0||value>5)error='日历系数需为大于0且不超过5的数字';else factors[key]=value}}
-    const input = panel?.querySelector('[data-bridge-control="weights"]');
+    for(const key of Object.keys(factors)){const control=controls[key];if(control){const value=Number(control.value);if(!control.value.trim()||!Number.isFinite(value)||value<=0||value>5)error='日历系数需为大于0且不超过5的数字';else factors[key]=value}}
+    const input = controls.weights;
     const resolved = window.ForecastMath.resolveBridgeWeights(input?.value, count);
     return {factors, weights:resolved.weights, error:error || resolved.error, panel};
   }

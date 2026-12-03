@@ -11,9 +11,8 @@
     });
     rails.forEach(rail=>forecastRailObserver.observe(rail));
     if(scroller)forecastRailObserver.observe(scroller);
-    const draftTarget=JSON.parse(root.dataset.forecastConfig||'{}').target;
-    root._forecastSubjectId=state.subject+(draftTarget?.secondary_generation?'|'+forecastModelKey(draftTarget.name):'');root._forecastTouched=new Set();
     const data=JSON.parse(root.dataset.forecastConfig||'{}'),historyList=data.history||[],history=new Map(historyList.map(item=>[item.model,item])),targetList=[...data.targets||[],...data.steady_targets||[]],actualList=[...data.steady_actuals||[],...data.actuals||[]],modelAliases=data.model_aliases||{};
+    root._forecastSubjectId=state.subject+(data.target?.secondary_generation?'|'+forecastModelKey(data.target.name):'');root._forecastTouched=new Set();
     const modelKey=value=>forecastModelKey(value,modelAliases),sameModel=(a,b)=>sameForecastModel(a,b,modelAliases),findTarget=name=>targetList.find(item=>sameModel(item.name,name)),findActual=name=>actualList.find(item=>sameModel(item.model,name));
     const findStageActual=(name,stage)=>{const base=findActual(name),variant=base?.stage_profiles?.[stage];return variant?{...base,...variant}:base};
     const isoDate=date=>[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
@@ -23,7 +22,9 @@
     const calendarProfile=(launchDate,days)=>{if(!launchDate)return {valid:false,days:0,early_types:[]};const rows=Array.from({length:Math.max(1,Number(days||35))},(_,index)=>calendarType(launchDate,index)),names=[...new Set(rows.map(row=>row.name).filter(Boolean))];return {valid:true,days:rows.length,workdays:rows.filter(row=>row.type==='workday').length,weekends:rows.filter(row=>row.type==='weekend').length,holidays:rows.filter(row=>row.type==='holiday').length,adjusted_workdays:rows.filter(row=>row.adjusted).length,holiday_names:names,early_types:rows.slice(0,14).map(row=>row.type),covered:rows.every(row=>row.official)}};
     const calendarSimilarity=(left,right)=>{if(!left?.valid||!right?.valid||!left.early_types?.length||!right.early_types?.length)return NaN;const ratio=(a,b)=>Math.max(0,1-Math.abs(Number(a||0)-Number(b||0))/Math.max(Number(a||0),Number(b||0),1)),pairs=left.early_types.map((value,index)=>[value,right.early_types[index]]).filter(([,value])=>value),early=pairs.length?pairs.filter(([a,b])=>a===b).length/pairs.length:NaN;return Number.isFinite(early)?(0.5*ratio(left.holidays,right.holidays)+0.35*early+0.15*ratio(left.adjusted_workdays,right.adjusted_workdays)):NaN};
     const chosen=()=>{const result={};root.querySelectorAll('[data-forecast-ref]').forEach(select=>(result[select.dataset.forecastRef]??=[]).push(history.get(select.value)));return result};
-    const slotWeight=(index,task)=>{const raw=Number(root.querySelector(`[data-forecast-ref-weight="${task}"][data-ref-slot="${index}"]`)?.value);return Number.isFinite(raw)&&raw>=0?raw/100:index===0?.7:index===1?.3:0};
+    const weightControls=new Map([...root.querySelectorAll('[data-forecast-ref-weight][data-ref-slot]')].map(control=>
+      [`${control.dataset.forecastRefWeight}:${control.dataset.refSlot}`,control]));
+    const slotWeight=(index,task)=>{const raw=Number(weightControls.get(`${task}:${index}`)?.value);return Number.isFinite(raw)&&raw>=0?raw/100:index===0?.7:index===1?.3:0};
     const weighted=(items,field,fallback,task)=>window.ForecastMath.weightedObserved((items||[]).map((item,index)=>({value:item?.[field],weight:slotWeight(index,task)})),fallback);
     const parameterReference=(items,field,task,fallback=NaN)=>window.ForecastMath.referenceParameter((items||[]).map((item,index)=>({item,weight:slotWeight(index,task)})),field,fallback);
     const scoringSmall=(name,configured,smallEndDate)=>{
@@ -44,7 +45,14 @@
     const configuredAsOfDate=String(DATA.config?.forecast_as_of_date||'').trim(),todayIso=()=>/^\d{4}-\d{2}-\d{2}$/.test(configuredAsOfDate)?configuredAsOfDate:isoDate(new Date());
     const absoluteStage=target=>window.ForecastMath.launchStage(target,todayIso());
     const actualForTarget=target=>{const base=findActual(target.name),stage=absoluteStage(target).key,variant=base?.stage_profiles?.[stage];return variant?{...base,...variant}:base};
-    const actualSignals=target=>{const actual=actualForTarget(target),indexed=[...(actual?.days||[])].filter(row=>row.date&&row.date<todayIso()).map(row=>({...row,index:dayIndexForDate(target.launchDate,row.date)})).filter(row=>row.index>=0&&row.index<target.days).sort((a,b)=>a.index-b.index),byIndex=new Map(indexed.map(row=>[row.index,row])),days=[];for(let index=0;byIndex.has(index);index+=1)days.push(byIndex.get(index));const d1=byIndex.get(0),d2=byIndex.get(1),stageInfo=absoluteStage(target);return {actual,days,d1,d2,stage:stageInfo.key==='active'?`${stageInfo.label} · D${stageInfo.day}`:stageInfo.label,stageInfo}};
+    const signalsByTarget=new WeakMap();
+    const actualSignals=target=>{
+      if(signalsByTarget.has(target))return signalsByTarget.get(target);
+      const today=todayIso(),actual=actualForTarget(target),indexed=[...(actual?.days||[])].filter(row=>row.date&&row.date<today).map(row=>({...row,index:dayIndexForDate(target.launchDate,row.date)})).filter(row=>row.index>=0&&row.index<target.days).sort((a,b)=>a.index-b.index),byIndex=new Map(indexed.map(row=>[row.index,row])),days=[];for(let index=0;byIndex.has(index);index+=1)days.push(byIndex.get(index));const d1=byIndex.get(0),d2=byIndex.get(1),stageInfo=absoluteStage(target);
+      const signals={actual,days,d1,d2,stage:stageInfo.key==='active'?`${stageInfo.label} · D${stageInfo.day}`:stageInfo.label,stageInfo};
+      signalsByTarget.set(target,signals);
+      return signals;
+    };
     const observed=window.ForecastMath.observedQuantity,ratio=window.ForecastMath.observedRatio;
     const closeness=(a,b,floor=.05)=>Number.isFinite(a)&&Number.isFinite(b)?Math.max(0,1-Math.abs(a-b)/Math.max(Math.abs(a),Math.abs(b),floor)):NaN;
     const averageCloseness=pairs=>{const values=pairs.map(([a,b,floor])=>closeness(a,b,floor)).filter(Number.isFinite);return values.length?values.reduce((sum,value)=>sum+value,0)/values.length:NaN};

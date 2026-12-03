@@ -18,7 +18,8 @@
       const settings=context.factors('launch'),launchDate=target?.launchDate||launch?.launch_date,endDate=target?.endDate||launch?.end_date,days=target?.days||launch?.days;
       const currentRows=target?(context.findStageActual(target.name,context.todayIso()>target.endDate?'ended':'active')?.days||[]):launchDate?(launch?.daily_direct||[]).map((direct,index)=>({date:context.calendarType(launchDate,index).date,direct})):[];
       const curve=window.ForecastMath.launchDirectObservations({rows:currentRows,launchDate,endDate,days,today:context.todayIso(),factor:(_,index)=>settings[context.calendarType(launchDate,index).type]||1});
-      const releaseWeeks=window.ForecastMath.releaseWeeks({rows:item?.daily||[],launchDate:target?.launchDate||launch?.launch_date,today:context.todayIso(),factor:day=>context.factors('steady')[context.calendarType(day,0).type]||1});
+      const steadyFactors=context.factors('steady');
+      const releaseWeeks=window.ForecastMath.releaseWeeks({rows:item?.daily||[],launchDate:target?.launchDate||launch?.launch_date,today:context.todayIso(),factor:day=>steadyFactors[context.calendarType(day,0).type]||1});
       return {lock_rate:launch?.lock_rate,launch_days:target?.days||launch?.days,direct_curve:curve,release_weeks:releaseWeeks,launch};
     };
     const scoreResult=(item,target)=>{
@@ -26,7 +27,17 @@
       return steadyReferenceScore({...item,...right},target,left,minimumEvidence);
     };
     const score=(item,target)=>scoreResult(item,target).score;
-    const ranked=()=>{const target=targetState();return history.filter(item=>!sameModel(item.generation||item.model,target.name)&&directFeature(item).release_weeks.length).map(item=>({item,...scoreResult(item,target)})).filter(row=>row.parts.length).sort((a,b)=>b.score-a.score)};
+    const ranked=()=>{
+      const target=targetState(),left=directFeature(targetSteady(target),target),rows=[];
+      for(const item of history){
+        if(sameModel(item.generation||item.model,target.name))continue;
+        const right=directFeature(item);
+        if(!right.release_weeks.length)continue;
+        const result=steadyReferenceScore({...item,...right},target,left,minimumEvidence);
+        if(result.parts.length)rows.push({item,...result});
+      }
+      return rows.sort((a,b)=>b.score-a.score);
+    };
     const selects=[...workspace.querySelectorAll('[data-steady-ref]')],weights=[...workspace.querySelectorAll('[data-steady-weight]')];
     const itemKey=item=>item.event_id||item.model;
     const initializeReferences=()=>{const target=targetState(),rows=ranked().filter(row=>row.eligible);selects.forEach((select,index)=>{[...select.options].forEach(option=>option.disabled=!!option.value&&sameModel(option.dataset.model||option.textContent,target.name));if(!select.value)select.value=rows[index]?itemKey(rows[index].item):''})};
