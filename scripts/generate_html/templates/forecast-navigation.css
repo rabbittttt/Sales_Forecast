@@ -983,9 +983,9 @@
 .forecast-studio .forecast-score-page {
   --score-accent:var(--primary); --score-ink:#0b0d17; --score-muted:#60656e;
   --score-line:#e4e5e8; --score-wash:#f5f5f6;
-  color:var(--score-ink); background:var(--score-wash); padding:clamp(6px,1vw,14px); gap:12px;
+  color:var(--score-ink); gap:16px;
 }
-.forecast-workspace.forecast-studio .forecast-score-page :is(.forecast-score-methodology,.forecast-score-detail) {
+.forecast-workspace.forecast-studio .forecast-score-page .forecast-score-methodology {
   background:white; border:1px solid var(--score-line); border-radius:14px; padding:12px 14px;
   box-shadow:0 1px 3px rgb(0 0 0 / 3%);
 }
@@ -1185,9 +1185,11 @@
 /* 同一任务共用指标和权重，横向滚动时保留指标名。 */
 .forecast-score-page {grid-template-columns:minmax(0,1fr)}
 .forecast-score-detail {min-width:0}
-.forecast-workspace.forecast-studio .forecast-score-page .forecast-score-detail:has(.forecast-ranking-table) {
-  --ranking-canvas:#f0f2f5;
-  background:var(--ranking-canvas); border:0; box-shadow:none;
+.forecast-studio .forecast-score-page .forecast-score-detail {
+  padding:0; border:0; border-radius:0; background:transparent; box-shadow:none;
+}
+.forecast-studio :is(.forecast-score-detail,[data-forecast-score-dashboard]) > .empty-image {
+  display:block; height:auto; padding:0; border:0; border-radius:0; background:transparent; line-height:1.5;
 }
 .forecast-ranking-scroll {container:ranking / inline-size; max-width:100%; overflow-x:auto; border-radius:12px}
 /* Candidate colgroups share the remaining width equally across all three fields. */
@@ -1208,7 +1210,7 @@
 }
 .forecast-ranking-table thead th {font-weight:600}
 .forecast-ranking-table th[scope="colgroup"] {
-  height:1px; padding:0 4px 10px; border:0; background:var(--ranking-canvas); vertical-align:top; text-align:start;
+  height:1px; padding:0 4px 10px; border:0; background:transparent; vertical-align:top; text-align:start;
 }
 .forecast-ranking-table th[scope="colgroup"]:first-child {padding-inline-start:0}
 .forecast-ranking-table th[scope="colgroup"]:last-child {padding-inline-end:0}
@@ -1225,7 +1227,9 @@
   position:sticky; left:0; z-index:2; text-align:start;
 }
 /* Only the metric column stays pinned when the weight column scrolls away. */
-.forecast-ranking-table .forecast-ranking-criteria {left:calc(0px - var(--ranking-weight-width))}
+.forecast-ranking-table th.forecast-ranking-criteria {
+  left:calc(0px - var(--ranking-weight-width)); background:var(--page);
+}
 .forecast-ranking-target {position:sticky; left:10px; width:fit-content; max-width:100%; font-size:clamp(13px,.8vw,15px); line-height:1.4}
 @container ranking (max-width:1440px) {
   .forecast-ranking-target {max-width:calc(var(--ranking-metric-width) - 32px)}

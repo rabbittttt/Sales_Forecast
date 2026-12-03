@@ -204,6 +204,13 @@ async function checkLayout(page, frame, {singleCampaign}) {
       if (view === 'score') {
         const scores = stagePane.locator('.forecast-score-page:visible');
         await scores.first().waitFor();
+        const outerFrames = await scores.evaluateAll(pages => pages.flatMap(page =>
+          [page, ...page.querySelectorAll('.forecast-score-detail')].filter(element => {
+            const style = getComputedStyle(element);
+            return style.backgroundColor !== 'rgba(0, 0, 0, 0)' || style.backgroundImage !== 'none' ||
+              style.borderWidth !== '0px' || style.boxShadow !== 'none' || style.padding !== '0px';
+          }).map(element => element.className)));
+        assert.deepEqual(outerFrames, [], stage + ' score page and task rankings have no outer frame');
         for (const score of await scores.all()) {
           assert.equal(await score.locator('.forecast-score-summary,.forecast-score-hero').count(), 0);
           assert(await score.locator(':scope > :first-child').evaluate(el =>
@@ -242,7 +249,19 @@ async function checkLayout(page, frame, {singleCampaign}) {
         for (const task of await tasks.all()) {
           const matrix = task.locator('.forecast-ranking-scroll > .forecast-ranking-table');
           if (!await matrix.count()) {
-            assert((await task.locator('.empty-image').innerText()).trim());
+            const empty = task.locator('.empty-image');
+            assert((await empty.innerText()).trim());
+            const compact = await empty.evaluate(element => {
+              const style = getComputedStyle(element);
+              const range = document.createRange();
+              range.selectNodeContents(element);
+              const textHeight = range.getBoundingClientRect().height;
+              return style.borderWidth === '0px' && style.boxShadow === 'none' &&
+                style.backgroundColor === 'rgba(0, 0, 0, 0)' &&
+                textHeight > 0 && textHeight <= (parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5) + 1 &&
+                element.getBoundingClientRect().height <= textHeight + 8;
+            });
+            assert(compact, stage + ' empty ranking is a single compact line');
             continue;
           }
           assert.equal(await matrix.count(), 1);
@@ -264,8 +283,8 @@ async function checkLayout(page, frame, {singleCampaign}) {
               evenHeight:cards.every(card => card && Math.abs(card.offsetHeight - cards[0].offsetHeight) <= 1),
               cardStyles:cards.every(card => card && background(card) === 'rgb(255, 255, 255)' &&
                 parseFloat(getComputedStyle(card).borderTopLeftRadius) >= 4),
-              boardStyles:headerCells.every(cell => background(cell) === background(criteria)) &&
-                background(criteria) !== 'rgb(255, 255, 255)',
+              transparentHeaders:candidates.every(cell =>
+                getComputedStyle(cell).backgroundColor === 'rgba(0, 0, 0, 0)'),
               labels:labels.slice(0, 2).map(cell => cell.textContent),
               allLabels:labels.length,
               consistentHeaders:labels.every(cell => cell.scope === 'col' && cell.rowSpan === 1 &&
@@ -286,7 +305,7 @@ async function checkLayout(page, frame, {singleCampaign}) {
           assert.equal(result.groupCount, result.ranks.length);
           assert(result.currentModel, stage + ' shared column group identifies the current model');
           assert(result.evenHeight, stage + ' model cards in the same row have the same height');
-          assert(result.cardStyles && result.boardStyles, stage + ' rounded white model cards share a contrasting board');
+          assert(result.cardStyles && result.transparentHeaders, stage + ' white model cards sit directly on the page');
           assert.deepEqual(result.labels, ['评分指标','配置权重']);
           assert(result.consistentHeaders, stage + ' aligned subheaders share scope and background');
           assert.equal(result.width, 2 + 3 * result.ranks.length);
