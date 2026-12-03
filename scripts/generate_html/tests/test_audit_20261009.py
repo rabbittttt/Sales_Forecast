@@ -9,7 +9,6 @@ from tests import test_public_forecast_tables
 class SmallReferenceCalendarTests(TestCase):
     def workbook(self, observations, today=date(2026, 1, 4)):
         def customize(data):
-            # Daily observations alone do not supply the configured total.
             data['small_order_history'] = []
             data['targets'][0].update(small_end_date='2026-01-07')
             data['actuals'][0]['small_daily_days'] = [
@@ -24,15 +23,19 @@ class SmallReferenceCalendarTests(TestCase):
         item = history[0]
         self.assertEqual(item['daily_orders'], [20, 10])
         self.assertEqual(item['dates'], ['2026-01-01', '2026-01-02'])
-        self.assertIsNone(item['total'])
+        self.assertEqual(item['total'], 1029)
         self.assertFalse(item['total_complete'])
         self.assertIn({'date': '2026-01-04', 'orders': 999}, profiles[0]['small_daily_days'])
 
     def test_replay_does_not_read_later_observations(self):
         book = self.workbook([('2026-01-01', 20), ('2026-01-02', 10), ('2026-01-03', 800)])
-        item = read_public_forecast(book, [], today=date(2026, 1, 2))[2][0]
+        profiles, _, history, _ = read_public_forecast(book, [], today=date(2026, 1, 2))
+        item = history[0]
         self.assertEqual(item['daily_orders'], [20])
-        self.assertIsNone(item['total'])
+        self.assertEqual(profiles[0]['small_daily_days'], [
+            {'date': '2026-01-01', 'orders': 20}, {'date': '2026-01-02', 'orders': 10}])
+        self.assertFalse(item['total_complete'])
+        self.assertEqual(item['small_progress'], [None])
 
     def test_missing_day_never_moves_later_quantity_or_calendar_factor(self):
         book = self.workbook([('2026-01-01', 20), ('2026-01-03', 40)])
@@ -56,13 +59,14 @@ class SmallReferenceCalendarTests(TestCase):
         sheet.append(row)
         item = read_public_forecast(book, [], today=date(2026, 1, 4))[2][0]
         self.assertEqual(item['daily_orders'], [20, None])
-        self.assertIsNone(item['total'])
+        # Duplicating a detail after publication does not double the stored total.
+        self.assertEqual(item['total'], 30)
 
     def test_confirmed_zero_is_retained_and_no_future_day_is_padded(self):
         book = self.workbook([('2026-01-01', 20), ('2026-01-02', 0), ('2026-01-03', 40)])
         item = read_public_forecast(book, [], today=date(2026, 1, 4))[2][0]
         self.assertEqual(item['daily_orders'], [20, 0, 40])
-        self.assertIsNone(item['total'])
+        self.assertEqual(item['total'], 60)
         self.assertEqual(len(item['dates']), 3)
 
     def test_only_today_does_not_become_a_completed_d1_reference(self):
@@ -70,6 +74,13 @@ class SmallReferenceCalendarTests(TestCase):
         profiles, _, history, _ = read_public_forecast(book, [], today=date(2026, 1, 1))
         item = history[0]
         self.assertEqual(item['daily_orders'], [])
-        self.assertIsNone(item['total'])
+        self.assertEqual(item['total'], 99)
+        self.assertFalse(item['total_complete'])
         self.assertFalse(item['daily_actual'])
         self.assertEqual(profiles[0]['small_daily_days'][0]['orders'], 99)
+
+    def test_no_known_days_leave_total_unknown(self):
+        book = self.workbook([])
+        item = read_public_forecast(book, [], today=date(2026, 1, 4))[2][0]
+        self.assertIsNone(item['total'])
+        self.assertFalse(item['total_complete'])
