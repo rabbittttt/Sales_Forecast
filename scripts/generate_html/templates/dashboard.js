@@ -1223,7 +1223,7 @@
     return `<div class="forecast-score-page">${rankings}<section class="forecast-score-methodology">${single ? '' : title}${rules}</section></div>`;
   }
   const scoreCandidateLimit = 5;
-  function lifecycleScoreMarkup({title,ruleLabel='',referenceScope='',orderLabel='按有效总分降序',description,rules,rows,selected,empty,minimumEvidence=3,weighted=false}, methodologyHeading) {
+  function lifecycleScoreMarkup({title,targetName,ruleLabel='',referenceScope='',orderLabel='按有效总分降序',description,rules,rows,selected,empty,minimumEvidence=3,weighted=false}, methodologyHeading) {
     const metrics = rules.map(rule => ({
       key:rule.key,
       label:rule.label,
@@ -1248,7 +1248,7 @@
         score:row.score,
       };
     });
-    const table = renderForecastRankingTable({title, metrics, candidates, empty});
+    const table = renderForecastRankingTable({title, metrics, candidates, empty, targetName});
     const scope = referenceScope ? `<p class="forecast-score-scope">${esc(referenceScope)}</p>` : '';
     const ranking = `<section class="forecast-score-detail"><div class="forecast-score-section-head"><div><h4>${esc(title)}</h4>${scope}</div><span>TOP ${scoreCandidateLimit} · ${esc(orderLabel)}</span></div>${table}</section>`;
     const ruleRows = rules.map((rule, index) => `<tr><td><b>${esc(rule.label)}</b></td><td>${metrics[index].weight}</td><td>${esc(rule.rule)}</td><td>${esc(rule.missing || '任一侧缺失时不参与，并按剩余有效项重新平均')}</td></tr>`).join('');
@@ -1262,7 +1262,7 @@
   const adaptedForecastCompletion=(item,field,targetDays)=>{const curve=forecastReferenceCurve(item,field),horizon=Math.max(1,Math.round(targetDays||1)),values=curve.length===Number(item?.days||curve.length)?window.ForecastMath.stretchCompletion(curve,horizon):[];return {values,horizon,sourceDays:curve.length}};
   const rebasedForecastCompletion=(item,field,day,targetDays)=>{const adapted=adaptedForecastCompletion(item,field,targetDays),current=Math.min(Math.max(1,Math.round(day||1)),adapted.horizon);return {value:adapted.values[current-1]??NaN,extrapolated:false,sourceDays:adapted.sourceDays}};
   const rebasedForecastCompletionCurve=(item,field,targetDays)=>{const adapted=adaptedForecastCompletion(item,field,targetDays);return Array.from({length:adapted.horizon},(_,index)=>adapted.values[index]??NaN)};
-  function renderForecastRankingTable({title,metrics,candidates,empty}){
+  function renderForecastRankingTable({title,metrics,candidates,empty,targetName}){
     const rankingValue=text=>{
       const entries=String(text).split('；').filter(Boolean);
       if(entries.length<2)return esc(text);
@@ -1280,7 +1280,7 @@
         <small class="forecast-ranking-coverage">${esc(coverage)}</small>${quality?`<small>${esc(quality)}</small>`:''}
       </th>`;
     }).join('');
-    const fields=candidates.map(()=>'<th scope="col">参考值</th><th scope="col">单项打分</th><th scope="col">贡献分</th>').join('');
+    const fields=candidates.map(()=>'<th scope="col" class="forecast-ranking-reference">参考值</th><th scope="col">单项打分</th><th scope="col" class="forecast-ranking-contribution">贡献分</th>').join('');
     const rows=metrics.map(({label,key,weight})=>{
       const parts=candidates.map(candidate=>candidate.parts.get(key));
       const available=parts.filter(Boolean);
@@ -1301,7 +1301,9 @@
       return `<tr><th scope="row">${esc(label)}${currentLabel}${referenceLabel}</th><td class="forecast-ranking-weight">${esc(weight)}</td>${values}</tr>`;
     }).join('');
     const columns=candidates.map(()=>'<colgroup class="forecast-ranking-candidate" span="3"></colgroup>').join('');
-    return `<div class="forecast-ranking-scroll" tabindex="0" role="region" aria-label="${esc(title)}候选车型对比"><table class="forecast-ranking-table" style="--ranking-count:${candidates.length}" aria-label="${esc(title)}候选车型排名"><colgroup><col class="forecast-ranking-metric"><col class="forecast-ranking-percent"></colgroup>${columns}<thead><tr><th scope="col" rowspan="2">评分指标</th><th scope="col" rowspan="2">配置权重</th>${headers}</tr><tr>${fields}</tr></thead><tbody>${rows}</tbody></table></div>`;
+    return `<div class="forecast-ranking-scroll" tabindex="0" role="region" aria-label="${esc(title)}候选车型对比"><table class="forecast-ranking-table" style="--ranking-count:${candidates.length}" aria-label="${esc(title)}候选车型排名"><colgroup><col class="forecast-ranking-metric"><col class="forecast-ranking-percent"></colgroup>${columns}<thead><tr><th scope="colgroup" colspan="2" class="forecast-ranking-criteria">
+        <div class="forecast-ranking-target">${targetName?`<b>${esc(targetName)}</b>`:''}<small>当前车型</small></div>
+      </th>${headers}</tr><tr><th scope="col" class="forecast-ranking-metric-label">评分指标</th><th scope="col">配置权重</th>${fields}</tr></thead><tbody>${rows}</tbody></table></div>`;
   }
   function createForecastEstimateLogger(owner){
     const logs=owner._forecastEstimateLogs||(owner._forecastEstimateLogs=new Map());

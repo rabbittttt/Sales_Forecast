@@ -1201,19 +1201,23 @@
   padding:6px; vertical-align:middle; text-align:center; overflow-wrap:anywhere;
   border-bottom:1px solid var(--score-line);
 }
-.forecast-ranking-table thead th {background:var(--score-wash); font-weight:600}
-.forecast-ranking-table th[data-candidate-rank] {
+.forecast-ranking-table thead th {font-weight:600}
+.forecast-ranking-table th[scope="colgroup"] {
   padding:8px 10px; background:var(--card); vertical-align:top; text-align:start;
 }
 .forecast-ranking-table thead tr:nth-child(2) th {
-  padding-block:4px; font-size:12px; font-weight:500; color:var(--score-muted); white-space:nowrap;
+  padding-block:4px; font-size:12px; font-weight:500; color:var(--score-muted); background:var(--score-wash); white-space:nowrap;
 }
-.forecast-ranking-table :is(th[data-candidate-rank],.forecast-ranking-reference),
-.forecast-ranking-table thead tr:nth-child(2) th:nth-child(3n+1) {border-inline-start:var(--ranking-gutter) solid var(--score-wash)}
-.forecast-ranking-table :is(th[data-candidate-rank],[data-score-field="contribution"]),
-.forecast-ranking-table thead tr:nth-child(2) th:nth-child(3n) {border-inline-end:var(--ranking-gutter) solid var(--score-wash)}
-.forecast-ranking-table thead tr:first-child>th:first-child,.forecast-ranking-table tbody th {
+.forecast-ranking-table :is(th[data-candidate-rank],.forecast-ranking-reference) {border-inline-start:var(--ranking-gutter) solid var(--score-wash)}
+.forecast-ranking-table :is(th[data-candidate-rank],.forecast-ranking-contribution,[data-score-field="contribution"]) {border-inline-end:var(--ranking-gutter) solid var(--score-wash)}
+.forecast-ranking-table :is(.forecast-ranking-criteria,.forecast-ranking-metric-label),.forecast-ranking-table tbody th {
   position:sticky; left:0; z-index:2; text-align:start; padding-inline:10px;
+}
+/* Only the metric column stays pinned when the weight column scrolls away. */
+.forecast-ranking-table .forecast-ranking-criteria {left:calc(0px - var(--ranking-weight-width))}
+.forecast-ranking-target {position:sticky; left:10px; width:fit-content; max-width:100%; font-size:clamp(13px,.8vw,15px); line-height:1.4}
+@media (max-width:1440px) {
+  .forecast-ranking-target {max-width:calc(var(--ranking-metric-width) - 20px)}
 }
 .forecast-ranking-table tbody th {background:var(--card); font-weight:600}
 .forecast-ranking-table tbody tr:last-child>* {border-bottom:0}

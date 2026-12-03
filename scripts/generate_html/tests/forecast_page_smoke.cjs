@@ -240,7 +240,18 @@ async function checkLayout(page, frame, {singleCampaign}) {
           assert.equal(await matrix.count(), 1);
           const result = await matrix.evaluate(table => {
             const candidates = [...table.querySelectorAll('thead th[scope="colgroup"][data-candidate-rank]')];
+            const criteria = table.tHead.rows[0].cells[0];
+            const labels = [...table.tHead.rows[1].cells];
             return {
+              currentModel:criteria.matches('th.forecast-ranking-criteria[scope="colgroup"][colspan="2"]') &&
+                criteria.innerText.includes('当前车型') && criteria.innerText.includes(document.querySelector('#subjectSelect').selectedOptions[0].text),
+              groupBackground:getComputedStyle(criteria).backgroundColor,
+              candidateBackground:getComputedStyle(candidates[0]).backgroundColor,
+              labelBackground:getComputedStyle(labels[0]).backgroundColor,
+              labels:labels.slice(0, 2).map(cell => cell.textContent),
+              allLabels:labels.length,
+              consistentHeaders:labels.every(cell => cell.scope === 'col' && cell.rowSpan === 1 &&
+                getComputedStyle(cell).backgroundColor === getComputedStyle(labels[0]).backgroundColor),
               width:[...table.tHead.rows[0].cells].reduce((sum, cell)=>sum + cell.colSpan, 0),
               ranks:candidates.map(th => Number(th.dataset.candidateRank)),
               groupCount:table.querySelectorAll('colgroup.forecast-ranking-candidate').length,
@@ -255,6 +266,13 @@ async function checkLayout(page, frame, {singleCampaign}) {
           assert(result.ranks.length > 0 && result.ranks.length <= 5 && result.completeHeaders);
           assert.deepEqual(result.ranks, result.ranks.map((_, i) => i+1));
           assert.equal(result.groupCount, result.ranks.length);
+          assert(result.currentModel, stage + ' shared column group identifies the current model');
+          assert.equal(result.groupBackground, result.candidateBackground);
+          assert.notEqual(result.groupBackground, result.labelBackground);
+          assert.deepEqual(result.labels, ['评分指标','配置权重']);
+          assert(result.consistentHeaders, stage + ' aligned subheaders share scope and background');
+          assert.equal(result.width, 2 + 3 * result.ranks.length);
+          assert.equal(result.allLabels, result.width);
           assert(result.rows.length > 0);
           for (const row of result.rows) {
             assert.equal(row.cells, result.width);
@@ -270,7 +288,8 @@ async function checkLayout(page, frame, {singleCampaign}) {
             const groups = await comparison.evaluate(table => [...table.tBodies[0].rows[0].querySelectorAll('[data-score-field="score"]')].map((score, index) => {
               const cells = [score.previousElementSibling, score, score.nextElementSibling];
               const centers = cells.map(cell => { const r=cell.getBoundingClientRect(); return r.left + r.width / 2; });
-              const labels = [...table.tHead.rows[1].cells].slice(index * 3, index * 3 + 3);
+              const firstLabel = 2 + index * 3;
+              const labels = [...table.tHead.rows[1].cells].slice(firstLabel, firstLabel + 3);
               const textCenters = labels.map(label => {
                 const range = document.createRange();
                 range.selectNodeContents(label);
@@ -300,26 +319,40 @@ async function checkLayout(page, frame, {singleCampaign}) {
             const fixedRect = fixed.getBoundingClientRect();
             const fixedOnTop = [0.25, 0.5, 0.75, 0.95].every(ratio => fixed.contains(document.elementFromPoint(
               fixedRect.left + fixedRect.width * ratio, fixedRect.top + fixedRect.height / 2)));
-            const result = {offset:node.scrollLeft, drift:fixedRect.left-start, fixedOnTop,
+            const name = node.querySelector('thead .forecast-ranking-target b');
+            const range = document.createRange();
+            range.selectNodeContents(name);
+            const nameRects = [...range.getClientRects()].filter(rect => rect.width);
+            const fullNameVisible = nameRects.length > 0 && nameRects.every(rect =>
+              rect.left >= frame.left - 1 && rect.right <= fixedRect.right + 1);
+            const result = {offset:node.scrollLeft, drift:fixedRect.left-start, fixedOnTop, fullNameVisible,
               lastScoreFits:last.right <= frame.right + 1 && last.left >= fixed.getBoundingClientRect().right - 1,
               documentFits:document.documentElement.scrollWidth <= innerWidth+1};
             node.scrollLeft = 0;
-            const header = node.querySelector('thead tr:first-child th[scope="col"]');
+            const header = node.querySelector('thead th.forecast-ranking-criteria[scope="colgroup"]');
+            const metric = node.querySelector('thead tr:nth-child(2) th[scope="col"]');
             const score = node.querySelector('thead .forecast-score-bar b');
             header.scrollIntoView({block:'center'});
-            const headerRect = header.getBoundingClientRect();
+            const metricRect = metric.getBoundingClientRect();
             const visibleScore = score.getBoundingClientRect();
-            node.scrollLeft = (visibleScore.left + visibleScore.width / 2) - (headerRect.left + headerRect.width / 2);
+            node.scrollLeft = (visibleScore.left + visibleScore.width / 2) - (metricRect.left + metricRect.width / 2);
+            const headerRect = header.getBoundingClientRect();
             const coveredScore = score.getBoundingClientRect();
             const x = coveredScore.left + coveredScore.width / 2;
             const y = coveredScore.top + coveredScore.height / 2;
-            result.headerCoversScore = x > headerRect.left && x < headerRect.right &&
+            const stickyMetric = metric.getBoundingClientRect();
+            result.metricHeaderAligned = Math.abs(stickyMetric.left - fixedRect.left) <= 1 &&
+              Math.abs(stickyMetric.right - fixedRect.right) <= 1 &&
+              metric.contains(document.elementFromPoint(x, stickyMetric.top + stickyMetric.height / 2));
+            result.headerCoversScore = x > Math.max(headerRect.left,frame.left) && x < Math.min(headerRect.right,stickyMetric.right) &&
               y > headerRect.top && y < headerRect.bottom && header.contains(document.elementFromPoint(x, y));
             node.scrollLeft = 0;
             return result;
           });
           assert(layout.offset > 0 && Math.abs(layout.drift) <= 1 && layout.lastScoreFits && layout.documentFits && layout.fixedOnTop);
-          assert(layout.headerCoversScore, stage + ' fixed metric heading covers the scrolled candidate score');
+          assert(layout.fullNameVisible, stage + ' current model name remains visible at the end of the table');
+          assert(layout.metricHeaderAligned, stage + ' sticky metric subheader stays aligned with the body');
+          assert(layout.headerCoversScore, stage + ' the visible part of the current-model heading covers the scrolled candidate score');
         }
         await page.setViewportSize({width:1440,height:900});
         if (stage === 'small') {

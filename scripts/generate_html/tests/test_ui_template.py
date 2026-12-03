@@ -668,7 +668,6 @@ assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small
         self.assertIn("steadyReferenceScore({...item,...right},target,left,minimumEvidence)", script)
         self.assertIn("有效单项相似度之和", script)
         self.assertIn('data-score-field="contribution"', script)
-        self.assertIn("renderForecastRankingTable({title, metrics, candidates, empty})", script)
         self.assertIn("主辅权重不改变候选得分", script)
         self.assertIn("以全首销直接大定归一化形状为主", script)
         self.assertIn("证据不足的车型仍可人工选择", script)
@@ -685,7 +684,7 @@ assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small
         renderer = script[script.index("  function renderForecastRankingTable("):script.index("  function createForecastEstimateLogger(")]
         checks = r"""
 const assert=require('node:assert/strict'), esc=String;
-const group={title:'逐日',rules:[{key:'tier',label:'档位',weight:.6,rule:'档位'},
+const group={title:'逐日',targetName:'当前预测车型甲',rules:[{key:'tier',label:'档位',weight:.6,rule:'档位'},
  {key:'energy',label:'动力',weight:.4,rule:'动力'}],rows:[
  {item:{model:'车型甲',event_id:'a'},eligible:false,score:.5,meta:'已人工选择',
  parts:[{key:'tier',value:.5,weight:.6,evidence:'当前 ↔ 历史'}]},
@@ -693,6 +692,7 @@ const group={title:'逐日',rules:[{key:'tier',label:'档位',weight:.6,rule:'�
  parts:[{key:'tier',value:.5,weight:.6,evidence:'当前 ↔ 历史'},{key:'energy',value:0,weight:.4,evidence:'类型不同'}]}],
  selected:['a','b'],description:'逐项比较',empty:'无数据',weighted:true};
 const html=renderLifecycleScorePage(group,{...group,title:'分时',rows:[],empty:'无分时记录'});
+assert.match(html, /<thead>[\s\S]*?当前预测车型甲[\s\S]*?<\/thead>/);
 assert(html.includes('主参考·人工') && html.includes('辅助参考') && html.includes('已人工选择'));
 assert(html.includes('有效项 1/2项') && html.includes('60%') && html.includes('40%'));
 assert.deepEqual([...html.matchAll(/data-score-field="contribution">([^<]*)/g)].map(m=>m[1]),['50.0','30.0','—','0.0']);

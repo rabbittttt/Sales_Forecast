@@ -181,7 +181,7 @@
             quality,parts:new Map(summary.parts.map(part=>[part.key,part]))};
         });
         const metrics=specs.map(([label,key,weight])=>({label,key,weight:`${Math.round(weight*100)}%`}));
-        const ranking=renderForecastRankingTable({title:task.label,metrics,candidates,empty:'暂无可比较的候选车型'});
+        const ranking=renderForecastRankingTable({title:task.label,metrics,candidates,targetName:target.name,empty:'暂无可比较的候选车型'});
         sections.push(`<section class="forecast-score-detail" data-launch-score-task="${esc(taskKey)}" tabindex="-1"><div class="forecast-score-section-head"><h4>${esc(task.label)}</h4><span>TOP ${scoreCandidateLimit}</span></div><p class="forecast-score-purpose">${esc(task.purpose||'')}</p>${ranking}</section>`);
       }
       const ruleRows=[...rules.values()].map(({label,weights,rule,missing})=>`<tr><td><b>${esc(label)}</b></td><td>${weights.map(esc).join(' · ')}</td><td>${esc(rule)}</td><td>${esc(missing)}</td></tr>`).join('');
