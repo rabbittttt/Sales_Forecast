@@ -253,7 +253,9 @@ async function checkLayout(page, frame, {singleCampaign}) {
             return sections.map(section => {
               const header = section.querySelector(':scope > .forecast-score-section-head');
               const title = header.querySelector('h4');
-              const purpose = section.querySelector('.forecast-score-purpose,.forecast-score-scope');
+              const purpose = header.querySelector('small');
+              const firstText = purpose?.getClientRects()[0];
+              const titleBox = title.getBoundingClientRect();
               const style = getComputedStyle(header);
               const rule = header.getBoundingClientRect();
               const bounds = section.getBoundingClientRect();
@@ -262,13 +264,14 @@ async function checkLayout(page, frame, {singleCampaign}) {
                   style.borderBottomWidth === '1px' && style.borderBottomStyle === 'solid',
                 fullWidth:Math.abs(rule.left - bounds.left) <= 1 && Math.abs(rule.right - bounds.right) <= 1,
                 belowTitle:rule.bottom > title.getBoundingClientRect().bottom,
-                abovePurpose:!purpose || (purpose.getBoundingClientRect().top >= rule.bottom - 1 &&
-                  getComputedStyle(purpose).borderTopWidth === '0px'),
+                inlinePurpose:!section.querySelector(':scope > p') && (!purpose || (
+                  firstText.left >= titleBox.right && firstText.top < titleBox.bottom &&
+                  purpose.getBoundingClientRect().bottom < rule.bottom)),
                 single:!section.querySelector(':scope > hr') && getComputedStyle(title).borderBottomWidth === '0px',
               };
             });
           });
-          for (const line of dividers) assert(line.sameLine && line.fullWidth && line.belowTitle && line.abovePurpose && line.single,
+          for (const line of dividers) assert(line.sameLine && line.fullWidth && line.belowTitle && line.inlinePurpose && line.single,
             stage + ' ' + width + 'px task divider: ' + JSON.stringify(line));
         }
         assert.equal(await tasks.locator('.forecast-score-detail-table,.score-ledger').count(), 0);
