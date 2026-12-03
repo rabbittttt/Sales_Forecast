@@ -1003,7 +1003,7 @@
 .forecast-studio .forecast-score-page .forecast-score-status.selected {color:white; background:var(--score-accent)}
 .forecast-studio .forecast-score-page .forecast-score-bar {background:transparent; border:0; border-radius:0; height:auto; width:max-content}
 .forecast-studio .forecast-score-page .forecast-score-bar i {display:none}
-.forecast-studio .forecast-score-page .forecast-score-bar b {padding:0; color:var(--score-accent)!important; font-variant-numeric:tabular-nums}
+.forecast-studio .forecast-score-page .forecast-score-bar b {padding:0; color:var(--score-ink)!important; font-variant-numeric:tabular-nums}
 .forecast-studio .forecast-score-page .forecast-score-rule-table td:nth-child(2) {color:var(--score-ink)}
 .forecast-studio .forecast-score-detail-table .forecast-candidate-field:first-child {
   box-sizing:border-box; width:20px; height:20px; flex:none; justify-content:center;
@@ -1185,13 +1185,18 @@
 /* 同一任务共用指标和权重，横向滚动时保留指标名。 */
 .forecast-score-page {grid-template-columns:minmax(0,1fr)}
 .forecast-score-detail {min-width:0}
-.forecast-ranking-scroll {max-width:100%; overflow-x:auto; border:1px solid var(--score-line); border-radius:9px}
+.forecast-workspace.forecast-studio .forecast-score-page .forecast-score-detail:has(.forecast-ranking-table) {
+  --ranking-canvas:#f0f2f5;
+  background:var(--ranking-canvas); border:0; box-shadow:none;
+}
+.forecast-ranking-scroll {container:ranking / inline-size; max-width:100%; overflow-x:auto; border-radius:12px}
 /* Candidate colgroups share the remaining width equally across all three fields. */
 .forecast-ranking-table {
   --ranking-metric-width:clamp(7rem,10vw,11.5rem);
   --ranking-weight-width:4.75rem;
   --ranking-gutter:5px;
-  width:100%; min-width:calc(var(--ranking-metric-width) + var(--ranking-weight-width) + var(--ranking-count) * 14.5rem);
+  --ranking-group-width:14.5rem;
+  width:100%; min-width:calc(var(--ranking-metric-width) + var(--ranking-weight-width) + var(--ranking-count) * var(--ranking-group-width));
   table-layout:fixed; border-collapse:separate; border-spacing:0; color:var(--score-ink);
   font-size:var(--type-note); font-variant-numeric:tabular-nums; line-height:1.45;
 }
@@ -1203,24 +1208,42 @@
 }
 .forecast-ranking-table thead th {font-weight:600}
 .forecast-ranking-table th[scope="colgroup"] {
-  padding:8px 10px; background:var(--card); vertical-align:top; text-align:start;
+  height:1px; padding:0 4px 10px; border:0; background:var(--ranking-canvas); vertical-align:top; text-align:start;
+}
+.forecast-ranking-table th[scope="colgroup"]:first-child {padding-inline-start:0}
+.forecast-ranking-table th[scope="colgroup"]:last-child {padding-inline-end:0}
+.forecast-ranking-card {
+  box-sizing:border-box; height:100%; padding:10px 12px; background:var(--card);
+  border:1px solid var(--score-line); border-radius:12px;
 }
 .forecast-ranking-table thead tr:nth-child(2) th {
   padding-block:4px; font-size:12px; font-weight:500; color:var(--score-muted); background:var(--score-wash); white-space:nowrap;
 }
-.forecast-ranking-table :is(th[data-candidate-rank],.forecast-ranking-reference) {border-inline-start:var(--ranking-gutter) solid var(--score-wash)}
-.forecast-ranking-table :is(th[data-candidate-rank],.forecast-ranking-contribution,[data-score-field="contribution"]) {border-inline-end:var(--ranking-gutter) solid var(--score-wash)}
+.forecast-ranking-table .forecast-ranking-reference {border-inline-start:var(--ranking-gutter) solid var(--score-wash)}
+.forecast-ranking-table :is(.forecast-ranking-contribution,[data-score-field="contribution"]) {border-inline-end:var(--ranking-gutter) solid var(--score-wash)}
 .forecast-ranking-table :is(.forecast-ranking-criteria,.forecast-ranking-metric-label),.forecast-ranking-table tbody th {
-  position:sticky; left:0; z-index:2; text-align:start; padding-inline:10px;
+  position:sticky; left:0; z-index:2; text-align:start;
 }
 /* Only the metric column stays pinned when the weight column scrolls away. */
 .forecast-ranking-table .forecast-ranking-criteria {left:calc(0px - var(--ranking-weight-width))}
 .forecast-ranking-target {position:sticky; left:10px; width:fit-content; max-width:100%; font-size:clamp(13px,.8vw,15px); line-height:1.4}
-@media (max-width:1440px) {
-  .forecast-ranking-target {max-width:calc(var(--ranking-metric-width) - 20px)}
+@container ranking (max-width:1440px) {
+  .forecast-ranking-target {max-width:calc(var(--ranking-metric-width) - 32px)}
 }
-.forecast-ranking-table tbody th {background:var(--card); font-weight:600}
-.forecast-ranking-table tbody tr:last-child>* {border-bottom:0}
+@container ranking (max-width:440px) {
+  .forecast-ranking-table {--ranking-group-width:max(14.5rem,calc(100cqw - var(--ranking-metric-width)))}
+}
+.forecast-ranking-table tbody :is(th,td) {background:var(--card)}
+.forecast-ranking-table tbody th {font-weight:600}
+.forecast-ranking-table thead tr:nth-child(2)>th {border-top:1px solid var(--score-line)}
+.forecast-ranking-table :is(thead tr:nth-child(2),tbody tr)>:first-child {padding-inline:10px; border-inline-start:1px solid var(--score-line)}
+.forecast-ranking-table :is(thead tr:nth-child(2),tbody tr)>:last-child {
+  border-inline-end:1px solid var(--score-line); padding-inline-end:calc(6px + var(--ranking-gutter) - 1px);
+}
+.forecast-ranking-table thead tr:nth-child(2)>:first-child {border-top-left-radius:10px}
+.forecast-ranking-table thead tr:nth-child(2)>:last-child {border-top-right-radius:10px}
+.forecast-ranking-table tbody tr:last-child>:first-child {border-bottom-left-radius:10px}
+.forecast-ranking-table tbody tr:last-child>:last-child {border-bottom-right-radius:10px}
 .forecast-ranking-table :is(.forecast-ranking-values,.forecast-ranking-weight) {white-space:nowrap}
 .forecast-ranking-table [data-score-field="contribution"] {font-weight:600}
 .forecast-ranking-table .forecast-ranking-weight {color:var(--score-muted)}
@@ -1234,9 +1257,10 @@
   display:inline-grid; place-items:center; width:19px; height:19px; flex:none; align-self:flex-start;
   border:1px solid var(--score-muted); border-radius:50%; color:var(--score-muted); font-size:12px; line-height:1;
 }
-.forecast-ranking-summary {flex-wrap:wrap; margin-top:4px; font-size:12px; font-weight:400; color:var(--score-muted)}
-.forecast-studio .forecast-ranking-summary .forecast-score-bar b {font-size:15px; line-height:1.2}
-.forecast-ranking-summary .forecast-score-status {margin:0 0 0 3px; padding:1px 6px; font-size:12px; font-weight:500}
+.forecast-ranking-summary {flex-wrap:wrap; column-gap:8px; margin-block:5px; font-size:12px; font-weight:400; color:var(--score-muted)}
+.forecast-studio .forecast-ranking-summary .forecast-score-bar b {font-size:clamp(19px,1.35vw,24px); line-height:1.1; letter-spacing:-.02em}
+.forecast-ranking-summary .forecast-score-status {margin:0; padding:1px 7px; border:1px solid transparent; font-size:12px; font-weight:500}
+.forecast-studio .forecast-score-page .forecast-score-status.secondary {color:var(--score-accent); border-color:currentColor; background:var(--card)}
 .forecast-ranking-table small,.forecast-ranking-context {color:var(--score-muted); font-size:12px; font-weight:400}
 .forecast-ranking-table small {display:block; margin-top:3px}
 .forecast-ranking-context {margin-top:2px}

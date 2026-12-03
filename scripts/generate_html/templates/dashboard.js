@@ -1271,13 +1271,16 @@
     if(!candidates.length)return `<div class="empty-image">${esc(empty)}</div>`;
     const headers=candidates.map(({name,status,selected,score,coverage,quality},index)=>{
       const points=Math.round(score*100);
+      const roleStyle=selected ? (status.startsWith('辅助参考') ? ' secondary' : ' selected') : '';
       return `<th scope="colgroup" colspan="3" data-candidate-rank="${index+1}">
-        <div class="forecast-ranking-name"><span class="forecast-ranking-rank">${index+1}</span><b>${esc(name)}</b></div>
-        <div class="forecast-ranking-summary">
-          <span>有效总分</span><span class="forecast-score-bar" role="progressbar" aria-label="${esc(name)}有效总分" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${points}"><b>${points}分</b></span>
-          <em class="forecast-score-status${selected?' selected':''}">${esc(status)}</em>
+        <div class="forecast-ranking-card">
+          <div class="forecast-ranking-name"><span class="forecast-ranking-rank">${index+1}</span><b>${esc(name)}</b></div>
+          <div class="forecast-ranking-summary">
+            <span class="forecast-score-bar" role="progressbar" aria-label="${esc(name)}有效总分" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${points}"><b>${points}分</b></span>
+            <em class="forecast-score-status${roleStyle}">${esc(status)}</em>
+          </div>
+          <small class="forecast-ranking-coverage">${esc(coverage)}</small>${quality?`<small>${esc(quality)}</small>`:''}
         </div>
-        <small class="forecast-ranking-coverage">${esc(coverage)}</small>${quality?`<small>${esc(quality)}</small>`:''}
       </th>`;
     }).join('');
     const fields=candidates.map(()=>'<th scope="col" class="forecast-ranking-reference">参考值</th><th scope="col">单项打分</th><th scope="col" class="forecast-ranking-contribution">贡献分</th>').join('');
@@ -1302,7 +1305,7 @@
     }).join('');
     const columns=candidates.map(()=>'<colgroup class="forecast-ranking-candidate" span="3"></colgroup>').join('');
     return `<div class="forecast-ranking-scroll" tabindex="0" role="region" aria-label="${esc(title)}候选车型对比"><table class="forecast-ranking-table" style="--ranking-count:${candidates.length}" aria-label="${esc(title)}候选车型排名"><colgroup><col class="forecast-ranking-metric"><col class="forecast-ranking-percent"></colgroup>${columns}<thead><tr><th scope="colgroup" colspan="2" class="forecast-ranking-criteria">
-        <div class="forecast-ranking-target">${targetName?`<b>${esc(targetName)}</b>`:''}<small>当前车型</small></div>
+        <div class="forecast-ranking-card"><div class="forecast-ranking-target">${targetName?`<b>${esc(targetName)}</b>`:''}<small>当前车型</small></div></div>
       </th>${headers}</tr><tr><th scope="col" class="forecast-ranking-metric-label">评分指标</th><th scope="col">配置权重</th>${fields}</tr></thead><tbody>${rows}</tbody></table></div>`;
   }
   function createForecastEstimateLogger(owner){
