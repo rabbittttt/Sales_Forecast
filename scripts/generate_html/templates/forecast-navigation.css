@@ -1268,13 +1268,14 @@
   .forecast-ranking-table tbody tr:hover>:is(th,td) {background-color:var(--score-wash)}
 }
 .forecast-ranking-name,.forecast-ranking-summary {display:flex; align-items:center; gap:5px}
-.forecast-ranking-name {align-items:baseline; font-size:clamp(13px,.8vw,15px); line-height:1.4}
+.forecast-ranking-name {align-items:baseline; line-height:1.4}
+.forecast-ranking-name,.forecast-studio .forecast-ranking-summary .forecast-score-bar b {font-size:clamp(13px,.8vw,15px)}
 .forecast-ranking-rank {
   display:inline-grid; place-items:center; width:19px; height:19px; flex:none; align-self:flex-start;
   border:1px solid var(--score-muted); border-radius:50%; color:var(--score-muted); font-size:12px; line-height:1;
 }
 .forecast-ranking-summary {flex-wrap:wrap; column-gap:8px; margin-block:5px; font-size:12px; font-weight:400; color:var(--score-muted)}
-.forecast-studio .forecast-ranking-summary .forecast-score-bar b {font-size:clamp(19px,1.35vw,24px); line-height:1.1; letter-spacing:-.02em}
+.forecast-studio .forecast-ranking-summary .forecast-score-bar b {line-height:1.1; letter-spacing:-.02em}
 .forecast-ranking-summary .forecast-score-status {margin:0; padding:1px 7px; border:1px solid transparent; font-size:12px; font-weight:500}
 .forecast-studio .forecast-score-page .forecast-score-status.secondary {color:var(--score-accent); border-color:currentColor; background:var(--card)}
 .forecast-ranking-table small,.forecast-ranking-context {color:var(--score-muted); font-size:12px; font-weight:400}
