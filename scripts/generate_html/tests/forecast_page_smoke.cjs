@@ -279,15 +279,20 @@ async function checkLayout(page, frame, {singleCampaign}) {
             assert((await empty.innerText()).trim());
             const compact = await empty.evaluate(element => {
               const style = getComputedStyle(element);
-              const range = document.createRange();
-              range.selectNodeContents(element);
-              const textHeight = range.getBoundingClientRect().height;
-              return style.borderWidth === '0px' && style.boxShadow === 'none' &&
-                style.backgroundColor === 'rgba(0, 0, 0, 0)' &&
-                textHeight > 0 && textHeight <= (parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5) + 1 &&
-                element.getBoundingClientRect().height <= textHeight + 8;
+              // Measure one line with the same fallback fonts as the rendered notice.
+              const probe = element.cloneNode(true);
+              Object.assign(probe.style, {position:'absolute', visibility:'hidden', whiteSpace:'nowrap',
+                width:'max-content', height:'auto', minHeight:'0', padding:'0', border:'0'});
+              element.after(probe);
+              const oneLine = probe.getBoundingClientRect().height;
+              probe.remove();
+              return {height:element.getBoundingClientRect().height, oneLine, padding:style.padding,
+                border:style.borderWidth, shadow:style.boxShadow, background:style.backgroundColor};
             });
-            assert(compact, stage + ' empty ranking is a single compact line');
+            assert(compact.oneLine > 0 && Math.abs(compact.height - compact.oneLine) <= 1 &&
+              compact.padding === '0px' && compact.border === '0px' && compact.shadow === 'none' &&
+              compact.background === 'rgba(0, 0, 0, 0)',
+              stage + ' empty ranking is a single compact line: ' + JSON.stringify(compact));
             continue;
           }
           assert.equal(await matrix.count(), 1);
