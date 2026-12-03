@@ -147,7 +147,14 @@
     const setChartSelection=(card,mode,brand='')=>{const primaryCard=card,primary=new Set([...(primaryCard?.querySelectorAll('[data-forecast-ref]')||[])].map(select=>select.value));card.querySelectorAll('[data-forecast-chart-ref]').forEach(input=>{input.checked=input.disabled?false:mode==='all'?true:mode==='none'?false:mode==='brand'?input.dataset.brand===brand:primary.has(input.value)});updatePickerCount(card)};
     const minimumScoreCoverage=.45;
     const scoredForTask=(task,target)=>historyList.filter(item=>!sameModel(item.model,target.name)).map(item=>({item,summary:scoreSummary(item,task,target)})).filter(row=>row.summary.score>=0).sort((a,b)=>b.summary.score-a.summary.score);
-    const rankedForTask=(task,target,limit=historyList.length)=>scoredForTask(task,target).filter(row=>(task!=='daily'||!dailyUnavailable(row.item,target.days))&&row.summary.coverage>=(task==='hourly'?.2:minimumScoreCoverage)&&(!['small_progress','direct_progress'].includes(task)||rebasedForecastCompletionCurve(row.item,task,target.days).some(Number.isFinite))&&(!['conversion','direct_share','lock'].includes(task)||window.ForecastMath.referenceParameter([{item:row.item,weight:1}],task==='lock'?'lock_rate':task).used.length)).slice(0,limit);
+    const scoreEligibility=(task,target,item,summary)=>{
+      const unavailable=task==='daily' && dailyUnavailable(item,target.days);
+      const eligible=!unavailable && summary.coverage>=(task==='hourly'?.2:minimumScoreCoverage)
+        && (!['small_progress','direct_progress'].includes(task)||rebasedForecastCompletionCurve(item,task,target.days).some(Number.isFinite))
+        && (!['conversion','direct_share','lock'].includes(task)||window.ForecastMath.referenceParameter([{item,weight:1}],task==='lock'?'lock_rate':task).used.length>0);
+      return {eligible,unavailable};
+    };
+    const rankedForTask=(task,target,limit=historyList.length)=>scoredForTask(task,target).filter(({item,summary})=>scoreEligibility(task,target,item,summary).eligible).slice(0,limit);
     const renderScoreDashboard=target=>{
       // Ranking for recommendations is unchanged; build the large explanation only on demand.
       if(state.forecastStage!=='launch'||state.forecastView!=='score')return;
@@ -168,17 +175,13 @@
           rules.get(id).weights.push(`${task.label} ${Math.round(weight*100)}%`);
         }
         const candidates=scored.slice(0,scoreCandidateLimit).map(({item,summary})=>{
-          const sufficient=summary.coverage>=(taskKey==='hourly'?.2:minimumScoreCoverage);
-          const unavailable=taskKey==='daily' && dailyUnavailable(item,target.days);
-          let status='候选';
-          if(unavailable)status='不参与分配 · '+unavailable;
-          else if(!sufficient)status='证据不足';
-          else if(item.model===selectedRefs[0])status='主参考';
-          else if(item.model===selectedRefs[1])status='辅助参考';
+          const {eligible,unavailable}=scoreEligibility(taskKey,target,item,summary);
+          const role=item.model===selectedRefs[0]?'主参考':item.model===selectedRefs[1]?'辅助参考':'';
           const quality=item.quality_status&&item.quality_status!=='通过'?[item.quality_status,item.quality_issues].filter(Boolean).join(' · '):'';
-          return {name:item.model,status,selected:status==='主参考'||status==='辅助参考',score:summary.score,
-            coverage:`有效/配置权重 ${Math.round(summary.effectiveWeight*100)}% / ${Math.round(summary.configuredWeight*100)}%${sufficient?'':' · 不自动推荐'}`,
-            quality,parts:new Map(summary.parts.map(part=>[part.key,part]))};
+          return {name:item.model,role,eligible,score:summary.score,
+            effectiveWeight:summary.effectiveWeight,configuredWeight:summary.configuredWeight,
+            quality:[unavailable && '不参与分配 · '+unavailable,quality].filter(Boolean).join('；'),
+            parts:new Map(summary.parts.map(part=>[part.key,part]))};
         });
         const metrics=specs.map(([label,key,weight])=>({label,key,weight:`${Math.round(weight*100)}%`}));
         const ranking=renderForecastRankingTable({title:task.label,metrics,candidates,targetName:target.name,empty:'暂无可比较的候选车型'});

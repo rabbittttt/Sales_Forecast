@@ -1229,10 +1229,10 @@
       label:rule.label,
       weight:weighted ? Math.round(rule.weight * 100) + '%' : '等权',
     }));
+    const configuredWeight = weighted ? rules.reduce((sum,rule)=>sum+rule.weight,0) : null;
     const candidates = rows.slice(0, scoreCandidateLimit).map(row => {
       const itemKey = row.item.event_id || row.item.model;
       const role = itemKey === selected[0] ? '主参考' : itemKey === selected[1] ? '辅助参考' : '';
-      const status = role ? role + (row.eligible === false ? '·人工' : '') : row.eligible === false ? '证据不足' : '候选';
       const effectiveWeight = row.parts.reduce((sum, part) => sum + (weighted ? part.weight : 1), 0);
       const parts = new Map(row.parts.map(part => {
         const detail = {...part, contribution:part.value * (weighted ? part.weight : 1) / Math.max(effectiveWeight, .001) * 100};
@@ -1243,8 +1243,9 @@
         return [part.key, detail];
       }));
       return {
-        name:row.item.model, status, selected:!!role, quality:row.meta || '', parts,
-        coverage:`有效项 ${row.parts.length}/${rules.length}项${weighted ? ' · 有效权重 ' + Math.round(effectiveWeight * 100) + '%' : ''}`,
+        name:row.item.model, role, eligible:row.eligible !== false, quality:row.meta || '', parts,
+        effectiveWeight:weighted ? effectiveWeight : null,
+        configuredWeight,
         score:row.score,
       };
     });
@@ -1269,15 +1270,17 @@
       return `<details><summary>${entries.length} 项对比</summary>${entries.map(value=>`<div>${esc(value)}</div>`).join('')}</details>`;
     };
     if(!candidates.length)return `<div class="empty-image">${esc(empty)}</div>`;
-    const headers=candidates.map(({name,status,selected,score,coverage,quality},index)=>{
+    const headers=candidates.map(({name,role,eligible,score,parts,effectiveWeight,configuredWeight,quality},index)=>{
       const points=Math.round(score*100);
-      const roleStyle=selected ? (status.startsWith('辅助参考') ? ' secondary' : ' selected') : '';
+      const roleStyle=role==='辅助参考' ? ' secondary' : ' selected';
+      const coverage=`有效项 ${parts.size}/${metrics.length}项`+(effectiveWeight==null?'':` · 有效/配置权重 ${Math.round(effectiveWeight*100)}% / ${Math.round(configuredWeight*100)}%`);
       return `<th scope="colgroup" colspan="3" data-candidate-rank="${index+1}">
         <div class="forecast-ranking-card">
           <div class="forecast-ranking-name"><span class="forecast-ranking-rank">${index+1}</span><b>${esc(name)}</b></div>
           <div class="forecast-ranking-summary">
             <span class="forecast-score-bar" role="progressbar" aria-label="${esc(name)}有效总分" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${points}"><b>${points}分</b></span>
-            <em class="forecast-score-status${roleStyle}">${esc(status)}</em>
+            ${!eligible||!role?`<em class="forecast-score-status">${eligible?'候选':'证据不足'}</em>`:''}
+            ${role?`<em class="forecast-score-status${roleStyle}">${esc(role)}${eligible?'':'·人工'}</em>`:''}
           </div>
           <small class="forecast-ranking-coverage">${esc(coverage)}</small>${quality?`<small>${esc(quality)}</small>`:''}
         </div>
