@@ -101,14 +101,14 @@ class ForecastInvalidQuantitiesTests(TestCase):
                 book = self.build(dict.fromkeys(self.quantity_fields, value), add_mix=True)
                 row = self.row(book)
                 for field, expected in zip(self.quantity_fields, (100, 40, 130, 90, 6, 117, 65)):
-                    self.assertEqual(row[field], expected, field)
+                    self.assertEqual(row["小订及首销期退订总数" if field == "总退订" else field], expected, field)
                 self.assertAlmostEqual(row['留存大定率'], .9)
                 self.assertAlmostEqual(row['大定到锁单率'], .5)
 
-    def test_true_zero_total_keeps_priority_over_nonzero_daily_sum(self):
+    def test_true_zero_completion_denominator_preserves_daily_sheet_total(self):
         book = self.build({'总小转大': 0})
-        self.assertEqual(self.row(book)['总小转大'], 0)
-        self.assertEqual(self.row(book)['小订转化率'], 0)
+        self.assertEqual(self.row(book)['总小转大'], 40)
+        self.assertEqual(self.row(book)['小订转化率'], .4)
         daily = self.row(book, '小转大当日数量')
         self.assertEqual([daily[f'D{i}'] for i in (1, 2, 3)], [10, 20, 10])
         self.assertTrue(all(self.row(book, '小转大累计完成度')[f'D{i}'] is None for i in (1, 2, 3)))
@@ -127,8 +127,8 @@ class ForecastInvalidQuantitiesTests(TestCase):
             '当日大定数量': [50, None, 30], '当日直接大定数量': [40, None, 20],
             '累计直接大定数量': [None]*3,
         })
-        self.assertIsNone(self.row(book)['总小转大'])
-        self.assertIsNone(self.row(book)['小订转化率'])
+        self.assertEqual(self.row(book)['总小转大'], 20)
+        self.assertEqual(self.row(book)['小订转化率'], .2)
         daily = self.row(book, '小转大当日数量')
         self.assertEqual([daily[f'D{i}'] for i in (1, 2, 3)], [10, None, 10])
         self.assertTrue(all(self.row(book, '小转大累计完成度')[f'D{i}'] is None for i in (1, 2, 3)))

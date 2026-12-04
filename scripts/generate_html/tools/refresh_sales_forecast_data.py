@@ -40,7 +40,7 @@ from core.forecast_headers import (
     row_headers, scan_header_rows, workbook_header_index, launch_end_value,
 )
 from core.model_identity import has_reservation, model_key, usable_attribute, stage_records, stage_name, resolve_stage_identity, generation_records, FORECAST_SOURCE_PATH
-from core.forecast_summary import SUMMARY_NAME, INDEX_SHEET, GUIDE_SHEET, DAILY_SHEET, WEEKLY_SHEET, D12_SHEET, D12_HEADERS, public_forecast_tables, summary_scope, summary_quality, table_records, iso_day
+from core.forecast_summary import CANCEL_RATE, CANCEL_TOTAL, SUMMARY_NAME, INDEX_SHEET, GUIDE_SHEET, DAILY_SHEET, WEEKLY_SHEET, D12_SHEET, D12_HEADERS, public_forecast_tables, summary_scope, summary_quality, table_records, iso_day
 from core.forecast_summary import GROSS_DAILY_SHEET, GROSS_PROGRESS_SHEET, LAUNCH_CANCEL_SHEET, LAUNCH_CANCEL_DAILY_SHEET, SMALL_CANCEL_SHEET, SMALL_CANCEL_DAILY_SHEET
 from core.forecast_summary import PUBLIC_SHEET_ORDER, SMALL_HOURLY_SHEET, LAUNCH_HOURLY_SHEET, calendar_day
 from core.excel import WorkbookItem, _source_date_range, grain_from_sheet, load_data_workbook, compact_diagnostic_ranges, reset_conflict_diagnostics
@@ -1439,7 +1439,7 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
     return rows
 
 
-def audit_source_retention(workbook, raw_profiles):
+def audit_source_retention(workbook, raw_profiles, progress_denominators=None):
     """Check source facts survived writing, without reselecting source priority.
 
     Lower-priority conflicts may legitimately change a value, but cannot make
@@ -1505,19 +1505,24 @@ def audit_source_retention(workbook, raw_profiles):
                     if valid(row.get(label)) and metrics.get(model, {}).get(f"D{i}{suffix}") != row[label]:
                         missing(model, D12_SHEET, f"{suffix}未同步", f"D{i}")
         for label, total in (("小转大", "总小转大"), ("直接大定", "总直接大定"), ("大定", "总大定"),
-                             ("留存大定", "首销期留存大定"), ("交车锁单", "首销期锁单"), ("退订数量", "总退订")):
+                             ("留存大定", "首销期留存大定"), ("交车锁单", "首销期锁单"), ("退订数量", CANCEL_TOTAL)):
             if all(valid(row.get(label)) for row in selected) and not valid(master.get(total)):
                 missing(model, MASTER_SHEET, total, end.isoformat())
         for ratio, numerator, denominator in (("小订转化率", "总小转大", "总小订"),
-                ("直接大定占比", "总直接大定", "总大定"), ("退订率", "总退订", "总小订")):
+                (CANCEL_RATE, CANCEL_TOTAL, "总小订")):
             if valid(master.get(numerator)) and valid(master.get(denominator)) and master[denominator] > 0 and not valid(master.get(ratio)):
                 missing(model, MASTER_SHEET, ratio, end.isoformat())
         for sheet, label, denominator in (("小转大累计完成度", "小转大", "总小转大"),
                 ("直接大定累计完成度", "直接大定", "总直接大定"),
                 (GROSS_PROGRESS_SHEET, "大定", "总大定"),
                 ("累计小订转化率", "小转大", "总小订"), (LAUNCH_CANCEL_SHEET, "退订数量", "总小订")):
-            if not valid(master.get(denominator)) or master[denominator] <= 0:
+            base = (progress_denominators or {}).get(model, master).get(denominator)
+            if not valid(base) or base <= 0:
                 continue
+            if progress_denominators is None and denominator != "总小订" and not all(valid(row.get(label)) for row in selected):
+                # Partial day totals in the master do not establish a completion denominator.
+                if not any(valid(curves[sheet].get(model, {}).get(f"D{i}")) for i in range(1, len(selected)+1)):
+                    continue
             for i, row in enumerate(selected, 1):
                 if not valid(row.get(label)):
                     break  # No invented cumulative value across an unknown gap.
@@ -1578,7 +1583,7 @@ def audit_final_forecast(workbook, today, data=None, raw_profiles=None):
         if end and end < today:
             required = ["首销期留存大定", "首销期锁单"]
             if target["has_small"]:
-                required += ["总小转大", "小订转化率", "总直接大定", "直接大定占比", "总退订", "退订率"]
+                required += ["总小转大", "小订转化率", "总直接大定", "直接大定占比", CANCEL_TOTAL, CANCEL_RATE]
             missing = [field for field in required if not valid(master.get(field))]
             if missing:
                 locations = []
@@ -1588,10 +1593,12 @@ def audit_final_forecast(workbook, today, data=None, raw_profiles=None):
                     if source:
                         locations.append(f"{label}={source.get('file')}/{source.get('sheet')}")
                 for field, label, terminal in (("small_to_big", "小转大", "总小转大"), ("direct", "直接大定", "总直接大定"), ("lock", "交车锁单", "首销期锁单")):
-                    if terminal not in missing or not start:
+                    if not start or (terminal not in missing and field not in raw.get("_launch_day_inputs", {})):
                         continue
                     absent = [f"D{i+1}" for i in range((end-start).days+1)
                               if not valid(lookup.get((model, (start+timedelta(days=i)).isoformat()), {}).get(label))]
+                    if not absent and terminal not in missing:
+                        continue
                     locations.append(f"{label}缺日={compact_diagnostic_ranges(absent) or '无'}")
                     if f'D{(end-start).days+1}' in absent:
                         inputs = raw.get('_launch_day_inputs', {})
@@ -1612,7 +1619,7 @@ def audit_final_forecast(workbook, today, data=None, raw_profiles=None):
                             latest = max((d for stamp in stamps if (d := _as_date(stamp))), default=None)
                             locations.append(f"{label}末日源列={'；'.join(probes) if probes else '未找到末日日期或'+final_label+'列'}"
                                              f"（源表最后可解析日期={iso_day(latest) or '无'}）")
-                if '总退订' in missing:
+                if CANCEL_TOTAL in missing:
                     cancellations = raw.get('cancel_days', [])
                     last = max(cancellations, key=lambda r: r.get('date') or '', default={})
                     terminal = next((r for r in cancellations if r.get('date') == iso_day(end)), {})
@@ -1657,11 +1664,11 @@ def append_forecast_views(path, as_of_date, workbook=None, *, campaign_gross_sou
         book[name].freeze_panes = "C2"
 
     compact_source_sheets(book)
-    public_forecast_tables(book, data, emit, weekly_rows, module.as_of_date or date.today(), getattr(module, "summary_raw_profiles", None),
+    denominators = public_forecast_tables(book, data, emit, weekly_rows, module.as_of_date or date.today(), getattr(module, "summary_raw_profiles", None),
         weekly_builder=lambda rows: forecast_weekly_orders(None, dashboard, module.as_of_date or date.today(), resolved_daily=rows))
     normalize_public_names(book, data, emit)
     raw_profiles = getattr(module, "summary_raw_profiles", [])
-    retention_errors = audit_source_retention(book, raw_profiles)
+    retention_errors = audit_source_retention(book, raw_profiles, denominators)
     if retention_errors:
         for message in retention_errors:
             LOGGER.error("%s", message)

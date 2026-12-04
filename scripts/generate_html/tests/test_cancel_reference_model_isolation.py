@@ -66,8 +66,8 @@ class CancelReferenceModelIsolationTests(TestCase):
             with self.subTest(model=model):
                 for i, value in enumerate(counts, 1):
                     self.assertAlmostEqual(curves[model][f'D{i}'], value / denominator)
-                self.assertEqual(masters[model]['总退订'], counts[-1])
-                self.assertAlmostEqual(masters[model]['退订率'], counts[-1] / denominator)
+                self.assertEqual(masters[model]['小订及首销期退订总数'], counts[-1])
+                self.assertAlmostEqual(masters[model]['小订及首销期退订率'], counts[-1] / denominator)
                 self.assertEqual(metrics[model]['D2退订'], 2 if model == '甲车' else 3)
 
     def test_each_model_uses_its_own_d1_daily_count_regardless_of_row_order(self):

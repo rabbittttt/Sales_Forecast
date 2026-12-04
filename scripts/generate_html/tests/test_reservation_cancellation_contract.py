@@ -87,7 +87,7 @@ class ReservationCancellationContractTests(TestCase):
              [3999, 40, 399, datetime(2026, 9, 3), 12],
              [4999, 55, 499, datetime(2026, 9, 4), 15]])
         master = table_records(book, MASTER_SHEET)[0]
-        self.assertEqual(master['总退订'], 40)
+        self.assertEqual(master['小订及首销期退订总数'], 40)
         curve = table_records(book, '累计退订率')[0]
         self.assertEqual([curve[f'D{i}'] for i in (1, 2, 3)], [.25, .28, .4])
         headers = [cell.value for cell in book[DAILY_SHEET][1]]
@@ -99,7 +99,7 @@ class ReservationCancellationContractTests(TestCase):
         book = self.source_book(['取消日期', '累计总退订', '累计退订数', '当日退订数'],
                                 [[datetime(2026, 9, i), i*100, i*100, 100] for i in (1, 2, 3)])
         master = table_records(book, MASTER_SHEET)[0]
-        self.assertIsNone(master['总退订'])
+        self.assertIsNone(master['小订及首销期退订总数'])
         self.assertEqual(master['总大定'], 130)
         curve = table_records(book, '累计退订率')[0]
         self.assertTrue(all(curve.get(f'D{i}') is None for i in (1, 2, 3)))

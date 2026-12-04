@@ -97,6 +97,10 @@ def table_records(workbook, name):
             previous = PREVIOUS_TOTAL_HEADERS.get(total_header)
             if previous in row or "汇总" in row:
                 row[total_header] = row.get(previous, row.get("汇总"))
+        if name == MASTER_SHEET:
+            for old, new in MASTER_RENAMES.items():
+                if old in row and new not in row:
+                    row[new] = row[old]
         if name == DAILY_SHEET:
             # A single read adapter keeps existing consumers and old workbooks
             # compatible; these aliases are never extra exported columns.
@@ -147,6 +151,9 @@ def source_text(value):
 
 SMALL_CURVE_SHEET = "小订累计完成度"
 SMALL_DAILY_SHEET = "小订当日数量"
+CANCEL_TOTAL = "小订及首销期退订总数"
+CANCEL_RATE = "小订及首销期退订率"
+MASTER_RENAMES = {"总退订": CANCEL_TOTAL, "退订率": CANCEL_RATE}
 SUMMARY_TOTAL_HEADERS = {
     SMALL_DAILY_SHEET: "总小订",
     SMALL_CANCEL_DAILY_SHEET: "小订期退订总数",
@@ -156,11 +163,13 @@ SUMMARY_TOTAL_HEADERS = {
     "直接大定当日数量": "总直接大定",
     "累计直接大定占比": "直接大定占比",
     "每日直接大定占比": "直接大定占比",
-    LAUNCH_CANCEL_DAILY_SHEET: "累计小订退订数（含首销前）",
-    LAUNCH_CANCEL_SHEET: "累计小订退订率（含首销前）",
+    LAUNCH_CANCEL_DAILY_SHEET: CANCEL_TOTAL,
+    LAUNCH_CANCEL_SHEET: CANCEL_RATE,
     GROSS_DAILY_SHEET: "总大定",
 }
 PREVIOUS_TOTAL_HEADERS = {
+    CANCEL_TOTAL: "累计小订退订数（含首销前）",
+    CANCEL_RATE: "累计小订退订率（含首销前）",
     "总小转大": "首销期小转大总数",
     "总直接大定": "首销期直接大定总数",
     "总大定": "首销期大定总数",
@@ -211,17 +220,20 @@ def summary_quality(
     lock: float,
     lock_rate: float,
     provided_fields: tuple[bool, ...] | None = None,
+    *, observed_days: dict[str, set[int]] | None = None,
 ) -> tuple[float, float, list[str]]:
     fields = (total_small, small_to_big, conversion, gross, direct, direct_share, cancel, cancel_rate, net, net_rate, lock, lock_rate)
     presence = provided_fields or tuple(value not in (None, "") for value in fields)
     field_completeness = sum(bool(value) for value in presence) / len(fields)
     checks: list[tuple[bool, str]] = []
-    if gross > 0 and (small_to_big > 0 or direct > 0):
+    comparable_share = observed_days is None or observed_days["daily_direct"] == observed_days["daily_orders"]
+    comparable_structure = comparable_share and (observed_days is None or observed_days["daily_small"] == observed_days["daily_orders"])
+    if comparable_structure and gross > 0 and (small_to_big > 0 or direct > 0):
         checks.append((abs(small_to_big + direct - gross) <= max(5.0, max(abs(small_to_big + direct), abs(gross)) * .002), "总小转大+总直接大定与总大定不一致"))
     for label, value in (("小订转化率", conversion), ("直接大定占比", direct_share), ("退订率", cancel_rate), ("留存大定率", net_rate), ("大定到锁单率", lock_rate)):
         if value not in (None, 0):
             checks.append((0 <= value <= 1, f"{label}超出0%～100%"))
-    if gross > 0 and direct > 0 and direct_share > 0:
+    if comparable_share and gross > 0 and direct > 0 and direct_share > 0:
         checks.append((abs(direct_share - direct / gross) <= 0.02, "直接大定占比与数量不一致"))
     if gross > 0 and net > 0:
         checks.append((net <= gross * 1.02, "首销期留存大定高于总大定"))
@@ -293,7 +305,7 @@ def public_forecast_tables(book, data, emit, weekly_rows=(), as_of_date=None, ra
     master_headers = ["历史传播名", "订单分析代际名", "原始表简称/别名", "品牌", "产品档位", "能源类型",
         "发布类型", "小订发布时段", "首销发布时段", "有小订", "小订开始", "小订结束", "首销开始", "首销结束", "小订天数", "首销天数",
         "总小订", "总小转大", "小订转化率", "总大定", "总直接大定", "直接大定占比",
-        "总退订", "退订率", "首销期留存大定", "留存大定率", "首销期锁单", "留存大定到锁单率", "大定到锁单率", "字段完整度", "订单来源文件"]
+        CANCEL_TOTAL, CANCEL_RATE, "首销期留存大定", "留存大定率", "首销期锁单", "留存大定到锁单率", "大定到锁单率", "字段完整度", "订单来源文件"]
     emit(MASTER_SHEET, master_headers, [[r.get(k) for k in master_headers] for r in master],
          {k for k in master_headers if k.endswith("率") or "占比" in k or k == "字段完整度"})
 
@@ -440,7 +452,7 @@ def public_forecast_tables(book, data, emit, weekly_rows=(), as_of_date=None, ra
         book.properties.identifier = info.get("刷新签名")
     emit(GUIDE_SHEET, ["类型", "项目", "数据开始", "数据结束", "内容"],
          [[kind, item, start, end, content] for kind, item, content, start, end in guide])
-    refresh_reference_tables(book, data, emit, rows, as_of_date or date.today())
+    denominators = refresh_reference_tables(book, data, emit, rows, as_of_date or date.today())
     for name in ("汇总说明", "字段说明", INDEX_SHEET, "预测基准总表", "小订及退订逐日", "当前小订分时", "当前订单逐日", "当前首销分时", SNAPSHOT_SHEET, LEGACY_SMALL_CURVE_SHEET, SMALL_TOTAL_SHEET):
         if name in book.sheetnames:
             del book[name]
@@ -451,6 +463,7 @@ def public_forecast_tables(book, data, emit, weekly_rows=(), as_of_date=None, ra
             del book[legacy]
     book._sheets = [book[name] for name in PUBLIC_SHEET_ORDER if name in book.sheetnames] + [
         s for s in book.worksheets if s.title not in PUBLIC_SHEET_ORDER]
+    return denominators
 
 
 def daily_stage_targets(data):
@@ -958,8 +971,8 @@ def refresh_small_reference_tables(book, masters, headers, lookup, emit, today):
             "小订参考来源": source_text(curve_source),
             "小订参考总量有效": ended and isinstance(total, (int, float)) and total > 0})
         status = "未开始" if start and start > today.isoformat() else "进行中" if end and end >= today.isoformat() else "已结束" if end else "时间未维护"
-        small_daily.append((name, status, values, start))
-        small_curves.append((name, status, curve, start))
+        small_daily.append((name, status, values, start, total))
+        small_curves.append((name, status, curve, start, None))
         small_span = max(small_span, count, len(curve))
     day_headers = [f"D{i+1}" for i in range(small_span)]
     small_headers = ["传播名", "小订阶段", *day_headers]
@@ -967,8 +980,8 @@ def refresh_small_reference_tables(book, masters, headers, lookup, emit, today):
         small_headers.append("小订开始")
     for name, records in ((SMALL_CURVE_SHEET, small_curves), (SMALL_DAILY_SHEET, small_daily)):
         rows = []
-        for label, status, days, start in records:
-            summary = [reported_total(days)] if name == SMALL_DAILY_SHEET else []
+        for label, status, days, start, total in records:
+            summary = [total] if name == SMALL_DAILY_SHEET else []
             row = [label, status, *summary, *days] + [None] * (small_span - len(days))
             if include_start:
                 row.append(date_cell(start))
@@ -1046,7 +1059,7 @@ def refresh_reference_tables(book, data, emit, daily, today):
     valid_quantity = lambda value: (isinstance(value, (int, float)) and not isinstance(value, bool)
                                     and math.isfinite(value) and value >= 0)
     masters = table_records(book, MASTER_SHEET)
-    headers = [c.value for c in book[MASTER_SHEET][1]]
+    headers = [MASTER_RENAMES.get(c.value, c.value) for c in book[MASTER_SHEET][1]]
     headers.extend(k for k in ("首销阶段", "首销参考终值有效") if k not in headers)
     lookup = {(r["订单分析代际名"], iso_day(r["日期"])): r for r in daily}
     actuals = {p["model"]: p for p in data.get("actuals", [])}
@@ -1056,6 +1069,7 @@ def refresh_reference_tables(book, data, emit, daily, today):
     derived = {name: [] for name in ("小转大当日数量", "直接大定当日数量", GROSS_DAILY_SHEET, LAUNCH_CANCEL_DAILY_SHEET, "小转大累计完成度",
         "直接大定累计完成度", GROSS_PROGRESS_SHEET, "累计小订转化率", LAUNCH_CANCEL_SHEET, "累计直接大定占比", "每日直接大定占比")}
     metric_rows = []
+    denominators = {}
     max_days = max((int(r.get("首销天数") or 0) for r in masters), default=0)
     for r in masters:
         model, name = r.get("订单分析代际名"), r.get("历史传播名")
@@ -1101,25 +1115,6 @@ def refresh_reference_tables(book, data, emit, daily, today):
         r["首销阶段"] = "已结束" if ended else "未开始" if start > today.isoformat() else "进行中" if start and finish else "时间未维护"
         r["首销参考终值有效"] = ended
         terminal_index = dates.index(finish) if finish in dates else -1
-        for field, total in (("小转大", "总小转大"), ("直接大定", "总直接大定"), ("大定", "总大定"),
-                             ("留存大定", "首销期留存大定"), ("交车锁单", "首销期锁单"), ("退订数量", "总退订")):
-            # A missing terminal does not erase a maintained source value.
-            # Completed cumulative facts fill gaps; an ongoing sum is not a final.
-            terminal = cumulative_counts[field][terminal_index] if terminal_index >= 0 else None
-            if terminal is not None and (r.get(total) in (None, "") or field == "退订数量"):
-                r[total] = terminal
-        for output, numerator, denominator in (("小订转化率", "总小转大", "总小订"), ("直接大定占比", "总直接大定", "总大定"),
-            ("退订率", "总退订", "总小订"), ("留存大定率", "首销期留存大定", "总大定"),
-            ("留存大定到锁单率", "首销期锁单", "首销期留存大定"), ("大定到锁单率", "首销期锁单", "总大定")):
-            top, bottom, previous = r.get(numerator), r.get(denominator), r.get(output)
-            calculated = safe_div(top, bottom) if valid_quantity(top) and valid_quantity(bottom) and bottom > 0 else None
-            maintained_valid = denominator != "总小订" and valid_quantity(previous) and previous <= 1
-            # Derive rates after quantity resolution, even when an old rate is nonempty.
-            # Without quantities keep only a valid independently maintained rate;
-            # never replace unknown inputs with zero or swap lock-rate denominators.
-            r[output] = calculated if calculated is not None else previous if maintained_valid else None
-        fields = ("总小订", "总小转大", "小订转化率", "总大定", "总直接大定", "直接大定占比", "总退订", "退订率", "首销期留存大定", "留存大定率", "首销期锁单", "大定到锁单率")
-        r["字段完整度"] = sum(r.get(k) is not None for k in fields)/len(fields)
         window = slice(None, terminal_index + 1 if terminal_index >= 0 else None)
         small_sum, direct_sum, gross_sum = (reported_total(v[window]) for v in (s, d, g))
         cancel_counts = cumulative_counts["退订数量"][window]
@@ -1129,24 +1124,47 @@ def refresh_reference_tables(book, data, emit, daily, today):
                 cancel_sum = cancel_base + cancel_sum if cancel_base is not None else None
             elif baseline or (model, prior_day) in data.get("resolved_cancel_cumulative", {}):
                 cancel_sum = cancel_base
-        derived["小转大当日数量"].append([name, small_sum, *s])
-        derived["直接大定当日数量"].append([name, direct_sum, *d])
-        derived[GROSS_DAILY_SHEET].append([name, gross_sum, *g])
-        derived[LAUNCH_CANCEL_DAILY_SHEET].append([name, cancel_sum, *c])
+        paired = [(a, b) for a, b in zip(d[window], g[window]) if a is not None and b is not None]
+        share = safe_div(sum(a for a, _ in paired), sum(b for _, b in paired))
+        sheet_totals = {
+            "小转大当日数量": small_sum, "直接大定当日数量": direct_sum, GROSS_DAILY_SHEET: gross_sum,
+            LAUNCH_CANCEL_DAILY_SHEET: cancel_sum, LAUNCH_CANCEL_SHEET: safe_div(cancel_sum, r.get("总小订")),
+            "累计小订转化率": safe_div(small_sum, r.get("总小订")), "累计直接大定占比": share,
+        }
+        # Historical completion curves need a confirmed final quantity. A sum of
+        # the reported days can be useful in the master even when days are missing.
+        progress_denominators = {"总小订": r.get("总小订")}
+        for field, key in (("小转大", "总小转大"), ("直接大定", "总直接大定"), ("大定", "总大定")):
+            final = r.get(key)
+            if final in (None, "") and terminal_index >= 0:
+                final = cumulative_counts[field][terminal_index]
+            progress_denominators[key] = final
+        denominators[model] = progress_denominators
+        r.update({SUMMARY_TOTAL_HEADERS[title]: value for title, value in sheet_totals.items()})
+        for title, days in (("小转大当日数量", s), ("直接大定当日数量", d), (GROSS_DAILY_SHEET, g), (LAUNCH_CANCEL_DAILY_SHEET, c)):
+            derived[title].append([name, sheet_totals[title], *days])
+        for field, total in (("留存大定", "首销期留存大定"), ("交车锁单", "首销期锁单")):
+            terminal = cumulative_counts[field][terminal_index] if terminal_index >= 0 else None
+            if terminal is not None and r.get(total) in (None, ""):
+                r[total] = terminal
+        for output, numerator, denominator in (("留存大定率", "首销期留存大定", "总大定"),
+            ("留存大定到锁单率", "首销期锁单", "首销期留存大定"), ("大定到锁单率", "首销期锁单", "总大定")):
+            top = r.get(numerator)
+            bottom = progress_denominators.get(denominator, r.get(denominator))
+            calculated = safe_div(top, bottom) if valid_quantity(top) and valid_quantity(bottom) else None
+            previous = r.get(output)
+            r[output] = calculated if calculated is not None else previous if valid_quantity(previous) and previous <= 1 else None
+        fields = ("总小订", "总小转大", "小订转化率", "总大定", "总直接大定", "直接大定占比", CANCEL_TOTAL, CANCEL_RATE, "首销期留存大定", "留存大定率", "首销期锁单", "大定到锁单率")
+        r["字段完整度"] = sum(r.get(k) is not None for k in fields)/len(fields)
         for title, field, denominator in (("小转大累计完成度", "小转大", "总小转大"), ("直接大定累计完成度", "直接大定", "总直接大定"),
             (GROSS_PROGRESS_SHEET, "大定", "总大定"), ("累计小订转化率", "小转大", "总小订"), (LAUNCH_CANCEL_SHEET, "退订数量", "总小订")):
-            progress = [safe_div(value, r.get(denominator)) for value in cumulative_counts[field]]
+            progress = [safe_div(value, progress_denominators[denominator]) for value in cumulative_counts[field]]
             if title == LAUNCH_CANCEL_SHEET:
                 progress = [value if start and start <= day and (not finish or day <= finish) else None
                             for day, value in zip(dates, progress)]
-            summary = []
-            if title in ("累计小订转化率", LAUNCH_CANCEL_SHEET):
-                numerator = small_sum if title == "累计小订转化率" else cancel_sum
-                summary = [safe_div(numerator, r.get(denominator))]
+            summary = [sheet_totals[title]] if title in sheet_totals else []
             derived[title].append([name, *summary, *progress])
         cg, cd = cumulative_counts["大定"], cumulative_counts["直接大定"]
-        paired = [(a, b) for a, b in zip(d[window], g[window]) if a is not None and b is not None]
-        share = safe_div(sum(a for a, _ in paired), sum(b for _, b in paired))
         derived["累计直接大定占比"].append([name, share, *[safe_div(a, b) for a, b in zip(cd, cg)]])
         derived["每日直接大定占比"].append([name, share, *[safe_div(a, b) for a, b in zip(d, g)]])
         s1, s2 = (s+[None, None])[:2]
@@ -1195,6 +1213,7 @@ def refresh_reference_tables(book, data, emit, daily, today):
          {k for k in headers if k.endswith("率") or "占比" in k or k == "字段完整度"})
     if SMALL_TOTAL_SHEET in book.sheetnames:
         del book[SMALL_TOTAL_SHEET]
+    return denominators
 
 
 def restrict_launch_reference(item, master, today):

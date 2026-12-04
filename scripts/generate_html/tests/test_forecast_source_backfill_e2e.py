@@ -93,7 +93,7 @@ class SourceBackfillEndToEndTests(TestCase):
         master = rows[0]
         for field, value in {'总小订':100, '总小转大':40, '小订转化率':.4,
                              '总直接大定':90, '总大定':130, '直接大定占比':90/130,
-                             '总退订':6, '退订率':.06}.items():
+                             '小订及首销期退订总数':6, '小订及首销期退订率':.06}.items():
             self.assertAlmostEqual(master[field], value, msg=field)
         metrics = table_records(book, D12_SHEET)[0]
         for field, value in {'D1小转大':10, 'D2小转大':20, 'D1直接大':40,
@@ -188,8 +188,8 @@ class SourceBackfillEndToEndTests(TestCase):
             book.save(folder/'鸿蒙智行小订退订分析.xlsx'); book.close()
         book = self.build(end='2026-10-08', as_of='2026-10-15', source_edit=source_edit, add_sources=sources)
         master = table_records(book, MASTER_SHEET)[0]
-        for field, value in {'总小转大':50, '总直接大定':100, '总退订':50,
-                             '小订转化率':.5, '直接大定占比':2/3, '退订率':.5}.items():
+        for field, value in {'总小转大':50, '总直接大定':100, '小订及首销期退订总数':50,
+                             '小订转化率':.5, '直接大定占比':2/3, '小订及首销期退订率':.5}.items():
             self.assertAlmostEqual(master[field], value, msg=field)
         days = {str(r['日期'])[:10]: r for r in table_records(book, DAILY_SHEET)}
         self.assertEqual((days['2026-10-08']['小转大'], days['2026-10-08']['直接大定']), (1, 2))
@@ -243,7 +243,7 @@ class SourceBackfillEndToEndTests(TestCase):
         row = table_records(book, '小转大当日数量')[0]
         self.assertEqual([row[f'D{i}'] for i in (1, 2, 3)], [0, 20, 10])
         self.assertEqual(table_records(book, MASTER_SHEET)[0]['总小转大'], 30)
-        self.assertEqual(table_records(book, MASTER_SHEET)[0]['总退订'], 6)
+        self.assertEqual(table_records(book, MASTER_SHEET)[0]['小订及首销期退订总数'], 6)
         daily = {str(r['日期'])[:10]: r for r in table_records(book, DAILY_SHEET)}
         self.assertEqual([daily[f'2026-09-0{i}']['退订数量'] for i in (1,2,3)], [1,2,3])
 
@@ -274,7 +274,7 @@ class SourceBackfillEndToEndTests(TestCase):
                     sheet.cell(row, 4).value = None
             book.save(path); book.close()
         book = self.build(add_sources=sources)
-        self.assertIsNone(table_records(book, MASTER_SHEET)[0]['总小转大'])
+        self.assertEqual(table_records(book, MASTER_SHEET)[0]['总小转大'], 30)
         # Exercise raw-column evidence separately: one compact final-object
         # diagnostic rather than one warning per historical day.
         raw = {'model': self.model, 'day_source': {'file': '原文件.xlsx', 'sheet': self.model+'by天'},
@@ -421,7 +421,7 @@ class SourceBackfillEndToEndTests(TestCase):
         book = self.build(add_sources=add_sources)
         rows = table_records(book, '小转大当日数量')[0]
         self.assertEqual([rows[f'D{i}'] for i in (1, 2, 3)], [None, 0, None])
-        self.assertIsNone(table_records(book, MASTER_SHEET)[0]['总小转大'])
+        self.assertEqual(table_records(book, MASTER_SHEET)[0]['总小转大'], 0)
 
     def test_retention_audit_detects_dropped_source_and_corrupted_related_cells(self):
         book = self.build()

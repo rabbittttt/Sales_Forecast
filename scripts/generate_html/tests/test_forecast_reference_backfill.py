@@ -76,8 +76,8 @@ class ForecastReferenceBackfillTests(TestCase):
                           cancel=[{'date': f'2026-01-0{i+3}', 'daily_cancel': n, 'cancel': c}
                                   for i, (n, c) in enumerate(((1, 1), (1, 2), (3, 5)))])
         row = self.record(book)
-        self.assertEqual((row['总小订'], row['总小转大'], row['总直接大定'], row['总退订']), (20, 10, 30, 5))
-        self.assertEqual((row['小订转化率'], row['直接大定占比'], row['退订率']), (.5, .75, .25))
+        self.assertEqual((row['总小订'], row['总小转大'], row['总直接大定'], row['小订及首销期退订总数']), (20, 10, 30, 5))
+        self.assertEqual((row['小订转化率'], row['直接大定占比'], row['小订及首销期退订率']), (.5, .75, .25))
         self.assertEqual(self.record(book, '累计小订转化率')['D1'], .1)
         self.assertEqual(self.record(book, '累计退订率')['D3'], .25)
         self.assertEqual(self.record(book, D12_SHEET)['D1退订率'], .05)
@@ -106,21 +106,39 @@ class ForecastReferenceBackfillTests(TestCase):
         for field, expected in (('留存大定率', 10200/11313),
                                 ('留存大定到锁单率', 9868/10200), ('大定到锁单率', 9868/11313)):
             self.assertAlmostEqual(row[field], expected)
-        self.assertIsNone(row['总小转大'])
-        self.assertIsNone(row['总直接大定'])
+        self.assertEqual((row['总小转大'], row['总直接大定']), (7298, 3637))
+        self.assertAlmostEqual(row['直接大定占比'], 3637 / 10935)
         item = _history_item(row, True)
         self.assertAlmostEqual(item['net_rate'], 10200/11313)
         self.assertAlmostEqual(item['lock_rate'], 9868/11313)
 
+    def test_master_and_detail_share_totals_for_partial_zero_and_unpaired_days(self):
+        book = self.build(daily=[
+            dict(date='2026-01-03', small_to_big=0),
+            dict(date='2026-01-04', direct=2),
+            dict(date='2026-01-05', gross=10),
+        ], maintained={'总小转大': 40, '总直接大定': 99, '直接大定占比': .9, '总退订': 8, '退订率': .4})
+        master = self.record(book)
+        sources = {'总小订': '小订当日数量', '总小转大': '小转大当日数量', '总直接大定': '直接大定当日数量',
+                   '总大定': '大定当日数量', '小订转化率': '累计小订转化率', '直接大定占比': '累计直接大定占比',
+                   '小订及首销期退订总数': '首销期退订当日数量', '小订及首销期退订率': '首销期累计退订率'}
+        for column, sheet in sources.items():
+            self.assertEqual(master[column], self.record(book, sheet)[column], column)
+        self.assertEqual([master[column] for column in sources], [20, 0, 2, 10, 0, None, None, None])
+        for old, sheet in [('总退订', MASTER_SHEET), ('退订率', MASTER_SHEET),
+                           ('累计小订退订数（含首销前）', '首销期退订当日数量'),
+                           ('累计小订退订率（含首销前）', '首销期累计退订率')]:
+            self.assertNotIn(old, [cell.value for cell in book[sheet][1]])
+
     def test_all_derived_rates_follow_final_quantities_not_stale_maintained_ratios(self):
-        expected = {'小订转化率': .5, '直接大定占比': .75, '退订率': .25,
+        expected = {'小订转化率': .5, '直接大定占比': .75, '小订及首销期退订率': .25,
                     '留存大定率': .9, '留存大定到锁单率': 32/36, '大定到锁单率': .8}
         daily = [dict(r, net=r['gross']*.9, lock=r['gross']*.8) for r in self.quantities()]
         cancel = [dict(date=f'2026-01-0{i+3}', daily_cancel=n, cancel=c)
                   for i, (n, c) in enumerate(((1, 1), (1, 2), (3, 5)))]
         for old in (0, '#DIV/0!', .123):
             with self.subTest(old=old):
-                book = self.build(daily=daily, cancel=cancel, maintained=dict.fromkeys(expected, old))
+                book = self.build(daily=daily, cancel=cancel, maintained={**dict.fromkeys(expected, old), "退订率": old})
                 row = self.record(book)
                 for field, value in expected.items():
                     self.assertAlmostEqual(row[field], value, msg=field)
@@ -138,8 +156,8 @@ class ForecastReferenceBackfillTests(TestCase):
                 row = self.record(book)
                 expected = value if type(value) in (int, float) and 0 <= value <= 1 else None
                 for field in fields:
-                    if field in ('小订转化率', '退订率'):
-                        self.assertIsNone(row[field], field)
+                    if field in ('小订转化率', '直接大定占比', '退订率'):
+                        self.assertIsNone(row['小订及首销期退订率' if field == '退订率' else field], field)
                     else:
                         self.assertEqual(row[field], expected, field)
 
@@ -172,7 +190,7 @@ class ForecastReferenceBackfillTests(TestCase):
             '总大定': 100, '首销期留存大定': 80, '首销期锁单': 60,
             '留存大定率': 0, '留存大定到锁单率': 0, '大定到锁单率': 0})
         row = self.record(book)
-        self.assertEqual((row['总大定'], row['首销期留存大定'], row['首销期锁单']), (100, 80, 60))
+        self.assertEqual((row['总大定'], row['首销期留存大定'], row['首销期锁单']), (40, 80, 60))
         self.assertEqual((row['留存大定率'], row['留存大定到锁单率'], row['大定到锁单率']), (.8, .75, .6))
 
     def test_partial_history_fills_each_field_from_real_launch_days(self):
@@ -197,7 +215,7 @@ class ForecastReferenceBackfillTests(TestCase):
 
     def test_cumulative_across_a_gap_fills_progress_not_invented_daily_values(self):
         book = self.build(cumulative=[self.anchors()[0], self.anchors()[2]])
-        self.assertEqual(self.record(book)['总小转大'], 10)
+        self.assertEqual(self.record(book)['总小转大'], 2)
         curve = self.record(book, '小转大累计完成度')
         self.assertEqual((curve['D1'], curve['D2'], curve['D3']), (.2, None, 1))
         daily = self.record(book, '小转大当日数量')
@@ -264,22 +282,23 @@ class ForecastReferenceBackfillTests(TestCase):
 
     def test_mismatched_cancel_dates_do_not_fill_historical_terminal(self):
         book = self.build(daily=self.quantities(), cancel=[{'date': '2026-02-03', 'cancel': 6, 'daily_cancel': 6}])
-        self.assertIsNone(self.record(book)['总退订'])
-        self.assertIsNone(self.record(book)['退订率'])
+        self.assertIsNone(self.record(book)['小订及首销期退订总数'])
+        self.assertIsNone(self.record(book)['小订及首销期退订率'])
 
     def test_no_borrowing_cumulative_after_stage_end(self):
         book = self.build(cumulative=[self.anchors()[0], dict(date='2026-01-06', small_to_big=10)])
-        self.assertIsNone(self.record(book)['总小转大'])
+        self.assertEqual(self.record(book)['总小转大'], 2)
 
     def test_history_conflict_does_not_let_lower_priority_cumulative_set_terminal(self):
         book = self.build(cumulative=[self.anchors()[0], self.anchors()[2]],
                           history={'小转大当日数量': {'测试车': [0, None, None]}})
         self.assertEqual(self.record(book, '小转大当日数量')['D1'], 0)
-        self.assertIsNone(self.record(book)['总小转大'])
+        self.assertEqual(self.record(book)['总小转大'], 0)
 
-    def test_maintained_terminal_is_preserved_if_daily_incomplete(self):
+    def test_maintained_terminal_only_feeds_completion_when_daily_missing(self):
         book = self.build(cumulative=[self.anchors()[2]], maintained={'总小转大': 12})
-        self.assertEqual(self.record(book)['总小转大'], 12)
+        self.assertIsNone(self.record(book)['总小转大'])
+        self.assertAlmostEqual(self.record(book, '小转大累计完成度')['D3'], 10 / 12)
 
     def test_cancel_cumulative_keeps_prelaunch_baseline_and_recovers_after_gap(self):
         book = self.build(daily=self.quantities(), cancel=[
@@ -287,7 +306,7 @@ class ForecastReferenceBackfillTests(TestCase):
             {'date': '2026-01-03', 'cancel': 3, 'daily_cancel': 1},
             {'date': '2026-01-04', 'cancel': None, 'daily_cancel': 1},
             {'date': '2026-01-05', 'cancel': None, 'daily_cancel': 1}])
-        self.assertEqual(self.record(book)['总退订'], 5)
+        self.assertEqual(self.record(book)['小订及首销期退订总数'], 5)
         self.assertEqual(self.record(book, '累计退订率')['D2'], .2)
         self.assertEqual(self.record(book, '累计退订率')['D3'], .25)
 

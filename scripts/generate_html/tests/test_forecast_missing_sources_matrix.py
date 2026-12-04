@@ -162,15 +162,19 @@ class MissingSourceMatrixTests(TestCase):
         master = table_records(book, MASTER_SHEET)[0]
         self.assertEqual(master['总小订'], small_total)
         for field, total in (('大定', '总大定'), ('小转大', '总小转大'), ('直接大定', '总直接大定'),
-                             ('留存大定', '首销期留存大定'), ('交车锁单', '首销期锁单'), ('退订数量', '总退订')):
+                             ('留存大定', '首销期留存大定'), ('交车锁单', '首销期锁单'), ('退订数量', '小订及首销期退订总数')):
             values = [r[field] for r in expected_days]
-            value = sum(values) if all(v is not None for v in values) else None
+            known = [v for v in values if v is not None]
+            value = sum(known) if known and (len(known) == len(values) or field not in ("留存大定", "交车锁单")) else None
             self.assertEqual(master.get(total), value, (total, present, updated))
         for field, numerator, denominator in (('小订转化率', '总小转大', '总小订'),
-                ('直接大定占比', '总直接大定', '总大定'), ('退订率', '总退订', '总小订')):
+                ('小订及首销期退订率', '小订及首销期退订总数', '总小订')):
             a, b = master.get(numerator), master.get(denominator)
             wanted = a/b if a is not None and b else None
             self.assertEqual(master.get(field), wanted, (field, present, stamp))
+        pairs = [(r['直接大定'], r['大定']) for r in expected_days if r['直接大定'] is not None and r['大定'] is not None]
+        gross = sum(b for _, b in pairs)
+        self.assertEqual(master['直接大定占比'], sum(a for a, _ in pairs) / gross if gross else None)
         for field, denominator, curve in (('小转大', '总小转大', '小转大累计完成度'),
                 ('直接大定', '总直接大定', '直接大定累计完成度'), ('大定', '总大定', '累计大定完成度'),
                 ('小转大', '总小订', '累计小订转化率'), ('退订数量', '总小订', '累计退订率')):
@@ -179,6 +183,8 @@ class MissingSourceMatrixTests(TestCase):
             for i, values in enumerate(expected_days, 1):
                 running = running+values[field] if running is not None and values[field] is not None else None
                 den = master.get(denominator)
+                if denominator != '总小订' and any(r[field] is None for r in expected_days):
+                    den = None
                 wanted = running/den if running is not None and den else None
                 if wanted is None:
                     self.assertIsNone(row.get(f'D{i}'), (curve, i, present))

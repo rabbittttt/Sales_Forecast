@@ -47,7 +47,7 @@ class LaunchQuantityReferenceMergeTests(TestCase):
                     self.assertAlmostEqual(actual, value)
         self.assertEqual(self.values(book, '每日直接大定占比'), [.6, .6, None])
         master = table_records(book, MASTER_SHEET)[0]
-        self.assertEqual((master['总大定'], master['总退订']), (30, 9))
+        self.assertEqual((master['总大定'], master['小订及首销期退订总数']), (30, 9))
         metrics = table_records(book, D12_SHEET)[0]
         self.assertEqual((metrics['D1退订'], metrics['D2退订'], metrics['D1+D2退订率']), (2, 4, .3))
         self.assertEqual((metrics['D1退订率'], metrics['D2退订率']), (.1, .2))
@@ -61,7 +61,7 @@ class LaunchQuantityReferenceMergeTests(TestCase):
                                   {'date': '2026-01-05', 'cancel': 7, 'daily_cancel': 2}])
         self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET), [2, None, 3])
         self.assertEqual(self.values(book, '累计退订率'), [.1, None, .35])
-        self.assertEqual(table_records(book, MASTER_SHEET)[0]['总退订'], 7)
+        self.assertEqual(table_records(book, MASTER_SHEET)[0]['小订及首销期退订总数'], 7)
 
     def test_g9_cumulative_baseline_continues_with_history_after_source_d1(self):
         book = self.build(configured_orders=(16000, 8088),
@@ -70,7 +70,7 @@ class LaunchQuantityReferenceMergeTests(TestCase):
                     {'date': '2026-01-03', 'cancel': 3620, 'daily_cancel': 974}])
         self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET), [974, 10, 0])
         self.assertEqual(self.values(book, '累计退订率'), [3620/24088, 3630/24088, 3630/24088])
-        self.assertEqual(table_records(book, MASTER_SHEET)[0]['总退订'], 3630)
+        self.assertEqual(table_records(book, MASTER_SHEET)[0]['小订及首销期退订总数'], 3630)
         first = next(r for r in table_records(book, DAILY_SHEET) if r['日期'].date() == date(2026, 1, 3))
         self.assertEqual(first['退订数量'], 974)
         self.assertEqual(table_records(book, D12_SHEET)[0]['D1退订'], 974)
@@ -170,7 +170,7 @@ class LaunchQuantityReferenceMergeTests(TestCase):
         self.assertEqual(self.values(book, '大定当日数量'), [50, 50, 30])
         for actual, expected in zip(self.values(book, '大定累计完成度'), [50/130, 100/130, 1]):
             self.assertAlmostEqual(actual, expected)
-        self.assertEqual(table_records(book, MASTER_SHEET)[0]['总退订'], 9)
+        self.assertEqual(table_records(book, MASTER_SHEET)[0]['小订及首销期退订总数'], 9)
 
     def test_missing_history_uses_real_source_zero_and_invalid_history_falls_back(self):
         book = self.build(history={LAUNCH_CANCEL_DAILY_SHEET: {'测试车': [None, -1, float('nan')]}},

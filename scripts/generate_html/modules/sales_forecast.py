@@ -21,7 +21,7 @@ from core.data_paths import forecast_summary_path, forecast_reference_directory,
 from core.model_identity import model_key, model_alias_keys, aggregate_generation_name, usable_attribute, stage_records, stage_name, parent_generation, stage_label, resolve_stage_identity, generation_records, has_reservation, FORECAST_SOURCE_PATH
 from core.excel import cell_source_text, join_source_texts, covered_date_source_text, _source_date_ranges, display_period, grain_from_sheet, is_aggregate_generation, parse_metric_sheet, sheet_subject, subject_type, compact_diagnostic_ranges
 from core.models import Dashboard, SourceRef, Subject
-from core.forecast_summary import ACTIVE_SUMMARY, SUMMARY_NAME, D12_SHEET, LEGACY_D12_SHEET, LAUNCH_CANCEL_SHEET, input_path, open_input, summary_scope, table_records
+from core.forecast_summary import ACTIVE_SUMMARY, CANCEL_RATE, CANCEL_TOTAL, SUMMARY_NAME, D12_SHEET, LEGACY_D12_SHEET, LAUNCH_CANCEL_SHEET, input_path, open_input, summary_scope, table_records
 
 
 LOGGER = logging.getLogger(__name__)
@@ -986,8 +986,8 @@ def _history_item(record: dict[str, Any], processed: bool) -> dict[str, Any]:
         "conversion": _optional_number(record.get("小订转化率")),
         "direct": int(_number(_first_record_value(record, direct_key, "直接大定量"))),
         "direct_share": _optional_number(record.get("直接大定占比")),
-        "cancel": int(_number(_first_record_value(record, "总退订", cancel_key, "小订后退定"))),
-        "cancel_rate": _optional_number(record.get("退订率") if record.get("退订率") not in (None, "") else record.get("小订后退定占比")),
+        "cancel": int(_number(record.get(CANCEL_TOTAL, _first_record_value(record, "总退订", cancel_key, "小订后退定")))),
+        "cancel_rate": _optional_number(record.get(CANCEL_RATE, _first_record_value(record, "退订率", "小订后退定占比"))),
         "d1_small": _optional_number(_first_record_value(record, "D1小转大", "首日小转大")),
         "d2_small": int(_number(record.get("D2小转大"))),
         "small_d2_d1": _optional_number(record.get("D2小转大/D1小转大")),
@@ -1073,15 +1073,23 @@ def _read_history() -> tuple[Path | None, list[dict[str, Any]]]:
             if "二级代际名" in headers:
                 record.update(primary_generation=record.get("代际名"), secondary_generation=record.get("二级代际名") or "", 历史传播名=stage_name(record), 订单分析代际名=stage_name(record), 传播名=stage_name(record))
             if visible:
+                record.setdefault(CANCEL_TOTAL, record.get("总退订"))
+                record.setdefault(CANCEL_RATE, record.get("退订率"))
                 if _model_key(record.get("历史传播名")) not in d12_records:
                     continue
                 record.update({"传播名": record.get("历史传播名"), "代际名": record.get("订单分析代际名"),
                                "发布日": record.get("首销开始"), "首销截止": record.get("首销结束")})
                 from core.forecast_summary import summary_quality
+                observed_days = None
+                if CANCEL_TOTAL in headers:
+                    observed_days = {
+                        key: {i for i, value in enumerate(progress_maps[key].get(record["历史传播名"], ())) if value is not None}
+                        for key in ("daily_orders", "daily_direct", "daily_small")
+                    }
                 _, consistency, issues = summary_quality(*[
                     _number(record.get(k)) for k in ("总小订", "总小转大", "小订转化率", "总大定",
-                    "总直接大定", "直接大定占比", "总退订", "退订率", "首销期留存大定",
-                    "留存大定率", "首销期锁单", "大定到锁单率")])
+                    "总直接大定", "直接大定占比", CANCEL_TOTAL, CANCEL_RATE, "首销期留存大定",
+                    "留存大定率", "首销期锁单", "大定到锁单率")], observed_days=observed_days)
                 record["口径一致性"] = consistency
                 record["质量状态"] = "需复核" if issues else "通过" if _number(record.get("字段完整度")) >= .75 and consistency >= .8 else "数据不足"
                 record["质量问题"] = "；".join(issues)
