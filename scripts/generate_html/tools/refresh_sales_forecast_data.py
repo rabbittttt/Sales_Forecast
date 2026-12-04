@@ -85,14 +85,7 @@ MUTED = "627D98"
 WHITE = "FFFFFF"
 PERCENT_FIELDS = {
     "小订转化率", "直接大定占比", "退订率", "字段完整度", "口径一致性", "留存大定率", "大定到锁单率",
-    "D1小转大/总小转大", "D2小转大/总小转大", "D1+D2小转大/总小转大", "D1直接大/总直接大",
-    "D2直接大/总直接大", "D1+D2直接大/总直接大", "D1直接大/D1大定", "D2直接大/D2大定",
-    "D1小转大/D1大定", "D2小转大/D2大定", "D1+D2小转大/D1+D2大定",
-    "D2小转大/D1小转大", "D1小转大/D1+D2小转大",
-    "D2直接大/D1直接大", "D1直接大/D1+D2直接大",
-    "D1+D2直接大/D1+D2大定", "D1退订率", "D2退订率", "D1+D2退订率",
-    "D2退订/D1退订", "D1退订/D1+D2退订",
-}
+} | {header for header in D12_HEADERS if "/" in header or header.endswith("率")}
 
 # Reuse immutable openpyxl style objects instead of allocating and hashing a
 # new Font/Fill/Border/Alignment for every generated cell.
@@ -880,21 +873,15 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
         d12_valid, d12_issue = day_structure_quality(s12, d12, g12, "D1+D2")
         valid_s1, valid_d1, valid_g1 = (s1, d1, g1) if d1_valid else (None, None, None)
         valid_s2, valid_d2, valid_g2 = (s2, d2, g2) if d2_valid else (None, None, None)
-        valid_s12, valid_d12, valid_g12 = (s12, d12, g12) if d12_valid else (None, None, None)
+        valid_s12, valid_d12 = (s12, d12) if d12_valid else (None, None)
         structure_issues = [issue for issue in (d1_issue, d2_issue, d12_issue) if issue]
         d12_rows.append([
-            item["model"], item["generation"], item["mapping_status"], item["tier"], item["days"], item["small_to_big"], item["direct"], item["gross"], item["total_small"],
-            s1, safe_div(valid_s1, item["small_to_big"]), s2, safe_div(valid_s2, item["small_to_big"]),
-            s12, safe_div(valid_s12, item["small_to_big"]),
-            safe_div(valid_s2, valid_s1), safe_div(valid_s1, valid_s12),
-            d1, safe_div(valid_d1, item["direct"]), d2, safe_div(valid_d2, item["direct"]),
-            d12, safe_div(valid_d12, item["direct"]),
-            safe_div(valid_d2, valid_d1), safe_div(valid_d1, valid_d12),
+            item["model"], item["generation"],
+            s1, s2, safe_div(valid_s2, valid_s1), safe_div(valid_s1, valid_s12),
+            d1, d2, safe_div(valid_d2, valid_d1), safe_div(valid_d1, valid_d12),
             g1, safe_div(valid_s1, valid_g1), safe_div(valid_d1, valid_g1),
             g2, safe_div(valid_s2, valid_g2), safe_div(valid_d2, valid_g2),
-            g12, safe_div(valid_s12, valid_g12), safe_div(valid_d12, valid_g12),
-            c1, safe_div(c1, item["total_small"]), c2, safe_div(c2, item["total_small"]),
-            c12, safe_div(c12, item["total_small"]), safe_div(c2, c1), safe_div(c1, c12),
+            c1, safe_div(c1, item["total_small"]), c2, safe_div(c2, item["total_small"]), safe_div(c12, item["total_small"]),
             "通过" if d1_valid else "异常", "通过" if d2_valid else "异常", "通过" if d12_valid else "异常", "；".join(structure_issues),
         ])
     write_rows(workbook, D12_SHEET, d12_headers, d12_rows, "D1D2Metrics", PERCENT_FIELDS)

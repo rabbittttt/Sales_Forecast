@@ -97,7 +97,7 @@ class SourceBackfillEndToEndTests(TestCase):
             self.assertAlmostEqual(master[field], value, msg=field)
         metrics = table_records(book, D12_SHEET)[0]
         for field, value in {'D1小转大':10, 'D2小转大':20, 'D1直接大':40,
-                             'D2直接大':30, 'D1小转大/总小转大':.25,
+                             'D2直接大':30, 'D2小转大/D1小转大':2,
                              'D1退订率':.01, 'D2退订率':.02}.items():
             self.assertAlmostEqual(metrics[field], value, msg=field)
         for sheet, values in (('小转大累计完成度', [.25, .75, 1]),
@@ -299,6 +299,21 @@ class SourceBackfillEndToEndTests(TestCase):
             _, history = _read_history()
             profiles, windows, small, steady = read_public_forecast(book, history, today=today)
         return history, profiles, windows, small, steady
+
+    def test_old_d12_columns_cannot_override_master_fields(self):
+        book = self.build()
+        metrics = book[D12_SHEET]
+        headers = [cell.value for cell in metrics[1]]
+        fields = {'产品档位': 'tier', '首销天数': 'days', '总小订': 'small',
+                  '总小转大': 'small_to_big', '总直接大定': 'direct', '总大定': 'gross'}
+        master = table_records(book, MASTER_SHEET)[0]
+        self.assertTrue(fields.keys().isdisjoint(headers))
+        for column, label in enumerate(fields, len(headers) + 1):
+            metrics.cell(1, column, label)
+            metrics.cell(2, column, 999)
+        history, *_ = self.web_inputs(book, date(2026, 9, 5))
+        for label, key in fields.items():
+            self.assertEqual(history[0][key], master[label], label)
 
     def test_saved_facts_and_web_eligibility_across_every_stage(self):
         for stamp, phase, completed in [

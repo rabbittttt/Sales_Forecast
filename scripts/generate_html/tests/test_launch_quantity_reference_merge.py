@@ -49,7 +49,7 @@ class LaunchQuantityReferenceMergeTests(TestCase):
         master = table_records(book, MASTER_SHEET)[0]
         self.assertEqual((master['总大定'], master['总退订']), (30, 9))
         metrics = table_records(book, D12_SHEET)[0]
-        self.assertEqual((metrics['D1退订'], metrics['D2退订'], metrics['D1+D2退订']), (2, 4, 6))
+        self.assertEqual((metrics['D1退订'], metrics['D2退订'], metrics['D1+D2退订率']), (2, 4, .3))
         self.assertEqual((metrics['D1退订率'], metrics['D2退订率']), (.1, .2))
         rows = {row['日期'].date(): row for row in table_records(book, DAILY_SHEET)}
         self.assertIn('小订及首销数据整理.xlsx', rows[date(2026, 1, 3)]['字段来源'])

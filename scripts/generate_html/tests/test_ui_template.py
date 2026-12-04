@@ -603,8 +603,9 @@ assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small
         self.assertIn("D2可观测小转大斜率", script)
         self.assertIn("D2订单来源斜率", script)
         self.assertIn("早期退订质量", script)
-        self.assertIn("D1小转大/D1大定", refresh)
-        self.assertIn("D1+D2小转大/D1+D2大定", refresh)
+        from core.forecast_summary import D12_HEADERS
+        self.assertIn("D1小转大/D1大定", D12_HEADERS)
+        self.assertIn("D1小转大/D1+D2小转大", D12_HEADERS)
         self.assertIn("未映射·暂按传播名", refresh)
         self.assertIn("不计算未知的当前车型自身完成率", module)
         self.assertIn("大定：${d1FieldSource('gross')}", script)

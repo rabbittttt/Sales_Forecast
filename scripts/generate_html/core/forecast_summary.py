@@ -93,8 +93,10 @@ def table_records(workbook, name):
     result = [dict(zip(headers, values)) for values in rows if any(value is not None for value in values)]
     total_header = SUMMARY_TOTAL_HEADERS.get(canonical)
     for row in result:
-        if total_header and total_header not in row and "汇总" in row:
-            row[total_header] = row["汇总"]
+        if total_header and total_header not in row:
+            previous = PREVIOUS_TOTAL_HEADERS.get(total_header)
+            if previous in row or "汇总" in row:
+                row[total_header] = row.get(previous, row.get("汇总"))
         if name == DAILY_SHEET:
             # A single read adapter keeps existing consumers and old workbooks
             # compatible; these aliases are never extra exported columns.
@@ -149,14 +151,21 @@ SUMMARY_TOTAL_HEADERS = {
     SMALL_DAILY_SHEET: "总小订",
     SMALL_CANCEL_DAILY_SHEET: "小订期退订总数",
     SMALL_CANCEL_SHEET: "小订期退订率",
-    "小转大当日数量": "首销期小转大总数",
-    "累计小订转化率": "首销期小订转化率",
-    "直接大定当日数量": "首销期直接大定总数",
-    "累计直接大定占比": "首销期直接大定占比",
-    "每日直接大定占比": "首销期直接大定占比",
+    "小转大当日数量": "总小转大",
+    "累计小订转化率": "小订转化率",
+    "直接大定当日数量": "总直接大定",
+    "累计直接大定占比": "直接大定占比",
+    "每日直接大定占比": "直接大定占比",
     LAUNCH_CANCEL_DAILY_SHEET: "累计小订退订数（含首销前）",
     LAUNCH_CANCEL_SHEET: "累计小订退订率（含首销前）",
-    GROSS_DAILY_SHEET: "首销期大定总数",
+    GROSS_DAILY_SHEET: "总大定",
+}
+PREVIOUS_TOTAL_HEADERS = {
+    "总小转大": "首销期小转大总数",
+    "总直接大定": "首销期直接大定总数",
+    "总大定": "首销期大定总数",
+    "小订转化率": "首销期小订转化率",
+    "直接大定占比": "首销期直接大定占比",
 }
 D12_SHEET = "首销D1D2预测指标"
 PUBLIC_SHEET_ORDER = (
@@ -171,16 +180,12 @@ LEGACY_SMALL_CURVE_SHEET = "小订参考曲线"
 SMALL_TOTAL_SHEET = "小订来源总量"
 SMALL_REFERENCE_FIELDS = ("小订总量来源", "小订参考来源", "小订参考总量有效")
 D12_HEADERS = [
-    "传播名", "代际名", "映射状态", "产品档位", "首销天数", "总小转大", "总直接大定", "总大定", "总小订",
-    "D1小转大", "D1小转大/总小转大", "D2小转大", "D2小转大/总小转大",
-    "D1+D2小转大", "D1+D2小转大/总小转大", "D2小转大/D1小转大", "D1小转大/D1+D2小转大",
-    "D1直接大", "D1直接大/总直接大", "D2直接大", "D2直接大/总直接大",
-    "D1+D2直接大", "D1+D2直接大/总直接大", "D2直接大/D1直接大", "D1直接大/D1+D2直接大",
+    "传播名", "代际名",
+    "D1小转大", "D2小转大", "D2小转大/D1小转大", "D1小转大/D1+D2小转大",
+    "D1直接大", "D2直接大", "D2直接大/D1直接大", "D1直接大/D1+D2直接大",
     "D1大定", "D1小转大/D1大定", "D1直接大/D1大定",
     "D2大定", "D2小转大/D2大定", "D2直接大/D2大定",
-    "D1+D2大定", "D1+D2小转大/D1+D2大定", "D1+D2直接大/D1+D2大定",
-    "D1退订", "D1退订率", "D2退订", "D2退订率", "D1+D2退订", "D1+D2退订率",
-    "D2退订/D1退订", "D1退订/D1+D2退订",
+    "D1退订", "D1退订率", "D2退订", "D2退订率", "D1+D2退订率",
     "D1口径状态", "D2口径状态", "D1+D2口径状态", "结构异常说明",
 ]
 
@@ -1045,7 +1050,6 @@ def refresh_reference_tables(book, data, emit, daily, today):
     headers.extend(k for k in ("首销阶段", "首销参考终值有效") if k not in headers)
     lookup = {(r["订单分析代际名"], iso_day(r["日期"])): r for r in daily}
     actuals = {p["model"]: p for p in data.get("actuals", [])}
-    mapping_status = {p["model"]: p.get("mapping_status") for p in data.get("history", [])}
     # Publish the daily-sheet denominator before calculating any rates or D1/D2 features.
     refresh_small_reference_tables(book, masters, headers, lookup, emit, today)
     small_cancel_bases = refresh_small_cancel_reference(masters, data, emit, lookup)
@@ -1167,18 +1171,18 @@ def refresh_reference_tables(book, data, emit, daily, today):
         # D1/terminal or D2/D1 ratio. A proven structure conflict still rejects it.
         # Keep computable facts even when their structure/time is unsuitable
         # for a reference. The reader applies these explicit statuses.
-        (vs1, vd1, vg1), (vs2, vd2, vg2), (vs12, vd12, vg12) = triples
         for i, day_index in enumerate((0, 1, 1)):
             if not start:
                 statuses[i] = "时间未维护"
             elif day_index < len(dates) and dates[day_index] >= today.isoformat():
                 statuses[i] = "当日未结束" if dates[day_index] == today.isoformat() else "未来日期"
-        status = mapping_status.get(name) or ("已映射" if model != name else "未映射·暂按传播名")
-        metric_rows.append([name, model, status, r.get("产品档位"), count, r.get("总小转大"), r.get("总直接大定"), r.get("总大定"), r.get("总小订"),
-            s1, safe_div(vs1, r.get("总小转大")), s2, safe_div(vs2, r.get("总小转大")), s12, safe_div(vs12, r.get("总小转大")), safe_div(vs2, vs1), safe_div(vs1, vs12),
-            d1, safe_div(vd1, r.get("总直接大定")), d2, safe_div(vd2, r.get("总直接大定")), d12, safe_div(vd12, r.get("总直接大定")), safe_div(vd2, vd1), safe_div(vd1, vd12),
-            g1, safe_div(vs1, vg1), safe_div(vd1, vg1), g2, safe_div(vs2, vg2), safe_div(vd2, vg2), g12, safe_div(vs12, vg12), safe_div(vd12, vg12),
-            c1, safe_div(c1, r.get("总小订")), c2, safe_div(c2, r.get("总小订")), c12, safe_div(c12, r.get("总小订")), safe_div(c2, c1), safe_div(c1, c12),
+        metric_rows.append([
+            name, model,
+            s1, s2, safe_div(s2, s1), safe_div(s1, s12),
+            d1, d2, safe_div(d2, d1), safe_div(d1, d12),
+            g1, safe_div(s1, g1), safe_div(d1, g1),
+            g2, safe_div(s2, g2), safe_div(d2, g2),
+            c1, safe_div(c1, r.get("总小订")), c2, safe_div(c2, r.get("总小订")), safe_div(c12, r.get("总小订")),
             *statuses, "；".join(issue for _, issue in checks if issue)])
     emit(D12_SHEET, D12_HEADERS, metric_rows, {k for k in D12_HEADERS if "/" in k or k.endswith("率")})
     day_headers = [f"D{i+1}" for i in range(max_days)]
@@ -1204,9 +1208,7 @@ def restrict_launch_reference(item, master, today):
         item[field] = list(item.get(field) or [])[:completed]
     if not ended:
         for field in ("gross", "net", "lock", "small_to_big", "direct", "cancel", "conversion",
-                      "direct_share", "cancel_rate", "net_rate", "lock_rate",
-                      "d1_small_completion", "d2_small_completion", "d12_small_completion",
-                      "d1_direct_completion", "d2_direct_completion", "d12_direct_completion"):
+                      "direct_share", "cancel_rate", "net_rate", "lock_rate"):
             item[field] = None
         for field in ("small_progress", "direct_progress", "gross_progress"):
             item[field] = []
@@ -1220,8 +1222,7 @@ def restrict_launch_reference(item, master, today):
                 if field.startswith(prefix + "_"):
                     item[field] = False if field.endswith("_valid") else None
     if completed < 2:
-        for field in ("small_d2_d1", "small_d1_d12", "direct_d2_d1", "direct_d1_d12",
-                      "cancel_d2_d1", "cancel_d1_d12"):
+        for field in ("small_d2_d1", "small_d1_d12", "direct_d2_d1", "direct_d1_d12"):
             item[field] = None
 
 

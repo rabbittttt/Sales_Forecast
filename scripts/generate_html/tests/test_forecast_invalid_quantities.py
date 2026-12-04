@@ -93,7 +93,7 @@ class ForecastInvalidQuantitiesTests(TestCase):
                 self.assertEqual(master['小订转化率'], .4)
                 curve = self.row(book, '小转大累计完成度')
                 self.assertEqual([curve[f'D{i}'] for i in (1, 2, 3)], [.25, .75, 1])
-                self.assertEqual(self.row(book, D12_SHEET)['D1小转大/总小转大'], .25)
+                self.assertEqual(self.row(book, D12_SHEET)['D1小转大'], 10)
 
     def test_all_invalid_totals_allow_available_real_quantities_to_fill(self):
         for value in ('待更新', True):
@@ -150,7 +150,8 @@ class ForecastInvalidQuantitiesTests(TestCase):
                 for field in self.rate_fields:
                     self.assertEqual(master[field], expected, field)
                 for field in ('总小订', '总小转大', '总直接大定', '总大定'):
-                    self.assertIsNone(self.row(book, D12_SHEET)[field], field)
+                    self.assertNotIn(field, self.row(book, D12_SHEET))
+                    self.assertIsNone(master[field], field)
                 self.assertIsNone(self.row(book, '小转大累计完成度')['D1'])
 
     def test_rate_validation_does_not_turn_invalid_independent_rate_into_zero(self):

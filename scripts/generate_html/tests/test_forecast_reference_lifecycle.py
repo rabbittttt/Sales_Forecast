@@ -32,8 +32,8 @@ class SummaryLifecycleTests(TestCase):
             row = table_records(book, title)[0]
             self.assertEqual([row[f'D{i}'] for i in range(1, 4)], expected)
         metric = table_records(book, D12_SHEET)[0]
-        self.assertEqual((metric['D1小转大'], metric['D2小转大'], metric['D1+D2小转大']), (10, 8, 18))
-        self.assertIsNone(metric['D1小转大/总小转大'])
+        self.assertEqual((metric['D1小转大'], metric['D2小转大']), (10, 8))
+        self.assertNotIn('D1小转大/总小转大', metric)
         self.assertEqual(read_public_forecast(book, [], today=date(2026, 1, 5))[2][0]['daily_orders'], [20, 0, 12, 9])
         book.close()
 
@@ -86,7 +86,7 @@ class SummaryLifecycleTests(TestCase):
         self.assertEqual(row['D2小转大'], 8)
         self.assertEqual(row['D2口径状态'], '当日未结束')
         self.assertFalse(_history_item(row, True)['d2_valid'])
-        self.assertIsNone(row['D1小转大/总小转大'])
+        self.assertNotIn('D1小转大/总小转大', row)
         book.close()
 
     def test_rename_preserves_numeric_progress_percent_format(self):
@@ -104,14 +104,14 @@ class SummaryLifecycleTests(TestCase):
             '小订当日数量': '总小订',
             '小订期退订当日数量': '小订期退订总数',
             '小订期累计退订率': '小订期退订率',
-            '小转大当日数量': '首销期小转大总数',
-            '累计小订转化率': '首销期小订转化率',
-            '直接大定当日数量': '首销期直接大定总数',
-            '累计直接大定占比': '首销期直接大定占比',
-            '每日直接大定占比': '首销期直接大定占比',
+            '小转大当日数量': '总小转大',
+            '累计小订转化率': '小订转化率',
+            '直接大定当日数量': '总直接大定',
+            '累计直接大定占比': '直接大定占比',
+            '每日直接大定占比': '直接大定占比',
             '首销期退订当日数量': '累计小订退订数（含首销前）',
             '首销期累计退订率': '累计小订退订率（含首销前）',
-            '大定当日数量': '首销期大定总数',
+            '大定当日数量': '总大定',
         }.items():
             with self.subTest(title=title):
                 headers = [c.value for c in book[title][1]]

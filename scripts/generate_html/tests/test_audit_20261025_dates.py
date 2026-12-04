@@ -143,7 +143,7 @@ class ActualLaunchShapeCalendarTests(TestCase):
         self.assertEqual([(r["date"], r["gross"]) for r in profiles[0]["days"]],
                          [("2026-09-02", 50), ("2026-09-03", 60)])
         gross_row, = table_records(book, GROSS_DAILY_SHEET)
-        self.assertEqual(gross_row["首销期大定总数"], 110)
+        self.assertEqual(gross_row["总大定"], 110)
         self.assertEqual([gross_row[day] for day in ("D1", "D2", "D3")],
                          [None, 50, 60])
 

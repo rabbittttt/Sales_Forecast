@@ -91,8 +91,8 @@ class ForecastReferenceBackfillTests(TestCase):
                 summary = self.record(book, '小订当日数量')
                 self.assertEqual((summary['D1'], summary['D2'], summary['总小订']), (*resolved, total))
                 self.assertEqual(self.record(book)['总小订'], total)
-                self.assertEqual(self.record(book, D12_SHEET)['总小订'], total)
-                self.assertEqual(self.record(book, '累计小订转化率')['首销期小订转化率'],
+                self.assertNotIn('总小订', self.record(book, D12_SHEET))
+                self.assertEqual(self.record(book, '累计小订转化率')['小订转化率'],
                                  10 / total if total else None)
 
     def test_g9_available_totals_recalculate_rates_despite_missing_final_breakdown(self):
@@ -202,20 +202,20 @@ class ForecastReferenceBackfillTests(TestCase):
         self.assertEqual((curve['D1'], curve['D2'], curve['D3']), (.2, None, 1))
         daily = self.record(book, '小转大当日数量')
         self.assertEqual((daily['D1'], daily['D2'], daily['D3']), (2, None, None))
-        self.assertIsNone(self.record(book, D12_SHEET)['D1+D2小转大'])
+        self.assertIsNone(self.record(book, D12_SHEET)['D1小转大/D1+D2小转大'])
 
     def test_ongoing_stage_saves_observed_snapshot_but_excludes_terminal_reference(self):
         book = self.build(cumulative=self.anchors(), as_of=date(2026, 1, 5))
         self.assertEqual(self.record(book)['总小转大'], 10)
         self.assertEqual(self.record(book)['小订转化率'], .5)
         self.assertEqual(self.record(book, D12_SHEET)['D2小转大'], 3)
-        self.assertEqual(self.record(book, D12_SHEET)['D1小转大/总小转大'], .2)
+        self.assertEqual(self.record(book, '小转大累计完成度')['D1'], .2)
         self.assertEqual(self.record(book, '累计小订转化率')['D2'], .25)
         self.assertEqual(self.record(book, '累计小订转化率')['D3'], .5)
         item = _history_item(self.record(book, D12_SHEET), True)
         restrict_launch_reference(item, self.record(book), date(2026, 1, 5))
         self.assertIsNone(item['small_to_big'])
-        self.assertIsNone(item['d1_small_completion'])
+        self.assertIsNone(item['gross'])
         self.assertEqual(item['small_d2_d1'], 1.5)
 
     def test_wrong_campaign_cumulative_is_not_borrowed(self):
@@ -227,25 +227,25 @@ class ForecastReferenceBackfillTests(TestCase):
         book = self.build(cumulative=[{k: v for k, v in r.items() if k in ('date', 'small_to_big')}
                                      for r in self.anchors()])
         metric = self.record(book, D12_SHEET)
-        self.assertEqual(metric['D1小转大/总小转大'], .2)
+        self.assertEqual(self.record(book, '小转大累计完成度')['D1'], .2)
         self.assertEqual(metric['D2小转大/D1小转大'], 1.5)
         self.assertIsNone(metric['D1直接大/D1大定'])
         self.assertEqual(metric['D1口径状态'], '部分字段有效')
         item = _history_item(metric, True)
         self.assertTrue(item['d1_valid'])
-        self.assertEqual(item['d1_small_completion'], .2)
+        self.assertEqual(item['d1_small'], 2)
         self.assertEqual(item['small_d2_d1'], 1.5)
-        for field in ('d1_small_share', 'd1_direct_share', 'd12_small_share', 'd12_direct_share'):
+        for field in ('d1_small_share', 'd1_direct_share'):
             self.assertIsNone(item[field])
 
     def test_partial_structure_conflict_is_not_mistaken_for_partial_eligibility(self):
         book = self.build(daily=[{'date': '2026-01-03', 'small_to_big': 9, 'gross': 4}],
                           maintained={'总小转大': 10})
         metric = self.record(book, D12_SHEET)
-        self.assertEqual(metric['D1小转大/总小转大'], .9)
+        self.assertEqual(self.record(book, '小转大累计完成度')['D1'], .9)
         self.assertEqual(metric['D1口径状态'], '数据不足或异常')
         self.assertFalse(_history_item(metric, True)['d1_valid'])
-        self.assertEqual(_history_item(metric, True)['d1_small_completion'], 0)
+        self.assertEqual(_history_item(metric, True)['d1_small_share'], 0)
 
     def test_real_zero_cumulative_is_preserved_and_never_divided_by_zero(self):
         book = self.build(cumulative=[dict(date=r['date'], small_to_big=0) for r in self.anchors()])
@@ -313,5 +313,5 @@ class ForecastReferenceBackfillTests(TestCase):
         master = self.record(summary)
         self.assertEqual((master['总小转大'], master['总直接大定'], master['直接大定占比']), (10, 30, .75))
         self.assertEqual(master['首销期锁单'], 6)
-        self.assertEqual(self.record(summary, D12_SHEET)['D1小转大/总小转大'], .2)
+        self.assertEqual(self.record(summary, '小转大累计完成度')['D1'], .2)
         self.assertEqual(self.record(summary, '直接大定累计完成度')['D3'], 1)
