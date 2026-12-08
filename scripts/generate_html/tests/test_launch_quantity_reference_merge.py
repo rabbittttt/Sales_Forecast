@@ -37,20 +37,20 @@ class LaunchQuantityReferenceMergeTests(TestCase):
                     {'date': '2026-01-04', 'cancel': 12, 'daily_cancel': 4},
                     {'date': '2026-01-05', 'cancel': 14, 'daily_cancel': 2}])
         self.assertEqual(self.values(book, '大定当日数量'), [10, 20, 0])
-        self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET), [2, 4, 0])
+        self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET), [5, 4, 0])
         for sheet, expected in (
             ('小转大累计完成度', [1/3, 1, 1]), ('直接大定累计完成度', [1/3, 1, 1]),
             ('大定累计完成度', [1/3, 1, 1]), ('累计小订转化率', [.2, .6, .6]),
-            ('累计退订率', [.25, .45, .45]), ('累计直接大定占比', [.6, .6, .6])):
+            ('累计退订率', [.4, .6, .6]), ('累计直接大定占比', [.6, .6, .6])):
             with self.subTest(sheet=sheet):
                 for actual, value in zip(self.values(book, sheet), expected):
                     self.assertAlmostEqual(actual, value)
         self.assertEqual(self.values(book, '每日直接大定占比'), [.6, .6, None])
         master = table_records(book, MASTER_SHEET)[0]
-        self.assertEqual((master['总大定'], master['小订及首销期退订总数']), (30, 9))
+        self.assertEqual((master['总大定'], master['小订及首销期退订总数']), (30, 12))
         metrics = table_records(book, D12_SHEET)[0]
-        self.assertEqual((metrics['D1退订'], metrics['D2退订'], metrics['D1+D2退订率']), (2, 4, .3))
-        self.assertEqual((metrics['D1退订率'], metrics['D2退订率']), (.1, .2))
+        self.assertEqual((metrics['D1退订'], metrics['D2退订'], metrics['D1+D2退订率']), (5, 4, .45))
+        self.assertEqual((metrics['D1退订率'], metrics['D2退订率']), (.25, .2))
         rows = {row['日期'].date(): row for row in table_records(book, DAILY_SHEET)}
         self.assertIn('小订及首销数据整理.xlsx', rows[date(2026, 1, 3)]['字段来源'])
         self.assertIn('小订退订分析.xlsx', rows[date(2026, 1, 4)]['字段来源'])
@@ -59,7 +59,7 @@ class LaunchQuantityReferenceMergeTests(TestCase):
         book = self.build(history={LAUNCH_CANCEL_DAILY_SHEET: {'测试车': [2, None, 3]}},
                           cancel=[{'date': '2026-01-03', 'cancel': 2},
                                   {'date': '2026-01-05', 'cancel': 7, 'daily_cancel': 2}])
-        self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET), [2, None, 3])
+        self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET), [None, None, 3])
         self.assertEqual(self.values(book, '累计退订率'), [.1, None, .35])
         self.assertEqual(table_records(book, MASTER_SHEET)[0]['小订及首销期退订总数'], 7)
 
@@ -83,15 +83,15 @@ class LaunchQuantityReferenceMergeTests(TestCase):
         book = self.build(configured_orders=(60, 40),
             history={LAUNCH_CANCEL_DAILY_SHEET: {'测试车': [2, 3, 0]}},
             cancel=[{'date': '2026-01-03', 'cancel': 25, 'daily_cancel': 5}])
-        self.assertEqual(self.values(book, '累计退订率'), [.22, .25, .25])
-        self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET), [2, 3, 0])
+        self.assertEqual(self.values(book, '累计退订率'), [.25, .28, .28])
+        self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET), [5, 3, 0])
 
-    def test_cumulative_d1_seed_does_not_replace_true_daily_d1_in_facts_or_scoring(self):
+    def test_first_cumulative_without_prior_day_cannot_supply_daily_d1(self):
         book = self.build(configured_orders=(60, 40), history={LAUNCH_CANCEL_DAILY_SHEET: {'测试车': [32, None, None]}},
                           cancel=[{'date': '2026-01-03', 'cancel': 38}])
-        self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET), [32, None, None])
+        self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET), [None, None, None])
         self.assertEqual(self.values(book, '累计退订率'), [.38, None, None])
-        self.assertEqual(table_records(book, D12_SHEET)[0]['D1退订'], 32)
+        self.assertIsNone(table_records(book, D12_SHEET)[0]['D1退订'])
 
     def test_zero_d1_daily_with_prelaunch_baseline_keeps_both_meanings(self):
         book = self.build(history={LAUNCH_CANCEL_DAILY_SHEET: {'测试车': [0, 2, 0]}},
@@ -140,7 +140,7 @@ class LaunchQuantityReferenceMergeTests(TestCase):
     def test_legacy_cancel_quantity_name_is_read_but_not_exported(self):
         legacy = self.build(history={'退订当日数量': {'测试车': [2, 0, 3]}})
         current = self.build(history={LAUNCH_CANCEL_DAILY_SHEET: {'测试车': [2, 0, 3]}})
-        self.assertEqual(self.values(legacy, LAUNCH_CANCEL_DAILY_SHEET), [2, 0, 3])
+        self.assertEqual(self.values(legacy, LAUNCH_CANCEL_DAILY_SHEET), [None, 0, 3])
         self.assertEqual(self.values(legacy, LAUNCH_CANCEL_DAILY_SHEET),
                          self.values(current, LAUNCH_CANCEL_DAILY_SHEET))
         self.assertNotIn('退订当日数量', legacy.sheetnames)
@@ -165,12 +165,12 @@ class LaunchQuantityReferenceMergeTests(TestCase):
     def test_real_source_workbooks_history_cancellation_survives_final_refresh(self):
         book = source_fixtures.SourceBackfillEndToEndTests.build(
             self, source_quantities={'退订进度': [7, None, 0]})
-        self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET), [7, 2, 0])
-        self.assertEqual(self.values(book, '累计退订率'), [.07, .09, .09])
+        self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET), [1, 2, 0])
+        self.assertEqual(self.values(book, '累计退订率'), [.01, .03, .03])
         self.assertEqual(self.values(book, '大定当日数量'), [50, 50, 30])
         for actual, expected in zip(self.values(book, '大定累计完成度'), [50/130, 100/130, 1]):
             self.assertAlmostEqual(actual, expected)
-        self.assertEqual(table_records(book, MASTER_SHEET)[0]['小订及首销期退订总数'], 9)
+        self.assertEqual(table_records(book, MASTER_SHEET)[0]['小订及首销期退订总数'], 3)
 
     def test_missing_history_uses_real_source_zero_and_invalid_history_falls_back(self):
         book = self.build(history={LAUNCH_CANCEL_DAILY_SHEET: {'测试车': [None, -1, float('nan')]}},

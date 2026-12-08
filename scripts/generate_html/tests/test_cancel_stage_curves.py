@@ -64,12 +64,12 @@ class CancelStageCurvesTests(TestCase):
     def test_new_names_and_independent_stage_d1_preserve_primary_zero(self):
         book = self.build()
         self.assertEqual(self.values(book, SMALL_CANCEL_SHEET), [.02, .02])
-        self.assertEqual(self.values(book, LAUNCH_CANCEL_SHEET, 3), [.09, .11, .11])
+        self.assertEqual(self.values(book, LAUNCH_CANCEL_SHEET, 3), [.03, .05, .05])
         self.assertNotIn('累计退订率', book.sheetnames)
         self.assertIn(SMALL_CANCEL_DAILY_SHEET, book.sheetnames)
         self.assertEqual(book.sheetnames[book.sheetnames.index('小订累计完成度')+1], SMALL_CANCEL_DAILY_SHEET)
         self.assertEqual(self.values(book, SMALL_CANCEL_DAILY_SHEET), [2, 0])
-        self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET, 3), [7, 2, 0])
+        self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET, 3), [1, 2, 0])
         self.assertNotIn('退订当日数量', book.sheetnames)
         for name in (SMALL_CANCEL_DAILY_SHEET, LAUNCH_CANCEL_DAILY_SHEET):
             headers = [c.value for c in book[name][1]]
@@ -79,7 +79,7 @@ class CancelStageCurvesTests(TestCase):
         self.assertEqual(rows[date(2026, 8, 30)]['退订数量'], 2)
         self.assertEqual(rows[date(2026, 8, 31)]['退订数量'], 0)
         self.assertIn('小订期退订进度', rows[date(2026, 8, 31)]['字段来源'])
-        self.assertEqual(table_records(book, D12_SHEET)[0]['D1退订'], 7)
+        self.assertEqual(table_records(book, D12_SHEET)[0]['D1退订'], 1)
         for name in (SMALL_CANCEL_SHEET, LAUNCH_CANCEL_SHEET):
             headers = [c.value for c in book[name][1]]
             self.assertIn('%', book[name].cell(2, headers.index('D1')+1).number_format)
@@ -93,7 +93,7 @@ class CancelStageCurvesTests(TestCase):
         book = self.build(small=None)
         self.assertEqual(self.values(book, SMALL_CANCEL_SHEET), [.05, .11])
         self.assertEqual(self.values(book, SMALL_CANCEL_DAILY_SHEET), [5, 6])
-        self.assertEqual(self.values(book, LAUNCH_CANCEL_SHEET, 3), [.18, .20, .20])
+        self.assertEqual(self.values(book, LAUNCH_CANCEL_SHEET, 3), [.12, .14, .14])
 
     def test_missing_launch_sheet_does_not_select_small_sheet(self):
         book = self.build(include_launch=False)
@@ -123,13 +123,13 @@ class CancelStageCurvesTests(TestCase):
         self.assertEqual(self.values(book, SMALL_CANCEL_SHEET), [.02, None])
         self.assertEqual(self.values(book, SMALL_CANCEL_DAILY_SHEET), [2, None])
 
-    def test_overlap_uses_launch_daily_value_in_both_curves_once(self):
+    def test_overlap_uses_small_final_daily_value_in_both_curves_once(self):
         book = self.build(small=(2, 3, 50), maintained={'小订结束日期': datetime(2026, 9, 1)})
-        self.assertEqual(self.values(book, SMALL_CANCEL_SHEET, 3), [.02, .05, .12])
-        self.assertEqual(self.values(book, SMALL_CANCEL_DAILY_SHEET, 3), [2, 3, 7])
-        self.assertEqual(self.values(book, LAUNCH_CANCEL_SHEET, 3), [.12, .14, .14])
-        self.assertEqual(table_records(book, LAUNCH_CANCEL_DAILY_SHEET)[0]['小订及首销期退订总数'], 14)
-        self.assertEqual(table_records(book, D12_SHEET)[0]['D1退订'], 7)
+        self.assertEqual(self.values(book, SMALL_CANCEL_SHEET, 3), [.02, .05, .55])
+        self.assertEqual(self.values(book, SMALL_CANCEL_DAILY_SHEET, 3), [2, 3, 50])
+        self.assertEqual(self.values(book, LAUNCH_CANCEL_SHEET, 3), [.55, .57, .57])
+        self.assertEqual(table_records(book, LAUNCH_CANCEL_DAILY_SHEET)[0]['小订及首销期退订总数'], 57)
+        self.assertEqual(table_records(book, D12_SHEET)[0]['D1退订'], 50)
 
     def test_missing_launch_value_uses_same_date_small_stage_value_before_report(self):
         book = self.build(small=(2, 3, 50), include_launch=False,
@@ -137,8 +137,14 @@ class CancelStageCurvesTests(TestCase):
         self.assertEqual(self.values(book, SMALL_CANCEL_SHEET, 3), [.02, .05, .55])
         self.assertEqual(table_records(book, D12_SHEET)[0]['D1退订'], 50)
 
+    def test_missing_small_end_cell_on_shared_day_stays_blank_despite_both_other_sources(self):
+        book = self.build(small=(2, 3, None), maintained={'小订结束日期': datetime(2026, 9, 1)})
+        self.assertIsNone(self.values(book, SMALL_CANCEL_DAILY_SHEET, 3)[2])
+        self.assertIsNone(self.values(book, LAUNCH_CANCEL_DAILY_SHEET)[0])
+        self.assertIsNone(table_records(book, D12_SHEET)[0]['D1退订'])
+
     def test_explicit_zero_wins_on_shared_day_in_all_three_tables(self):
-        book = self.build(small=(2, 3, 50), launch=(0, 2, 0),
+        book = self.build(small=(2, 3, 0), launch=(50, 2, 0),
                           maintained={'小订结束日期': datetime(2026, 9, 1)})
         day = next(r for r in table_records(book, DAILY_SHEET) if r['日期'].date() == date(2026, 9, 1))
         self.assertEqual(day['退订数量'], 0)
@@ -148,7 +154,7 @@ class CancelStageCurvesTests(TestCase):
 
     def test_legacy_source_and_summary_readers_remain_compatible(self):
         book = source_fixtures.SourceBackfillEndToEndTests.build(self, source_quantities={'退订进度': [7, None, 0]})
-        self.assertEqual(self.values(book, LAUNCH_CANCEL_SHEET, 3), [.07, .09, .09])
+        self.assertEqual(self.values(book, LAUNCH_CANCEL_SHEET, 3), [.01, .03, .03])
         with patch('modules.sales_forecast._read_model_mapping', return_value={}), \
              patch('modules.sales_forecast._read_model_master', return_value={}):
             with summary_scope(book._test_path, workbook=book):
@@ -157,7 +163,7 @@ class CancelStageCurvesTests(TestCase):
             with summary_scope(book._test_path, workbook=book):
                 legacy = _read_history()[1]
         self.assertEqual(current, legacy)
-        self.assertEqual(current[0]['cancel_progress'], [.07, .09, .09])
+        self.assertEqual(current[0]['cancel_progress'], [.01, .03, .03])
 
     def test_optional_missing_denominator_does_not_fabricate_rate(self):
         book = reference_fixtures.ForecastReferenceBackfillTests.build(self, small_total=None, configured_orders=(),
@@ -168,6 +174,7 @@ class CancelStageCurvesTests(TestCase):
 
     def test_launch_summary_includes_reservation_cancels_once(self):
         book = reference_fixtures.ForecastReferenceBackfillTests.build(self, configured_orders=(6000, 4000),
+            cancel=[{"date":"2026-01-03", "daily_cancel":500}],
             history={SMALL_CANCEL_DAILY_SHEET: {'测试车': [600, 400]},
                      LAUNCH_CANCEL_DAILY_SHEET: {'测试车': [500, 0, None]}})
         day = table_records(book, LAUNCH_CANCEL_DAILY_SHEET)[0]

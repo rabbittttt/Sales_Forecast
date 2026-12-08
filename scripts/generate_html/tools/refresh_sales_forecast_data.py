@@ -835,8 +835,8 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
         ["直接大定", "累计完成度", "累计当日直接大定数量/总直接大定", "直接大定当日数量+传播名汇总"],
         ["总大定", "累计完成度", "累计(当日小转大+当日直接大定)/总大定", "小转大当日数量+直接大定当日数量+预测基准总表"],
         ["小订转化", "累计小订转化率", "Python刷新时逐日累计：累计小转大当日数量/总小订", "小转大当日数量+预测基准总表"],
-        ["小订退订", LAUNCH_CANCEL_SHEET, "首销窗口的小订退订累计/总小订；整理表首销期退订进度优先，缺值取小订退订分析", source.name],
-        ["小订退订", SMALL_CANCEL_SHEET, "小订窗口的小订退订累计/总小订；整理表小订期退订进度优先，缺值取小订退订分析", source.name],
+        ["小订退订", LAUNCH_CANCEL_SHEET, "首销窗口的小订退订累计/总小订；D1与小订末日同日只取小订末日填报，不同日取小订退订分析；D2起首销期退订进度优先", source.name],
+        ["小订退订", SMALL_CANCEL_SHEET, "小订窗口的小订退订累计/总小订；与首销D1同日的小订末日只取小订期退订进度，其他小订日缺值取小订退订分析", source.name],
         ["直接大定", "累计直接大定占比", "累计直接大定/累计总大定", "小转大当日数量+直接大定当日数量"],
         ["直接大定", "每日直接大定占比", "当日直接大定/当日总大定", "小转大当日数量+直接大定当日数量"],
         ["D1/D2", "预测指标", "从历史首销逐日数量提取D1、D2；口径不一致时保留原数量但不生成结构指标", "历史首销参考数量"],
@@ -1481,6 +1481,8 @@ def audit_source_retention(workbook, raw_profiles, progress_denominators=None):
                     missing(model, DAILY_SHEET, label, day)
         for row in profile.get("cancel_days", []):
             day = iso_day(row.get("date"))
+            if day == start and (not calendar_day(master.get("小订结束")) or day == calendar_day(master.get("小订结束"))):
+                continue  # The report cannot supply daily cancellations on this boundary.
             if calendar_day(day) and valid(row.get("daily_cancel")) and not valid(daily.get((model, day), {}).get("退订数量")):
                 missing(model, DAILY_SHEET, "退订数量", day)
     quantities = {name: {r.get("订单分析代际名") or r.get("传播名"): r for r in table_records(workbook, name)}

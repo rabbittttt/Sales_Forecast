@@ -429,9 +429,9 @@ def public_forecast_tables(book, data, emit, weekly_rows=(), as_of_date=None, ra
         ["口径", "数量与空值", "单位：单；0是已知无销量，空白是未知。未来日期不视为真实完成日。", None, None],
         ["口径", "订单by天", "同代际同日期一行，逐字段按优先级选值；选配比例表覆盖范围内省略日期按0。未更新日期及显式空白不补0。by时保存小时数量及已知小时分项，不存累计列；by天的首销分时核对列记录可用于完整日核对的分项。", None, None],
         ["口径", "参考曲线", "小订当日数量取「小订首销平销by天」的小订数量，从小订开始日排列D1。每个车型、每个日期依次取车型配置「小订进度」、小订选配比例分析「代际by天」、小订退订分析「小订分时退订」的「小订数」按日合计。总小订为窗口内已知日量之和，全空时留空。小订累计完成度使用同一组日量和总小订。进行中、当日或未来数据不作为完整终局参考；参考来源与终值资格见车型基本信息，D1/D2另标口径状态。", None, None],
-        ["口径", "小订退订", "两套退订指标均只含小订退订。首销期累计退订率按首销开始日排列D1，小订期累计退订率按小订开始日排列D1，各截取对应维护窗口；分母均为总小订。日量优先取整理表对应阶段的退订进度，缺值再取小订退订分析，真实0有效；累计只用兼容的真实累计，不混入大定退订。", None, None],
+        ["口径", "小订退订", "两套退订指标均只含小订退订。首销期累计退订率按首销开始日排列D1，小订期累计退订率按小订开始日排列D1，各截取对应维护窗口；分母均为总小订。首销D1日量按小订末日与首销开始日的日期关系取数，其他日期优先取整理表对应阶段的退订进度，缺值再取小订退订分析，真实0有效；累计只用兼容的真实累计，不混入大定退订。", None, None],
         ["口径", "首销期退订数量", "首销期退订当日数量从首销开始日 D1 起，逐日记录当天新增的小订退订，已知为零记 0，未知留空。首销期累计退订率计入已知的首销前累计退订。", None, None],
-        ["口径", "小订期退订数量", "按小订开始日排列D1。小订与首销重叠的自然日，两张退订日量表共用逐日明细的同一笔数：首销期退订进度优先，其次小订期退订进度，再取退订分析。已填0有效。首销累计只衔接首销开始日前的退订。", None, None],
+        ["口径", "小订期退订数量", "按小订开始日排列D1。小订与首销重叠的自然日，两张退订日量表共用逐日明细的同一笔数：首销D1与小订末日同日时只取小订期退订进度末日；不同日取退订分析。首销D2起沿用首销期退订进度优先。已填0有效。首销累计只衔接首销开始日前的退订。", None, None],
         ["口径", "小订及首销前", "车型配置逐日小订 → 小订选配比例by天 → 小订退订分析分时按日汇总；整理表须同一小订开始日期及维护窗口。D1分时只取小订分时退订。", None, None],
         ["口径", "首销窗口", "整理表 → 首销期订单节奏 → 对应大定/锁单选配比例表补缺；退订独立取数。进入平销不改变历史首销日的优先级。", None, None],
         ["口径", "首销结束后的日期", "大定、留存大定取大定选配比例，交车锁单取锁单选配比例；整理表不延伸到首销后，小订/小转大/直接大定不延伸各自维护窗口。", None, None],
@@ -597,9 +597,20 @@ def resolved_daily_rows(candidates, data, masters, history_file, today, raw_prof
             ORDER_FIELDS[field]: value, "来源类型": "选配实际", "来源文件": filename, "来源Sheet": sheet,
             "_origins": {ORDER_FIELDS[field]: source_text(source)}})
     rows, ranks, origins = {}, {}, {}
-    def rank_for(source, field, target, day, stage):
+    # Use the event dates from the master even for history-only editions.
+    launch_boundaries = {
+        (_daily_event(r.get("订单分析代际名"), r.get("历史传播名"), targets), calendar_day(r["首销开始"])): calendar_day(r.get("小订结束"))
+        for r in masters if calendar_day(r.get("首销开始"))
+    }
+    def rank_for(source, field, target, day, stage, key):
         kind = source.get("来源类型")
         if field == "退订数量":
+            if key in launch_boundaries or day == calendar_day(target.get("launch_date")):
+                small_end = launch_boundaries.get(key) or calendar_day(target.get("small_end_date"))
+                if not small_end:
+                    return None
+                allowed = "历史小订退订" if day == small_end else "小订退订"
+                return 0 if kind == allowed else None
             if kind == "历史小订退订":
                 start = target.get("launch_date")
                 if not start or day < start:
@@ -663,7 +674,7 @@ def resolved_daily_rows(candidates, data, masters, history_file, today, raw_prof
             value = source.get(field)
             if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value < 0:
                 continue
-            rank = rank_for(source, field, target, day, stage)
+            rank = rank_for(source, field, target, day, stage, key)
             if rank is None:
                 continue
             identity = (*key, field)
@@ -1091,7 +1102,7 @@ def refresh_reference_tables(book, data, emit, daily, today):
         selected = [dict(lookup.get((model, day), {})) for day in dates]
         if not start:
             for i, row in enumerate(selected):
-                row.update({field: values[i] for field, values in source_daily.items() if i < len(values)})
+                row.update({field: values[i] for field, values in source_daily.items() if i < len(values) and (field != "退订数量" or i > 0)})
         s, d, g, c = ([day.get(field) for day in selected] for field in ("小转大", "直接大定", "大定", "退订数量"))
         cumulative_counts = {field: anchored_cumulative([day.get(field) for day in selected], dates,
             data.get("resolved_launch_cumulative", {}).get((model, field))) for field in ORDER_FIELDS.values()}
