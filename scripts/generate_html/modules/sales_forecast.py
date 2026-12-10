@@ -276,6 +276,17 @@ def _integrated_master_sheet(workbook):
                  and {"开始大定日期", "首销开始", "首销开始日期"} & {str(c.value or "").strip() for c in s[1]}), None)
 
 
+def _blind_order_flag(*records):
+    for record in records:
+        raw = _first_record_value(record or {}, "是否盲订", "有无盲订", "是否有盲订")
+        value = str(raw).strip().lower()
+        if value in {"有", "是", "有盲订", "1", "true"}:
+            return True
+        if value in {"无", "否", "无盲订", "0", "false"}:
+            return False
+    return None
+
+
 def _read_stage_windows() -> tuple[Path | None, dict[str, dict[str, Any]]]:
     """Read absolute small-order and launch windows, normalized to order-analysis generation names."""
     source = input_path(RAW_FORECAST_DATA)
@@ -310,6 +321,7 @@ def _read_stage_windows() -> tuple[Path | None, dict[str, dict[str, Any]]]:
                 "secondary_generation": str(record.get("二级代际名") or ""),
                 "history_model": model,
                 "has_small": has_reservation(record, modern="代际名" in headers),
+                "blind_order": _blind_order_flag(record),
                 "small_start_date": _iso(_first_record_value(record, "小订开始日期", "小订开始")),
                 "small_end_date": _iso(_first_record_value(record, "小订结束日期", "小订结束")),
                 "launch_date": launch_date,
@@ -545,6 +557,7 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
                 "energy": usable_attribute(master_record.get("能源类型")),
                 "node": usable_attribute(master_record.get("发布类型") or master_record.get("发布节点")),
                 "launch_period": usable_attribute(master_record.get("小订发布时段")),
+                "blind_order": _blind_order_flag(summary, master_record),
                 "small_start_date": summary_start or (dates[0] if dates else ""),
                 "small_end_date": summary_end or (dates[-1] if dates else ""),
                 "days": max(int(_number(summary.get("小订天数"), len(daily))), len(daily), 1),
@@ -588,6 +601,7 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
                 "energy": usable_attribute(master_record.get("能源类型")),
                 "node": usable_attribute(master_record.get("发布类型") or master_record.get("发布节点")),
                 "launch_period": usable_attribute(master_record.get("小订发布时段")),
+                "blind_order": _blind_order_flag(summary, master_record),
                 "small_start_date": summary_start_key,
                 "small_end_date": summary_end,
                 "days": max(int(_number(summary.get("小订天数"), 1)), 1),
@@ -2380,7 +2394,6 @@ def _attach_steady_launch_features(steady_history: list[dict[str, Any]], history
         name = item.get("generation") or item.get("model")
         reference = _history_record(history, name)
         if reference:
-            item["lock_rate"] = _number(reference.get("lock_rate"))
             item["launch_days"] = int(_number(reference.get("days")))
 
 
@@ -2469,6 +2482,7 @@ def _target_options(
             "stage_label": stage["label"],
             "calendar_day": stage["day"],
             "date_source_label": window_source if window else "车型基本信息维护" if _first_record_value(master_record or {}, "首销开始", "开始大定日期", "发布日", "首销结束", "首销截止", "首销天数", "首销期天数") else "首销期订单节奏 · by天第二行" if profile.get("launch_date") else "日期数据缺失",
+            "blind_order": (window or {}).get("blind_order") if (window or {}).get("blind_order") is not None else _blind_order_flag(master_record),
             "small_start_date": (window or {}).get("small_start_date", ""),
             "small_end_date": (window or {}).get("small_end_date", ""),
             "small_stage": small_stage["key"],
@@ -2740,11 +2754,13 @@ class SalesForecastModule:
 
     def __init__(self) -> None:
         self.as_of_date: date | None = None
+        self.sandbox_replay = False
         self.summary_path = forecast_summary_path(PROJECT_ROOT)
 
     def set_config(self, config: dict[str, Any]) -> None:
         """Apply the optional manual date without changing source data."""
         self.as_of_date = _configured_forecast_date(config.get("forecast_as_of_date"))
+        self.sandbox_replay = bool(config.get("sandbox_replay") and self.as_of_date)
         if self.as_of_date:
             LOGGER.info(
                 "[销量预测日期] 使用 config.json 手工判定日期=%s；仅影响阶段、已发生/未来切分和预测窗口",
@@ -2769,8 +2785,16 @@ class SalesForecastModule:
         path, history = _read_history()
         if not history:
             return None
-        raw_profiles, windows, small_history, steady_history = read_public_forecast(workbook, history, today=self.as_of_date)
+        raw_profiles, windows, small_history, steady_history = read_public_forecast(workbook, history, today=self.as_of_date, replay=self.sandbox_replay)
         master, mapping = _read_model_master(), _read_model_mapping()
+        if self.sandbox_replay:
+            # A release hour inferred from later D1 sales was unknown before launch.
+            for record in master.values():
+                for stage in ("小订", "首销"):
+                    start = _as_date(record.get(stage + "开始"))
+                    if (start is None or start > self.as_of_date) and str(record.get(stage + "开始小时来源") or "").startswith("D1首个正数订单小时"):
+                        record[stage + "开始小时"] = None
+                        record[stage + "发布时段"] = None
         _attach_actual_shapes(history, raw_profiles, today=self.as_of_date)
         _attach_small_hourly_curves(small_history, raw_profiles, today=self.as_of_date)
         _attach_steady_launch_features(steady_history, history)
@@ -2889,6 +2913,7 @@ class SalesForecastModule:
             "calendar_day": default_option.get("calendar_day", 0),
             "date_source_label": default_option.get("date_source_label", "日期数据缺失"),
             "has_small": default_option.get("has_small", True),
+            "blind_order": default_option.get("blind_order"),
             "small_start_date": default_option.get("small_start_date", ""),
             "small_end_date": default_option.get("small_end_date", ""),
             "small_stage": default_option.get("small_stage", "unknown"),
@@ -2975,10 +3000,10 @@ class SalesForecastModule:
             "steady_rules": [
                 "平销真实日只读取《锁单选配比例分析》的代际by天，完整周读取by周；指标固定为交车锁单，不再读取独立平销历史文件，也不再预测平销大定。",
                 "平销从首销截止次日开始；当前周已结束日冻结真实锁单，今天及未来按天预测再汇总为周，混合周明确区分已实现和预测；首销重叠周只纳入平销日期。",
-                "基线优先本车型已有平销真实日校准；首销全时段直接大定的曲线规律参与历史参考评分，历史只提供相对承接系数和趋势，不套用绝对销量。首销量级按全期直接大定日历还原均值×总大定到锁单率，平销实际累计14个完整日后完全采用本车型实际基准。缺少参考时明确标低置信度。",
-                "趋势与基线采用同级来源：自身日数据用最近两组完整7日均量之比，不足两组或前组为0时暂按持平；剔除日历影响后预测4周滚动量，已实现真实锁单始终冻结。",
+                "基线优先本车型已有平销真实日校准；首销全时段直接大定的曲线规律参与历史参考评分，历史只提供相对承接系数和趋势，不套用绝对销量。首销量级按直接大定日历还原均值×近期历史平销锁单承接系数，平销实际累计14个完整日后完全采用本车型实际基准。没有承接参考且无本车平销实绩时暂不输出预测。",
+                "趋势与基线采用同级来源：自身日数据用最近两组完整7日均量之比，不足两组或前组为0时暂按持平；平销参考只取判定日前三个月；剔除日历影响后预测4周滚动量，月内逐周提高预测日均占比，已实现真实锁单始终冻结。",
                 "滚动区间总量扣除已实现锁单，剩余量以前一天真实锁单衔接，乘未来日历系数并按网页逐日权重渐进分配；不改真实日，不使用大定兜底；昨天或本周已结束日缺失时停止预测。",
-                "参考车型评分使用产品档位、能源类型、发布类型及首销期大定到锁单率；所有平销KPI、图表、周合计和来源说明均为交车锁单口径。",
+                "参考车型评分使用产品档位、能源类型、发布类型、首销直接大定曲线及近期平销锁单趋势；所有平销KPI、图表、周合计和来源说明均为交车锁单口径。",
             ],
             "description": "阶段汇总提供完整绝对时间窗口；阶段内真实数据按阶段选择订单节奏、退订分析或整理表，二次处理历史库提供参考完成比例与未来斜率。",
         }

@@ -227,11 +227,12 @@
   const forecastViews=["result","evidence","score"];
   const normalizeForecastView=id=>id==='params'?'evidence':id;
   const state = {subject:null,module:"overview",forecastStage:null,forecastStageAuto:true,forecastView:"result",forecastCampaign:null,grain:"week",period:null};
+/* @include forecast-sandbox.js */
   const forecastDrafts=new Map();
   const forecastDraftSelector='[data-forecast-target],[data-forecast-input],[data-forecast-allocation],[data-forecast-ref],[data-forecast-ref-weight],[data-forecast-chart-ref],[data-small-ref],[data-small-weight],[data-small-input],[data-steady-ref],[data-steady-weight],[data-bridge-control],[data-lifecycle-ref],[data-lifecycle-weight],[data-lifecycle-chart-ref]';
   const forecastImportScopes=new Map();
   let forecastStorageWarning='';
-  const forecastStorageKey='sales-forecast-independent-v1:'+location.pathname;
+  const forecastStorageKey=(sandboxMode?'forecast-sandbox-drafts-v1:':'sales-forecast-independent-v1:')+location.pathname+(sandboxMode?':'+sandboxSlice:'');
   const lastSubjectKey=forecastStorageKey+':last-subject';
   const forecastDraftControlKey=control=>`${control.closest('[data-bridge-stage]')?.dataset.bridgeStage||''}|${control.tagName}|${[...control.attributes].filter(attr=>attr.name.startsWith('data-')||attr.name==='type'||(attr.name==='value'&&['checkbox','radio'].includes(control.type))).map(attr=>`${attr.name}=${attr.value}`).sort().join('|')}`;
   function forecastSubjectId(value){
@@ -331,11 +332,11 @@
   function loadForecastState(){
     try{
       let raw=localStorage.getItem(forecastStorageKey),migrated=false;
-      if(raw===null&&FORECAST_APP&&location.protocol==='file:'&&location.pathname.includes('/output_file/static/')){
+      if(raw===null&&!sandboxMode&&FORECAST_APP&&location.protocol==='file:'&&location.pathname.includes('/output_file/static/')){
         const oldPath=location.pathname.replace('/output_file/static/','/output_file/');
         raw=localStorage.getItem('sales-forecast-independent-v1:'+oldPath);migrated=raw!==null;
       }
-      if(raw===null&&FORECAST_APP&&DATA.forecast_legacy_page){
+      if(raw===null&&!sandboxMode&&FORECAST_APP&&DATA.forecast_legacy_page){
         const oldPath=new URL(DATA.forecast_legacy_page,location.href).pathname;
         raw=localStorage.getItem('harmony-forecast-v1:'+oldPath);migrated=raw!==null;
       }
@@ -402,7 +403,7 @@
     return [...selected.values()];
   }
   function bindForecastImport(root, context) {
-    const endpoint=document.querySelector?.('meta[name="forecast-import-api"]')?.content;
+    const endpoint=!sandboxMode&&document.querySelector?.('meta[name="forecast-import-api"]')?.content;
     const datasets=endpoint?new Map():importedForecastRows, undoRows=endpoint?sharedForecastUndo:importedForecastUndo;
     const name=context.targetState().name;
     const url=endpoint?new URL(endpoint,location.href):null;
@@ -455,10 +456,12 @@
     const importName=()=>{const name=context.targetState().name;if(!endpoint&&reconcileForecastImportState(name,context.sameModel))persistForecastState();return name;};
     const stages={small:['小订','小订量'],launch:['首销','总大定'],steady:['平销','交车锁单']};
     const stageFor=(date,target,preferred)=>{
-      const windows={small:!!target.smallStartDate&&date>=target.smallStartDate&&date<=target.smallEndDate,launch:!!target.launchDate&&date>=target.launchDate&&date<=context.stageInfo(target).end,steady:!!target.steadyStartDate&&date>=target.steadyStartDate};
+      const smallResult=root._smallForecastResult;
+      const end=smallResult?.name===target.name&&smallResult.extensionEnd>target.smallEndDate?smallResult.extensionEnd:target.smallEndDate;
+      const windows={small:!!target.smallStartDate&&date>=target.smallStartDate&&date<=end,launch:!!target.launchDate&&date>=target.launchDate&&date<=context.stageInfo(target).end,steady:!!target.steadyStartDate&&date>=target.steadyStartDate};
       return windows[preferred]?preferred:Object.keys(windows).find(key=>windows[key])||'';
     };
-    const displayCount=value=>fmt(Number.isFinite(value)?Math.round(value):null);
+    const displayCount=value=>Number.isFinite(value)?fmt(Math.round(value)):'—';
     const metricOf=row=>row.metric||(row.stage==='small'?'small':row.stage==='steady'?'lock':'gross');
     const cards=[];
     for(const [stage,[label,unit]] of Object.entries(stages)){
@@ -492,8 +495,8 @@
         card.setAttribute('aria-busy','true');status.dataset.state='loading';status.textContent='正在读取并校验…';
         try{
           const target=context.targetState(),all=await window.ForecastImport.read(file),rows=selectForecastImportRows(all.flatMap(row=>{
-            const entries=row.quantity!==undefined?[[stage==='small'?'small':'gross',row.quantity]]:[['small',row.small],['gross',row.gross]];
-            return entries.filter(([,quantity])=>quantity!==undefined).map(([metric,quantity])=>({model:row.model,date:row.date,metric,quantity,stage:metric==='small'?'small':stageFor(row.date,target,'launch')||'launch',source:file.name}));
+            const entries=row.quantity!==undefined?[[stage==='small'?'small':'gross',row.quantity]]:[['small',row.small],['gross',row.gross],['lock',row.lock]];
+            return entries.filter(([,quantity])=>quantity!==undefined).map(([metric,quantity])=>({model:row.model,date:row.date,metric,quantity,stage:metric==='small'?'small':metric==='lock'?'steady':stageFor(row.date,target,'launch')||'launch',source:file.name}));
           }),target.name,context.sameModel);
           if(!rows.length)throw Error('没有匹配当前车型“'+target.name+'”的记录，请使用当前代际名或已映射的历史传播名');
           if(!root.isConnected)return;
@@ -518,37 +521,32 @@
       };
       card.querySelector('[data-forecast-import-template]').onclick=()=>{
         const target=context.targetState(),date=stage==='small'?target.smallStartDate:stage==='launch'?target.launchDate:target.steadyStartDate;
-        const text='\uFEFF车型（代际）,日期,预测小订,预测大定\r\n'+[target.name,date||context.todayIso(),'',0].map(csvCell).join(',')+'\r\n';
+        const text='\uFEFF车型（代际）,日期,预测小订,预测大定,预测锁单\r\n'+[target.name,date||context.todayIso(),stage==='small'?0:'',stage==='launch'?0:'',stage==='steady'?0:''].map(csvCell).join(',')+'\r\n';
         downloadBlob(new Blob([text],{type:'text/csv;charset=utf-8'}),'逐日预测导入模板.csv');
       };
     }
     function render(){
       const target=context.targetState(),imported=datasets.get(importName()),today=context.todayIso(),actual=context.actualForTarget(target);
-      const rawRate=root.querySelector('[data-forecast-input="lock"]')?.value;
-      const lockRate=rawRate!=null&&rawRate.trim()!==''?Number(rawRate)/100:NaN,validRate=Number.isFinite(lockRate)&&lockRate>=0&&lockRate<=1;
       for(const {stage,unit,card} of cards){
         card.querySelector('[data-forecast-import-clear]').disabled=!imported?.rows.length;
         card.querySelector('[data-forecast-import-undo]').hidden=!undoRows.has(target.name)||(endpoint&&revision===null);
         const node=card.querySelector('[data-forecast-import-result]'),notice=card.querySelector('[data-forecast-import-status]');
         const rows=(imported?.rows||[]).filter(row=>(stage==='small'?metricOf(row)==='small':['gross','lock'].includes(metricOf(row)))&&stageFor(row.date,target,stage)===stage&&(metricOf(row)!=='lock'||stage==='steady'));
-        const forecasts=new Map();
+        const forecasts=new Map(),grossInputs=new Map();
         for(const row of rows){
-          const value=stage==='steady'&&metricOf(row)==='gross'?(validRate?row.quantity*lockRate:null):row.quantity;
-          if(metricOf(row)==='lock'&&forecasts.has(row.date))continue;
-          forecasts.set(row.date,{...row,value});
+          if(stage==='steady'&&metricOf(row)==='gross')grossInputs.set(row.date,row);
+          else forecasts.set(row.date,{...row,value:row.quantity});
         }
         const actualRows=context.actualRows(stage,target,actual).filter(row=>row.date<=today&&stageFor(row.date,target,stage)===stage);
         const actualMap=new Map(actualRows.filter(row=>Number.isFinite(row.value)&&row.value>=0).map(row=>[row.date,row.value]));
-        const dates=[...new Set([...forecasts.keys(),...actualMap.keys()])].sort();
+        const dates=[...new Set([...forecasts.keys(),...grossInputs.keys(),...actualMap.keys()])].sort();
         if(!notice.dataset.state&&imported){notice.dataset.state='success';notice.textContent='已载入 '+imported.rows.length+' 条本地预测';}
         if(!dates.length){node.innerHTML='<p>本阶段暂无逐日数据</p>';continue;}
         const values=dates.map(date=>forecasts.get(date)?.value??null),known=values.filter(Number.isFinite),total=known.reduce((a,b)=>a+b,0);
-        const showRate=stage==='steady'&&rows.some(row=>metricOf(row)==='gross');
-        const rateNote=showRate?(validRate?'锁单预测 = 总大定 × '+(lockRate*100).toFixed(1)+'%':'锁单率缺失或无效，无法换算'):'';
-        node.innerHTML='<p><b>外部预测合计：'+(known.length?fmt(Math.round(total)):'—')+' 单（'+unit+'）</b>'+(rateNote?' · '+esc(rateNote):'')+'</p>'+renderLifecycleLineChart({
+        node.innerHTML='<p><b>外部预测合计：'+(known.length?fmt(Math.round(total)):'—')+' 单（'+unit+'）</b></p>'+renderLifecycleLineChart({
           series:[{label:'实际'+unit+(actualMap.has(today)?'（今日未结束）':''),values:dates.map(date=>actualMap.get(date)??null),color:'#2859f5',role:'actual'},{label:'外部预测',values:values.map(v=>v==null?null:Math.round(v)),color:'#7C3AED',role:'reference',dashed:true}],
           labels:dates,stageStart:{small:target.smallStartDate,launch:target.launchDate,steady:target.steadyStartDate}[stage],unit:'number',compact:true,table:false,readoutHint:'',ariaLabel:stages[stage][0]+'外部逐日预测折线图'
-        })+'<details><summary>查看逐日预测</summary><div class="forecast-score-table"><table><thead><tr><th>日期</th><th>实际'+unit+'</th><th>外部预测'+unit+'</th>'+(stage==='steady'?'<th>导入总大定</th>':'')+'<th>来源文件</th></tr></thead><tbody>'+dates.map(date=>'<tr><td>'+esc(date)+(date===today?'（当日未结束）':'')+'</td><td>'+fmt(actualMap.get(date)??null)+'</td><td>'+displayCount(forecasts.get(date)?.value)+'</td>'+(stage==='steady'?'<td>'+displayCount(metricOf(forecasts.get(date)||{})==='gross'?forecasts.get(date)?.quantity:null)+'</td>':'')+'<td>'+esc(forecasts.get(date)?.source||'')+'</td></tr>').join('')+'</tbody></table></div></details>';
+        })+'<details><summary>查看逐日预测</summary><div class="forecast-score-table"><table><thead><tr><th>日期</th><th>实际'+unit+'</th><th>外部预测'+unit+'</th>'+(stage==='steady'?'<th>导入总大定</th>':'')+'<th>来源文件</th></tr></thead><tbody>'+dates.map(date=>'<tr><td>'+esc(date)+(date===today?'（当日未结束）':'')+'</td><td>'+fmt(actualMap.get(date)??null)+'</td><td>'+displayCount(forecasts.get(date)?.value)+'</td>'+(stage==='steady'?'<td>'+displayCount(grossInputs.get(date)?.quantity)+'</td>':'')+'<td>'+esc([...new Set([forecasts.get(date)?.source,grossInputs.get(date)?.source].filter(Boolean))].join('、'))+'</td></tr>').join('')+'</tbody></table></div></details>';
       }
     }
     root._renderImportedForecast=render;render();
@@ -617,7 +615,7 @@
     if(sameForecastModel(option.name,original.name))return {...data,target:{...original,...option,name:option.name,launch_days:option.days??original.launch_days,total_small:Number(option.small??0)}};
     const reference=(data.history||[]).find(item=>sameForecastModel(item.model,option.history_model||option.name));
     return {...data,target:{
-      name:option.name,primary_generation:option.primary_generation||option.name,secondary_generation:option.secondary_generation||"",has_small:option.has_small,history_model:option.history_model||reference?.model||"",
+      name:option.name,primary_generation:option.primary_generation||option.name,secondary_generation:option.secondary_generation||"",has_small:option.has_small,blind_order:option.blind_order,history_model:option.history_model||reference?.model||"",
       tier:option.tier||reference?.tier||"未维护",energy:option.energy||reference?.energy||"未维护",
       launch_node:option.node||reference?.node||"未维护",launch_date:option.launch_date??reference?.launch_date??"",
       end_date:option.end_date??reference?.end_date??"",stage:option.stage||"unknown",stage_label:option.stage_label||"时间缺失",calendar_day:Number(option.calendar_day||0),date_source_label:option.date_source_label||"日期数据缺失",

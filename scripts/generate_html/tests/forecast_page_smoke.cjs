@@ -534,7 +534,7 @@ async function checkSharedImport(writer, reader) {
   await writer.page.setViewportSize({width:1440,height:900});
   const upload = writer.page.waitForRequest(req => req.method() === 'POST' && req.url().includes('/api/imports?'));
   await panel.locator('[data-forecast-import-file]').setInputFiles({
-    name:'fixture.csv', mimeType:'text/csv', buffer:Buffer.from('车型（代际）,日期,预测大定\n测试车型 A,2026-11-14,123.5\n测试车型 A,2026-11-15,100\n测试车型 A,2026-11-16,200\n'),
+    name:'fixture.csv', mimeType:'text/csv', buffer:Buffer.from('车型（代际）,日期,预测大定,预测锁单\n测试车型 A,2026-11-14,123.5,\n测试车型 A,2026-11-15,100,\n测试车型 A,2026-11-16,200,81\n'),
   });
   const post = await upload;
   await panel.locator('[data-forecast-import-status]').filter({hasText:'已共享'}).waitFor();
@@ -560,7 +560,7 @@ async function checkSharedImport(writer, reader) {
   await rate.evaluate(input => {input.value='75';input.dispatchEvent(new Event('input',{bubbles:true}));});
   await writer.frame.waitForFunction(() =>
     [...document.querySelectorAll('[data-forecast-import="steady"] tbody tr')].some(tr =>
-      tr.cells[2].textContent==='150' && tr.cells[3].textContent==='200' && tr.cells[4].textContent==='fixture.csv'));
+      tr.cells[2].textContent==='81' && tr.cells[3].textContent==='200' && tr.cells[4].textContent==='fixture.csv'));
   // Permit the hide observer to settle, then exercise two complete poll intervals.
   await new Promise(resolve => setTimeout(resolve, 300));
   const hiddenStart = requests;

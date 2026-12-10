@@ -37,6 +37,42 @@ class SummaryLifecycleTests(TestCase):
         self.assertEqual(read_public_forecast(book, [], today=date(2026, 1, 5))[2][0]['daily_orders'], [20, 0, 12, 9])
         book.close()
 
+    def test_replay_keeps_dated_observations_and_hides_unfinished_terminal_values(self):
+        def customize(data):
+            data["targets"][0].update(small_end_date="2026-01-07")
+            data["small_order_history"] = []
+            data["actuals"][0]["small_daily_days"] = [
+                {"date":f"2026-01-{i:02d}","orders":value}
+                for i,value in enumerate([20,0,12,9,777],1)]
+        book = test_public_forecast_tables.PublicForecastTablesTests().make_public(
+            customize=customize, as_of=date(2026,1,11))
+        self.addCleanup(book.close)
+        from core.forecast_summary import MASTER_SHEET, calendar_day
+        day = date(2026,1,4)
+        published = read_public_forecast(book, [], today=day)
+        normal_total = published[0][0]["total_small"]
+        self.assertGreater(normal_total, 41)
+        seed = {"model":"历史车","generation":"测试车","gross":9999,"end_date":"2026-01-09"}
+        history = [seed.copy()]
+        profiles,windows,small,_ = read_public_forecast(book,history,today=day,replay=True)
+        self.assertFalse(history)
+        self.assertIsNone(profiles[0]["total_small"])
+        self.assertIsNone(next(iter(windows.values()))["small"])
+        self.assertEqual(small[0]["daily_orders"], [20,0,12])
+        self.assertEqual([(r["date"],r["orders"]) for r in profiles[0]["small_daily_days"]],
+                         [("2026-01-01",20),("2026-01-02",0),("2026-01-03",12),("2026-01-04",9)])
+        self.assertFalse(small[0]["total_complete"])
+        self.assertIsNone(small[0]["reported_total"])
+        self.assertIsNone(small[0]["total"])
+        self.assertEqual(small[0]["cancel_progress"], [])
+        cutoff = calendar_day(table_records(book, MASTER_SHEET)[0]["首销结束"])
+        closed = [seed.copy()]
+        after = date.fromordinal(date.fromisoformat(cutoff).toordinal()+1)
+        replay = read_public_forecast(book,closed,today=after,replay=True)
+        self.assertEqual([item["model"] for item in closed], ["历史车"])
+        self.assertEqual(replay[0][0]["total_small"],normal_total)
+        self.assertTrue(replay[2][0]["total_complete"])
+
     def test_explicit_small_publication_synonym_does_not_borrow_launch_period(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory

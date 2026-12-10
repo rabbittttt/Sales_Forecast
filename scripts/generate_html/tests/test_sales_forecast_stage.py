@@ -489,12 +489,12 @@ class SalesForecastStageTests(unittest.TestCase):
         self.assertNotIn("direct", rows[0]["weeks"][0])
         self.assertEqual(sources[0].note, "平销期按周交车锁单历史")
 
-    def test_steady_launch_features_only_attach_lock_evidence(self):
+    def test_steady_launch_features_attach_duration_without_lock_rate(self):
         history = [{"model": "测试车", "lock_rate": .72, "days": 30}]
         steady = [{"model": "测试车", "generation": "测试车"}]
         with patch("modules.sales_forecast._history_record", return_value=history[0]):
             _attach_steady_launch_features(steady, history)
-        self.assertEqual(steady[0]["lock_rate"], .72)
+        self.assertNotIn("lock_rate", steady[0])
         self.assertEqual(steady[0]["launch_days"], 30)
         self.assertNotIn("launch_tail_direct", steady[0])
 

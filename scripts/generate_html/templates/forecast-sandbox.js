@@ -1,0 +1,101 @@
+  const sandboxQuery = new URLSearchParams(location.search);
+  const sandboxMode = FORECAST_APP && sandboxQuery.get('sandbox') === '1';
+  const archivedDay = document.querySelector('meta[name="forecast-slice-date"]')?.content;
+  const sandboxSlice = archivedDay || (sandboxQuery.has('replay') && document.querySelector('meta[name="forecast-slices"]') ? DATA.config.forecast_as_of_date : '') || '';
+  const sandboxGroups = new Map();
+  const sandboxWeightKey = () => 'forecast-sandbox-weights:' + location.pathname + ':' + JSON.stringify([state.subject,state.forecastCampaign]);
+  let sandboxOwner, sandboxOverrides;
+  if (sandboxMode && archivedDay) DATA.config.forecast_as_of_date = archivedDay;
+
+  function sandboxWeights(group, defaults, labels={}) {
+    if (!sandboxMode) return defaults;
+    const owner = sandboxWeightKey();
+    if (owner !== sandboxOwner) {
+      sandboxOwner = owner;
+      sandboxGroups.clear();
+      try { sandboxOverrides = JSON.parse(localStorage.getItem(owner)) || {}; }
+      catch { sandboxOverrides = {}; }
+    }
+    sandboxGroups.set(group,{defaults,labels});
+    const weights = sandboxOverrides[group];
+    if (!weights || !Object.keys(defaults).every(k=>Number.isFinite(weights[k]) && weights[k]>=0)) return defaults;
+    const total = Object.keys(defaults).reduce((s,k)=>s+weights[k],0);
+    return total>0 ? Object.fromEntries(Object.keys(defaults).map(k=>[k,weights[k]/total])) : defaults;
+  }
+
+  function bindSandboxMenu(sources) {
+    const link=document.createElement('a'), url=new URL(location.href);
+    url.searchParams.set('subject',state.subject);
+    url.searchParams.set('forecastStage',state.forecastStage);
+    url.searchParams.set('forecastView',state.forecastView);
+    if (!sandboxMode) {
+      url.searchParams.set('sandbox','1');
+      link.href=url.href;link.textContent='测试沙盒';
+      link.onclick=()=>{const current=new URL(location.href);current.searchParams.set('sandbox','1');link.href=current.href;};
+      sources.append(link);return;
+    }
+    document.querySelector('.brand strong').textContent='销量预测 · 测试沙盒'+(sandboxSlice?' · '+sandboxSlice:'');
+    url.searchParams.delete('sandbox');url.searchParams.delete('slice');url.searchParams.delete('replay');
+    link.href=url.href;link.textContent='退出沙盒';
+    link.onclick=()=>{const current=new URL(location.href);for(const key of ['sandbox','slice','replay'])current.searchParams.delete(key);link.href=current.href;};
+    const button=document.createElement('button');button.type='button';button.textContent='沙盒设置';
+    sources.append(button,link);
+    button.onclick=()=>openForecastSandbox();
+  }
+
+  function openForecastSandbox() {
+    const dlg=document.createElement('dialog');dlg.className='forecast-sandbox-dialog';dlg.setAttribute('aria-label','沙盒设置');
+    dlg.innerHTML='<form method="dialog"><header><strong>测试沙盒</strong><button>关闭</button></header></form><section data-dates></section><label>评分任务 <select></select></label><fieldset></fieldset><footer><button data-default>恢复默认权重</button><button data-save>应用权重</button></footer>';
+    document.body.append(dlg);
+    dlg.onclose=()=>dlg.remove();
+    const groups=dlg.querySelector('select'),fields=dlg.querySelector('fieldset');
+    const labels={small:'小订累计完成度',steady:'平销参考','small.hourly':'小订 D1 分时'};
+    const launchNames={hourly:'D1 分时',small_progress:'小转大累计进度',direct_progress:'直接大定累计进度',conversion:'小订转化率',direct_share:'直接大定占比',lock:'大定到锁单率',daily:'到天基础曲线',daily_slope:'每日斜率',scale:'总量校验'};
+    for(const key of sandboxGroups.keys())groups.add(new Option(labels[key]||'首销 · '+(launchNames[key.split('.')[1]]||key),key));
+    const preferred=state.forecastStage==='launch'?'launch.hourly':state.forecastStage;
+    if(sandboxGroups.has(preferred))groups.value=preferred;
+    function fill() {
+      fields.replaceChildren();
+      const record=sandboxGroups.get(groups.value);if(!record)return;
+      const active=sandboxWeights(groups.value,record.defaults,record.labels);
+      for(const [key,weight] of Object.entries(active)){
+        const label=document.createElement('label'),input=document.createElement('input');
+        label.textContent=(record.labels[key]||key)+' 权重';input.type='number';input.min='0';input.max='100';input.step='any';input.required=true;
+        input.dataset.metric=key;input.value=String(Math.round(weight*10000)/100);label.append(input);fields.append(label);
+      }
+    }
+    groups.onchange=fill;fill();
+    async function apply(reset){
+      const inputs=[...fields.querySelectorAll('input')];if(!inputs.length)return;
+      if(reset)delete sandboxOverrides[groups.value];
+      else{
+        for(const el of inputs){el.setCustomValidity('');if(!el.reportValidity())return;}
+        const weights=Object.fromEntries(inputs.map(el=>[el.dataset.metric,el.valueAsNumber]));
+        if(!Object.values(weights).some(n=>n>0)){inputs[0].setCustomValidity('至少一项权重须大于零');inputs[0].reportValidity();return;}
+        sandboxOverrides[groups.value]=weights;
+      }
+      try { localStorage.setItem(sandboxOwner,JSON.stringify(sandboxOverrides)); } catch { showToast('权重仅在本页生效'); }
+      captureForecastDraft();dlg.close();await renderAll();
+    }
+    dlg.querySelector('[data-save]').onclick=()=>apply(false);
+    dlg.querySelector('[data-default]').onclick=()=>apply(true);
+    const endpoint=document.querySelector('meta[name="forecast-slices"]');
+    const dates=dlg.querySelector('[data-dates]');
+    if(endpoint){
+      const label=document.createElement('label'),picker=document.createElement('input'),go=document.createElement('button'),status=document.createElement('span');
+      label.textContent='历史日期';picker.type='date';picker.max=new Date().toLocaleDateString('sv-SE');picker.value=sandboxSlice;label.append(picker);go.textContent='载入切片';dates.append(label,go,status);
+      status.textContent=sandboxSlice?(sandboxQuery.has('slice')?'当日留档':'按现有资料回算'):'当前数据';
+      go.onclick=async()=>{
+        if(!picker.reportValidity())return;
+        const url=new URL(location.href);url.searchParams.delete('slice');url.searchParams.delete('replay');
+        if(picker.value){
+          go.disabled=true;status.textContent='正在载入历史预测…';
+          try{const r=await fetch(endpoint.content,{cache:'no-store'});if(!r.ok)throw Error();const days=await r.json();
+            url.searchParams.set(days.includes(picker.value)?'slice':'replay',picker.value);
+          }catch{go.disabled=false;status.textContent='读取切片日期失败';return;}
+        }
+        location.assign(url.href);
+      };
+    }
+    dlg.showModal();
+  }

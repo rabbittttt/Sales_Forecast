@@ -110,8 +110,7 @@ const values=page=>page.evaluate(()=>{const r=document.querySelector('.forecast-
   check('首销外部曲线不包含平销日期',!launchDates.includes(steadyDate));
   check('外部图同时保留实际曲线',await page.locator('[data-forecast-import="launch"] svg circle[stroke="#1677FF"]').count()>0);
   await page.locator('[data-forecast-stage-switch="steady"]').click();
-  const rate=Number(await page.locator('[data-forecast-input="lock"]').inputValue())/100;
-  check('平销按总大定到锁单率换算',Number.isFinite(rate)&&(await page.locator('[data-forecast-import="steady"] [data-forecast-import-result]').innerText()).includes(Math.round(200*rate).toLocaleString('zh-CN')));
+  check('旧大定保留原单位且不自动转为平销锁单',await page.locator('[data-forecast-import="steady"] tbody tr').evaluateAll(rows=>rows.some(r=>r.cells[2].textContent==='—'&&r.cells[3].textContent==='200')));
   check('平销KPI不再展示逐周绝对值',await page.locator('[data-steady-kpi^="w"]').count()===0&&await page.locator('[data-steady-kpi="basis"]').count()===1);
   await page.locator('[data-forecast-stage-switch="small"]').click();
   check('小订移除预测完成度KPI',await page.locator('[data-small-kpi="completion"]').count()===0);

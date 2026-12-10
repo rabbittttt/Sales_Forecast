@@ -266,7 +266,7 @@
     };
   }
 
-  const smallScoreWeights = Object.freeze({d1:.35, size:.30, tier:.15, node:.10, energy:.05, days:.05});
+  const smallScoreWeights = Object.freeze({slope:.40, d1:.25, size:.20, tier:.06, node:.04, energy:.02, days:.03});
 
   function smallScoreObservation(target, today, actual, history, generatedAt) {
     const stamp = String(generatedAt || '').match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}):/);
@@ -274,7 +274,7 @@
     const stage = smallStage(target, asOf);
     const completedOrders = [];
     if (target.hasSmall === false || target.windowInputErrors?.small || ['unknown','before'].includes(stage.key))
-      return {completedOrders};
+      return {completedOrders,asOf};
 
     if (stage.key !== 'd1') {
       const daily = (actual?.small_daily_days || []).map(row => ({date:row.date, orders:observedQuantity(row.orders)}));
@@ -285,17 +285,17 @@
         if (row.label !== 'D'+(completedOrders.length+1)) break;
         completedOrders.push(row.orders);
       }
-      return {completedOrders};
+      return {completedOrders,asOf};
     }
 
     const day = (actual?.small_hourly_days || []).find(row => row.date === target.smallStartDate);
-    if (!day || day.hourly_valid === false) return {completedOrders};
+    if (!day || day.hourly_valid === false) return {completedOrders,asOf};
     const closedHours = (day.hours || []).filter(row => !stamp || stamp[1] !== asOf || row.hour < Number(stamp[2]));
     const start = releaseHourForTarget(target,'small',closedHours);
-    if (start < 0) return {completedOrders};
+    if (start < 0) return {completedOrders,asOf};
     const quantities = new Map();
     for (const row of closedHours) {
-      if (!Number.isInteger(row.hour) || row.hour < 0 || row.hour > 23 || quantities.has(row.hour)) return {completedOrders};
+      if (!Number.isInteger(row.hour) || row.hour < 0 || row.hour > 23 || quantities.has(row.hour)) return {completedOrders,asOf};
       quantities.set(row.hour,observedQuantity(row.orders));
     }
     let elapsed=0, orders=0;
@@ -303,11 +303,11 @@
       orders+=quantities.get(hour);
       elapsed++;
     }
-    return elapsed ? {completedOrders,d1Hours:{elapsed,orders}} : {completedOrders};
+    return elapsed ? {completedOrders,asOf,d1Hours:{elapsed,orders}} : {completedOrders,asOf};
   }
 
   // Dates in older reports can be sparse. Keep each observation on its own release day.
-  function smallReferenceDailyPrefix(item, count) {
+  function smallReferenceDailyPrefix(item, count, asOf) {
     if (item.daily_actual === false || !count) return [];
     const daily = item.daily_orders || [], dates = item.dates || [];
     const start = dateNumber(item.small_start_date || dates[0]);
@@ -318,7 +318,7 @@
     for (let i=0; i<count && i<daily.length; i++) {
       if (Number(item.days)>0 && i>=Number(item.days)) break;
       const date = Number.isFinite(start)?new Date(start+i*86400000).toISOString().slice(0,10):'';
-      if (item.small_end_date && date>item.small_end_date) break;
+      if ((asOf && date>=asOf) || (item.small_end_date && date>item.small_end_date)) break;
       const value = dates.length ? byDate.get(date) : observedQuantity(daily[i]);
       if (!Number.isFinite(value)) break;
       prefix.push(value);
@@ -339,10 +339,48 @@
     return end>=prior && observedRate(curve[23])===1 ? Math.round(total*(end-prior)) : NaN;
   }
 
-  function smallReferenceScore(item = {}, target = {}, current = {}, minimumEvidence = 3) {
+  // Preserve the measured volume while stretching only the middle of a closed reference window.
+  function alignedSmallCumulative(reference, sourceDays, targetDays, n, complete) {
+    if (sourceDays === targetDays || n <= 2) {
+      return reference.length >= n ? reference.slice(0,n).reduce((a,b)=>a+b,0) : NaN;
+    }
+    if (!complete || sourceDays < 5 || targetDays < 5 || reference.length !== sourceDays) return NaN;
+    let total=0;
+    const curve=reference.map(value=>(total+=value));
+    if (total === 0) return 0;
+    const fraction=stretchCompletion(curve,targetDays)[n-1];
+    return Number.isFinite(fraction) ? total*fraction : NaN;
+  }
+
+  function smallSlopeEvidence(completed, reference, target, item, factor) {
+    const targetDays=Number(target.smallDays), sourceDays=Number(item.days);
+    if (!(targetDays>0 && sourceDays>0)) return null;
+    const targetStart=target.smallStartDate, sourceStart=item.small_start_date || item.dates?.[0];
+    const corrected=(values,start,i)=>values[i]/factor(start,i);
+    const pairs=[];
+    // Compare the last three daily changes only. Keep launch and closing effects at their own ages.
+    for (let i=Math.max(2,completed.length-3);i<completed.length;i++) {
+      const closing=i>=targetDays-2, j=closing?sourceDays-(targetDays-i):i;
+      if (j<2 || j>=reference.length || (!closing && j>=sourceDays-2)) continue;
+      const left=corrected(completed,targetStart,i)/corrected(completed,targetStart,i-1);
+      const right=corrected(reference,sourceStart,j)/corrected(reference,sourceStart,j-1);
+      if (!Number.isFinite(left) || !Number.isFinite(right)) continue;
+      pairs.push({i,j,left,right,similarity:left===right?1:Math.min(left,right)/Math.max(left,right)});
+    }
+    if (pairs.length<2) return null;
+    const scores=pairs.map(row=>row.similarity).sort((a,b)=>a-b);
+    const middle=Math.floor(scores.length/2);
+    const format=(value,day)=>`D${day+1} ${((value-1)*100).toFixed(1)}%`;
+    return {
+      value:scores.length%2?scores[middle]:(scores[middle-1]+scores[middle])/2,
+      evidence:pairs.map(p=>format(p.left,p.i)).join('、')+' ↔ '+pairs.map(p=>format(p.right,p.j)).join('、'),
+    };
+  }
+
+  function smallReferenceScore(item = {}, target = {}, current = {}, minimumEvidence = 3, weights = smallScoreWeights) {
     current = current || {};
     const parts = [];
-    const add = (key, value, evidence) => parts.push({ key, value, evidence, weight:smallScoreWeights[key] });
+    const add = (key, value, evidence) => parts.push({ key, value, evidence, weight:weights[key] ?? smallScoreWeights[key] });
     const itemTier = String(item.tier || '');
     const targetTier = String(target.tier || '');
     const sameBody = ['SUV', 'MPV', '轿车'].some(word => targetTier.includes(word) && itemTier.includes(word));
@@ -361,24 +399,36 @@
       ? Math.max(0, 1 - Math.abs(targetDays - itemDays) / Math.max(targetDays, 36)) : NaN,
     `${targetDays || 0}天 ↔ ${itemDays || 0}天`);
     const completed = current.completedOrders || [], n=completed.length;
-    const reference = smallReferenceDailyPrefix(item,Math.max(1,n));
+    const reference = smallReferenceDailyPrefix(item,Math.max(itemDays||0,n,1),current.asOf);
     const hourly = current.d1Hours;
     const quantities = [];
-    if (n) quantities.push(['d1','D1 全天',completed[0],reference[0] ?? observedQuantity(item.small_hourly_total)]);
-    else if (hourly) quantities.push(['d1','D1 发布后前'+hourly.elapsed+'小时',hourly.orders,smallReferenceHourlyCount(item,reference[0],hourly.elapsed)]);
+    if (n) {
+      const start=item.small_start_date || item.dates?.[0];
+      const d1=!current.asOf || !start || start<current.asOf ? (reference[0] ?? observedQuantity(item.small_hourly_total)) : NaN;
+      quantities.push(['d1','D1 全天',completed[0],d1]);
+    }
+    else if (hourly) {
+      const sourceStart=item.small_start_date || item.dates?.[0];
+      const available=!current.asOf || !sourceStart || sourceStart<current.asOf;
+      quantities.push(['d1','D1 发布后前'+hourly.elapsed+'小时',hourly.orders,available?smallReferenceHourlyCount(item,reference[0],hourly.elapsed):NaN]);
+    }
     if (n>=2) {
       const sum=orders=>orders.reduce((total,value)=>total+observedQuantity(value),0);
-      quantities.push(['size','D1–D'+n+' 累计',sum(completed),reference.length===n?sum(reference):NaN]);
+      const equivalent=alignedSmallCumulative(reference,itemDays,targetDays,n,item.total_complete!==false);
+      quantities.push(['size','D1–D'+n+' 累计',sum(completed),equivalent]);
+      const slope=smallSlopeEvidence(completed,reference,target,item,current.factor || (()=>1));
+      if (slope) add('slope',slope.value,slope.evidence);
     }
     for (const [key,period,left,right] of quantities) {
       if (!Number.isFinite(left) || !Number.isFinite(right)) continue;
       const score=left===right?1:Math.min(left,right)/Math.max(left,right);
-      add(key,score,`${period} ${left}单 ↔ ${period} ${right}单`);
+      const aligned=key==='size' && n>2 && itemDays!==targetDays ? `（${itemDays}→${targetDays}天折算）` : '';
+      add(key,score,`${period} ${left}单 ↔ ${period} ${Math.round(right)}单${aligned}`);
     }
     const result=scoredEvidence(parts,minimumEvidence);
     const weight=result.parts.reduce((sum,part)=>sum+part.weight,0);
     result.score=weight?result.parts.reduce((sum,part)=>sum+part.value*part.weight,0)/weight:0;
-    result.eligible=result.eligible && quantities.every(([key])=>result.parts.some(part=>part.key===key));
+    result.eligible=result.eligible && weight>0 && quantities.every(([key])=>weights[key]===0 || result.parts.some(part=>part.key===key));
     return result;
   }
 
@@ -431,27 +481,30 @@
     });
   }
 
-  function smallHourlyReferenceScore(item = {}, current = {}, minimumEvidence = 1) {
+  const smallHourlyScoreWeights=Object.freeze({release_hour:.2,hour_slope:.5,hour_progress:.3});
+
+  function smallHourlyReferenceScore(item = {}, current = {}, minimumEvidence = 1, weights = smallHourlyScoreWeights) {
     const hours = (current.hours || []).filter(row => Number.isInteger(row.hour) && Number.isFinite(row.orders) && row.orders >= 0);
     const positive = hours.filter(row => row.orders > 0), inferred = positive.length ? Math.min(...positive.map(row => row.hour)) : -1;
     const start = Number.isInteger(current.startHour) && current.startHour >= 0 ? current.startHour : inferred;
     const refStart = smallHourlyStart(item), parts = [];
-    if (start >= 0 && refStart >= 0) parts.push({key:'release_hour',value:Math.max(0,1-Math.abs(start-refStart)/12),weight:.2,evidence:`${start}时 ↔ ${refStart}时`});
+    if (start >= 0 && refStart >= 0) parts.push({key:'release_hour',value:Math.max(0,1-Math.abs(start-refStart)/12),weight:weights.release_hour,evidence:`${start}时 ↔ ${refStart}时`});
     const curve = smallHourlyCurve(item,start), last = hours.length ? Math.max(...hours.map(row=>row.hour)) : -1;
     const counts = Array(24).fill(0);hours.forEach(row=>counts[row.hour]+=row.orders);
     const observed = counts.reduce((a,b)=>a+b,0), cut = curve[last];
-    if (last>start && observed>0 && cut>0) {
+    if (start>=0 && last>start && observed>0 && cut>0 && curve.slice(start,last+1).every(Number.isFinite)) {
       let actual=0,previous=0,slopeGap=0,cumulativeGap=0;
       for(let hour=start;hour<=last;hour++) {
-        const value=curve[hour];if(!Number.isFinite(value))return scoredEvidence(parts,minimumEvidence);
+        const value=curve[hour];
         actual+=counts[hour];slopeGap+=Math.abs(counts[hour]/observed-(value-previous)/cut);
         cumulativeGap+=Math.abs(actual/observed-value/cut);previous=value;
       }
-      parts.push({key:'hour_slope',value:Math.max(0,1-slopeGap/2),weight:.5,evidence:`发布后${last-start+1}小时新增量归一化比较`});
-      parts.push({key:'hour_progress',value:Math.max(0,1-cumulativeGap/(last-start+1)),weight:.3,evidence:`截至${last}时的各小时累计占比比较`});
+      parts.push({key:'hour_slope',value:Math.max(0,1-slopeGap/2),weight:weights.hour_slope,evidence:`发布后${last-start+1}小时新增量归一化比较`});
+      parts.push({key:'hour_progress',value:Math.max(0,1-cumulativeGap/(last-start+1)),weight:weights.hour_progress,evidence:`截至${last}时的各小时累计占比比较`});
     }
     const result=scoredEvidence(parts,minimumEvidence),weight=parts.reduce((sum,part)=>sum+part.weight,0);
     result.score=weight?parts.reduce((sum,part)=>sum+part.value*part.weight,0)/weight:0;
+    result.eligible=result.eligible && weight>0;
     return result;
   }
 
@@ -633,13 +686,14 @@
 
   // Release age uses complete seven-day bins, not each model's latest weeks.
   // Missing or unfinished days invalidate that bin; zero remains a real value.
-  function releaseWeeks({rows=[],launchDate,today,factor=()=>1}={}) {
+  function releaseWeeks({rows=[],launchDate,today,since='',factor=()=>1}={}) {
     const start=Date.parse(`${launchDate}T00:00:00Z`),now=Date.parse(`${today}T00:00:00Z`);
     if(!Number.isFinite(start)||!Number.isFinite(now)||now<=start)return [];
     const days=new Map();
     for(const row of rows)days.set(row.date,days.has(row.date)?null:row);
     const weeks=[];
-    for(let index=0;index<Math.floor((now-start)/604800000);index++){
+    const firstWeek=since?Math.max(0,Math.ceil((Date.parse(since+'T00:00:00Z')-start)/604800000)):0;
+    for(let index=firstWeek;index<Math.floor((now-start)/604800000);index++){
       const dates=Array.from({length:7},(_,i)=>new Date(start+(index*7+i)*86400000).toISOString().slice(0,10));
       const values=dates.map(day=>days.get(day)),factors=dates.map(day=>Number(factor(day)));
       if(!values.every(row=>row&&row.complete!==false&&Number.isFinite(observedQuantity(row.lock)))||!factors.every(v=>Number.isFinite(v)&&v>0))continue;
@@ -656,7 +710,49 @@
     return {weeks:pairs.map(row=>row.week),current:pairs.map(row=>row.level),reference:pairs.map(row=>lookup.get(row.week))};
   }
 
-  function steadyReferenceScore(item = {}, target = {}, current = {}, minimumEvidence = 3) {
+  const steadyScoreWeights = Object.freeze({tier:.05,energy:.05,node:.05,launch_shape:.60,steady_shape:.25});
+
+  function steadyReferenceStart(today) {
+    const date = new Date(today+'T00:00:00Z');
+    const lastDay = new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()-2,0)).getUTCDate();
+    return new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()-3,Math.min(date.getUTCDate(),lastDay))).toISOString().slice(0,10);
+  }
+
+  // Keep bridge allocations within each week, with rising daily intensity across
+  // a month's forecast weeks. Normalize partial weeks by their covered days.
+  function steadyMonthlyAllocation(dates, planned) {
+    const months = new Map(), result = [...planned];
+    dates.forEach((date,index)=>{
+      const month = date.slice(0,7);
+      if (!months.has(month)) months.set(month,new Map());
+      const weeks = months.get(month);
+      const monday = Math.floor((dateNumber(date)/86400000+3)/7);
+      if (!weeks.has(monday)) weeks.set(monday,[]);
+      weeks.get(monday).push(index);
+    });
+    for (const weeks of months.values()) {
+      if (weeks.size < 2) continue;
+      const groups = [...weeks.values()];
+      const totals = groups.map(group=>group.reduce((n,i)=>n+planned[i],0));
+      const total = totals.reduce((a,b)=>a+b,0);
+      if (!total) continue;
+      const monthlyMean = total/groups.reduce((n,group)=>n+group.length,0);
+      let previous = 0;
+      const weights = groups.map((group,i)=>{
+        const level = Math.max(totals[i]/group.length,i?previous+monthlyMean*.05:0);
+        previous = level;
+        return level*group.length;
+      });
+      const weekVolumes = distributeInteger(total,weights);
+      groups.forEach((group,w)=>{
+        const daily = distributeInteger(weekVolumes[w],group.map(i=>planned[i]));
+        group.forEach((index,i)=>{result[index]=daily[i];});
+      });
+    }
+    return result;
+  }
+
+  function steadyReferenceScore(item = {}, target = {}, current = {}, minimumEvidence = 3, weights = steadyScoreWeights) {
     const parts = [];
     const add = (key, value, evidence) => parts.push({ key, value, evidence });
     add('tier', isKnownAttribute(target.tier) && isKnownAttribute(item.tier)
@@ -668,22 +764,17 @@
     add('node', isKnownAttribute(target.node) && isKnownAttribute(item.node)
       ? (target.node === item.node ? 1 : 0.62) : NaN,
     `${target.node || '未维护'} ↔ ${item.node || '未维护'}`);
-    const currentLockRate = observedRate(current.lock_rate);
-    const itemLockRate = observedRate(item.lock_rate);
-    add('lock', Number.isFinite(currentLockRate) && Number.isFinite(itemLockRate)
-      ? 1 - Math.min(Math.abs(currentLockRate - itemLockRate), 1) : NaN,
-    `${(currentLockRate * 100 || 0).toFixed(1)}% ↔ ${(itemLockRate * 100 || 0).toFixed(1)}%`);
     const source=(item.direct_curve||[]).map(observedQuantity),horizon=current.launch_days||source.length;
     const adapted=source.length&&source.every(Number.isFinite)&&(!item.launch_days||source.length===Number(item.launch_days))?stretchCompletion(source.reduce((out,v)=>{out.push((out.at(-1)||0)+v);return out;},[]),horizon):[];
     const reference=adapted.map((v,i)=>v-(i?adapted[i-1]:0)).slice(0,(current.direct_curve||[]).length);
     add('launch_shape',normalizedShapeSimilarity(current.direct_curve||[],reference),'全首销已观测段直接大定归一化形状；不比较绝对量');
     const aligned=alignedReleaseCurves(current.release_weeks||[],item.release_weeks||[]);
     add('steady_shape',normalizedShapeSimilarity(aligned.current,aligned.reference),'发布后同龄完整周的日历还原趋势；缺失周不补0');
-    const result=scoredEvidence(parts,minimumEvidence),weights={tier:.05,energy:.05,node:.05,lock:.1,launch_shape:.55,steady_shape:.2};
+    const result=scoredEvidence(parts.filter(part=>weights[part.key]>0),minimumEvidence);
     result.parts=result.parts.map(part=>({...part,weight:weights[part.key]}));
     const total=result.parts.reduce((sum,part)=>sum+part.weight,0);
     result.score=total?result.parts.reduce((sum,part)=>sum+part.value*part.weight,0)/total:0;
-    result.eligible=result.eligible&&result.parts.some(part=>part.key==='launch_shape');
+    result.eligible=result.eligible&&result.parts.some(part=>part.key==='launch_shape'||part.key==='steady_shape');
     return result;
   }
 
@@ -708,6 +799,28 @@
       else rows.push({label:`D${day+1}`, date, orders:Number(value), actual:true});
     }
     return {rows, missing, missingDates, expected, error:''};
+  }
+
+  function smallExtensionRows({start, originalEnd, end, today, originalRows, daily, fallback, todayFloor=0}) {
+    const days=(dateNumber(end)-dateNumber(originalEnd))/86400000;
+    const originalDays=(dateNumber(originalEnd)-dateNumber(start))/86400000+1;
+    if (!Number.isInteger(days) || days<0 || !Number.isInteger(originalDays) || originalDays<1 || originalDays+days>366)
+      return {error:'延期截止须在原小订结束日及之后，且总窗口最多366天'};
+    if (!days) return {rows:[],minimum:null};
+    const startExtension=shiftCalendarDate(originalEnd,2);
+    const checked=completedSmallOrderDays(startExtension,end,today,daily,fallback);
+    if (checked.error || checked.missingDates.length)
+      return {error:checked.error || '延期逐日小订缺失：'+checked.missingDates.join('、')};
+    const completed=originalRows.filter(row=>row.actual);
+    const minimum=Math.min(...(completed.length?completed:originalRows).map(row=>row.orders));
+    if (!Number.isFinite(minimum) || minimum<0)
+      return {error:'原小订窗口缺少可用日量，无法计算延期日量'};
+    const rows=Array.from({length:days},(_,i)=>{
+      const date=shiftCalendarDate(originalEnd,i+2),actual=i<checked.rows.length;
+      const orders=actual?checked.rows[i].orders:date===today?Math.max(minimum,todayFloor):minimum;
+      return {date,label:'D'+(originalDays+i+1),orders,actual};
+    });
+    return {rows,minimum};
   }
 
   // Bounded transition: protect the first future day, half participation on day 2.
@@ -841,7 +954,7 @@
     });
   }
 
-  function launchDirectLockBaseline({rows = [], launchDate, endDate, today, factor = () => 1}) {
+  function launchDirectBaseline({rows = [], launchDate, endDate, today, factor = () => 1}) {
     const unavailable = reason => ({available:false, level:null, ratio:null, reason});
     const valid = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
     if (!launchDate || !endDate || !today) return unavailable('首销日期缺失');
@@ -855,19 +968,17 @@
     const sample = [];
     for (let i=count-1;i>=0;i--) {
       const date = new Date(last.getTime()-i*86400000).toISOString().slice(0,10), row=byDate.get(date);
-      if (!row || !valid(row.direct) || !valid(row.gross) || !valid(row.lock) || row.direct>row.gross || row.lock>row.gross) return unavailable(`${date}首销直接大定/大定/锁单缺失或异常`);
+      if (!row || !valid(row.direct) || (valid(row.gross) && row.direct>row.gross)) return unavailable(`${date}首销直接大定缺失或异常`);
       const calendarFactor=factor(date);
       if (!Number.isFinite(calendarFactor) || calendarFactor<=0) return unavailable('日历系数无效');
-      sample.push({date,direct:row.direct,gross:row.gross,lock:row.lock,factor:calendarFactor});
+      sample.push({date,direct:row.direct,factor:calendarFactor});
     }
-    const gross=sample.reduce((sum,row)=>sum+row.gross,0),lock=sample.reduce((sum,row)=>sum+row.lock,0);
-    if (gross<=0) return unavailable('首销大定为0，无法计算锁单率');
-    const lockRate=lock/gross,values=sample.map(row=>row.direct*lockRate/row.factor);
+    const values=sample.map(row=>row.direct/row.factor);
     const average=items=>items.reduce((sum,value)=>sum+value,0)/items.length;
     const level=average(values),xMean=(values.length-1)/2,y=values.map(v=>Math.log1p(v)),yMean=average(y);
     const denominator=values.reduce((sum,_,i)=>sum+(i-xMean)**2,0);
     const slope=denominator?y.reduce((sum,v,i)=>sum+(i-xMean)*(v-yMean),0)/denominator:0;
-    return {available:true,level,ratio:count>=3?Math.exp(Math.max(-.7,Math.min(.7,slope*7))):1,lockRate,days:count,first:sample[0].date,last:sample.at(-1).date,flatTrend:count<3,curve:sample.map(row=>row.direct/row.factor),reason:''};
+    return {available:true,level,ratio:count>=3?Math.exp(Math.max(-.7,Math.min(.7,slope*7))):1,days:count,first:sample[0].date,last:sample.at(-1).date,flatTrend:count<3,curve:sample.map(row=>row.direct/row.factor),reason:''};
   }
 
   function applyObservedFloor(values, observed){
@@ -1020,7 +1131,7 @@
     intradayReference,
     intradayComponents,
     hourlyComparison,
-    launchDirectLockBaseline,
+    launchDirectBaseline,
     launchDirectObservations,
     recentSteadyBaseline,
     defaultBridgeWeights,
@@ -1030,6 +1141,7 @@
     smallDailyEvidence,
     anchoredAllocate,
     completedSmallOrderDays,
+    smallExtensionRows,
     DEFAULT_COMPLETION_FLOOR,
     protectCompletion,
     distributeInteger,
@@ -1041,6 +1153,7 @@
     smallReferenceScore,
     smallScoreObservation,
     smallScoreWeights,
+    smallHourlyScoreWeights,
     releaseStartHour,
     releaseHourForTarget,
     smallHourlyStart,
@@ -1048,7 +1161,7 @@
     smallHourlyCurve,
     smallHourlyReferenceScore,
     smallHourlyForecast,
-    steadyReferenceScore,
+    steadyReferenceScore, steadyScoreWeights, steadyReferenceStart, steadyMonthlyAllocation,
     releaseWeeks,
     alignedReleaseCurves,
   };

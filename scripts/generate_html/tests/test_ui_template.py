@@ -664,9 +664,9 @@ assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small
         module = (ROOT / "modules" / "sales_forecast.py").read_text(encoding="utf-8")
         self.assertIn("function renderLifecycleScorePage", script)
         self.assertIn("const smallScoreRules=", script)
-        self.assertIn("smallReferenceScore(item,target,current,minimumEvidence)", script)
+        self.assertIn("smallReferenceScore(item,target,current,minimumEvidence,scoreWeights)", script)
         self.assertIn("const steadyScoreRules=", script)
-        self.assertIn("steadyReferenceScore({...item,...right},target,left,minimumEvidence)", script)
+        self.assertIn("steadyReferenceScore({...item,...right},target,left,minimumEvidence,scoring)", script)
         self.assertIn("有效单项相似度之和", script)
         self.assertIn('data-score-field="contribution"', script)
         self.assertIn("主辅权重不改变候选得分", script)
@@ -1069,7 +1069,7 @@ for(const length of [1,7,35,120]){
 
     def test_forecast_manual_drafts_and_imports_are_saved_locally(self):
         script = read_template(ROOT / "templates/dashboard.js")
-        self.assertIn("const forecastStorageKey='sales-forecast-independent-v1:'+location.pathname", script)
+        self.assertIn("sandboxMode?'forecast-sandbox-drafts-v1:':'sales-forecast-independent-v1:'", script)
         self.assertIn("localStorage.setItem(forecastStorageKey", script)
         self.assertIn("localStorage.getItem(forecastStorageKey)", script)
         self.assertIn("root._forecastTouched?.has(forecastDraftControlKey(control))", script)

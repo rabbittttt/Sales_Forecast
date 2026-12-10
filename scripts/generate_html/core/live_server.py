@@ -109,13 +109,14 @@ class LiveMonitor:
                  clock=time.monotonic, scan_interval=60, stable_seconds=60,
                  output_file: Path | None = None, cache_files: tuple[Path, ...] = (), *,
                  build_from_current_summary: Callable[[], bytes | None] | None = None,
-                 service_version: str = "", page_version: str = ""):
+                 service_version: str = "", page_version: str = "", slices_dir: Path | None = None):
         self.scan = scan
         self.build = build
         self.clock = clock
         self.scan_interval = scan_interval
         self.stable_seconds = stable_seconds
         self.output_file = output_file
+        self.slices_dir = slices_dir
         self.cache_files = cache_files
         self._build_from_current_summary = build_from_current_summary
         self._startup_summary_checked = False
@@ -301,6 +302,10 @@ class LiveMonitor:
             LOGGER.info("生成期间输入再次变化，等待稳定后重新生成")
             return
         published_at = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+        if self.slices_dir is not None:
+            day = date.fromisoformat(current.day).isoformat()
+            self.slices_dir.mkdir(parents=True, exist_ok=True)
+            _write_text_atomic(self.slices_dir / (day + ".html"), content.decode("utf-8"))
         if self.output_file is not None:
             _write_text_atomic(self.output_file, content.decode("utf-8"))
             self._save_checkpoint(current, content, published_at)
@@ -360,10 +365,12 @@ class ForecastServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, address, monitor: LiveMonitor, asset_dir: Path | None = None, instance_id="", public_prefix="/", *, import_db=None, source_templates=None):
+    def __init__(self, address, monitor: LiveMonitor, asset_dir: Path | None = None, instance_id="", public_prefix="/", *, import_db=None, source_templates=None, replay=None):
         self.public_prefix = normalize_prefix(public_prefix)
         self.source_page = SourcePage(source_templates) if source_templates is not None else None
         self.monitor = monitor
+        self.replay = replay
+        self.replay_lock = threading.Lock()
         self.instance_id = instance_id
         self.imports = ImportStore(import_db) if import_db is not None else None
         self.asset_dir = asset_dir
@@ -447,6 +454,11 @@ class ForecastHandler(BaseHTTPRequestHandler):
                        status=200 if path == "/healthz" or healthy else 503, head=head)
         elif path == "/api/imports" and self.server.imports:
             self._import_api(head)
+        elif path == "/api/slices" and self.server.monitor.slices_dir is not None:
+            folder = self.server.monitor.slices_dir
+            days = sorted((p.stem for p in folder.glob("????-??-??.html")
+                           if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", p.stem)), reverse=True)
+            self._send(json.dumps(days).encode(), "application/json; charset=utf-8", head=head)
         elif path == "/api/status":
             status = self.server.monitor.status()
             if status["error"]:
@@ -457,6 +469,50 @@ class ForecastHandler(BaseHTTPRequestHandler):
         elif path == "/__forecast_live.js":
             self._send(CLIENT_PATH.read_bytes(), "text/javascript; charset=utf-8", head=head)
         elif path in ("/", "/" + FORECAST_PAGE_NAME):
+            query = parse_qs(urlsplit(self.path).query)
+            sandbox = query.get("sandbox") == ["1"]
+            folder = self.server.monitor.slices_dir
+            if sandbox and "replay" in query:
+                if self.server.replay is None:
+                    self.send_error(404)
+                    return
+                day = query["replay"][0]
+                try:
+                    if date.fromisoformat(day).isoformat() != day or day > date.today().isoformat():
+                        raise ValueError
+                except ValueError:
+                    self.send_error(400)
+                    return
+                if not self.server.replay_lock.acquire(blocking=False):
+                    self.send_error(503, "Sandbox replay busy")
+                    return
+                try:
+                    content = self.server.replay(day)
+                except (OSError, ValueError, RuntimeError):
+                    LOGGER.exception("沙盒历史回算失败：%s", day)
+                    content = None
+                finally:
+                    self.server.replay_lock.release()
+                if not content:
+                    self.send_error(503, "Historical forecast unavailable")
+                    return
+                self._send(content.replace(b"</head>", b'<meta name="forecast-slices" content="api/slices"></head>', 1),
+                           "text/html; charset=utf-8", head=head)
+                return
+            if sandbox and "slice" in query:
+                day = query["slice"][0]
+                if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day) or folder is None:
+                    self.send_error(404)
+                    return
+                try:
+                    content = (folder / (day + ".html")).read_bytes()
+                except FileNotFoundError:
+                    self.send_error(404)
+                    return
+                metadata = (f'<meta name="forecast-slice-date" content="{day}">'
+                            '<meta name="forecast-slices" content="api/slices"></head>').encode()
+                self._send(content.replace(b"</head>", metadata, 1), "text/html; charset=utf-8", head=head)
+                return
             content, revision = self.server.monitor.page()
             status = self.server.monitor.status()
             if content is None:
@@ -475,6 +531,11 @@ class ForecastHandler(BaseHTTPRequestHandler):
                 return
             if self.server.source_page:
                 content = self.server.source_page.render(content, revision)
+            if folder is not None:
+                content = content.replace(b"</head>", b'<meta name="forecast-slices" content="api/slices"></head>', 1)
+            if sandbox:
+                self._send(content, "text/html; charset=utf-8", head=head)
+                return
             if self.server.imports:
                 content = content.replace(b"</head>", b'<meta name="forecast-import-api" content="api/imports"></head>', 1)
             previous = ' data-previous-result="true"' if status["previous_result"] else ""

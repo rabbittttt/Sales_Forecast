@@ -266,7 +266,7 @@ def build(
 
 
 def _build(input_dir, output_file, *, disable_sales_forecast=False, campaign_revision=None,
-           force_refresh=False, reuse_summary_only=False):
+           force_refresh=False, reuse_summary_only=False, replay_day=None):
     build_started = perf_counter()
     if assert_output_is_private(output_file) == forecast_database_path(PROJECT_ROOT):
         raise ValueError("HTML 输出不能覆盖销量汇总数据库")
@@ -274,6 +274,12 @@ def _build(input_dir, output_file, *, disable_sales_forecast=False, campaign_rev
     LOGGER.info("输入目录: %s", input_dir)
     LOGGER.info("输出文件: %s", output_file)
     config = load_config(ROOT / "config.json")
+    published_as_of = config.get("forecast_as_of_date") or ""
+    if replay_day is not None:
+        if not reuse_summary_only or force_refresh:
+            raise ValueError("历史回算只读已发布汇总")
+        config["forecast_as_of_date"] = replay_day.isoformat()
+        config["sandbox_replay"] = True
     if campaign_revision is not None:
         config["campaign_revision"] = campaign_revision
     if force_refresh:
@@ -308,7 +314,7 @@ def _build(input_dir, output_file, *, disable_sales_forecast=False, campaign_rev
             source_count = len(store.items)
         else:
             metadata = resources.enter_context(current_forecast_snapshot(
-                input_dir, summary_path, config.get("forecast_as_of_date") or "", reuse_only=reuse_summary_only))
+                input_dir, summary_path, published_as_of, reuse_only=reuse_summary_only))
             source_count = metadata["source_count"]
             store.load_errors.extend(metadata["load_errors"])
             for error in store.load_errors:
@@ -380,7 +386,7 @@ def _build(input_dir, output_file, *, disable_sales_forecast=False, campaign_rev
         manifest = forecast_manifest({
             "meta": {
                 "title": config["title"],
-                "generated_at": datetime.now().isoformat(timespec="seconds"),
+                "generated_at": replay_day.isoformat() + "T23:59:59" if replay_day else datetime.now().isoformat(timespec="seconds"),
                 "input_dir": str(input_dir),
             },
             "config": config,
@@ -464,6 +470,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--check", action="store_true", help="Return a non-zero exit code when validation warnings exist.")
     parser.add_argument("--no-open", action="store_true", help="Generate the HTML without opening the default browser.")
+    parser.add_argument("--sandbox-date", type=date.fromisoformat, help="仅从当前发布的汇总回算指定业务日")
     parser.add_argument("--debug", action="store_true", help="输出调试日志，用于排查数据解析问题。")
     parser.add_argument("--log-dir", type=Path, help="指定本次生成的日志目录，默认随 HTML 输出")
     refresh_mode = parser.add_mutually_exclusive_group()
@@ -499,6 +506,12 @@ def cleanup_input_cache(output_dir: Path) -> None:
 def main() -> int:
     args = parse_args()
     assert_output_is_private(args.output)
+    if getattr(args, "sandbox_date", None):
+        if not args.reuse_summary_only or args.sandbox_date > date.today():
+            raise ValueError("沙盒回算须使用历史日期及只读汇总模式")
+        with campaign_batch(published_path(PROJECT_ROOT)) as revision:
+            _build(args.input, args.output, campaign_revision=revision, reuse_summary_only=True, replay_day=args.sandbox_date)
+        return 0
     with build_lock(PROJECT_ROOT):
         log_file = configure_runtime(args.output.parent, args.debug, getattr(args, "log_dir", None))
         try:

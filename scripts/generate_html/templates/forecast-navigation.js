@@ -80,6 +80,7 @@
     statusArea.append(sources.querySelector('[data-forecast-current-day]'), menu);
     meta.append(statusArea, sources.querySelector('[data-forecast-reset]'));
     menu.append(toggle, sources);
+    bindSandboxMenu(sources);
     host.append(meta);
     host.hidden = false;
     root._forecastToolbar = meta;

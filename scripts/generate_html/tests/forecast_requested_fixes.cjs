@@ -78,5 +78,18 @@ assert(score(reference,'direct_share',target).score>score({...reference,small:18
 assert.equal(score(reference,'direct_share',target).parts.find(p=>p.key==='size').weight,.16);
 assert(!score(reference,'direct_share',target).parts.some(p=>p.key==='final'));
 assert(!score(reference,'direct_share',{...target,tier:'未知',node:'—'}).parts.some(p=>['tier','node'].includes(p.key)));
-for(const rate of [0,.5,1])assert(ForecastMath.steadyReferenceScore({lock_rate:rate},{},{lock_rate:rate}).parts.some(p=>p.key==='lock'&&p.value===1));
-for(const rate of [null,'',-1,1.2])assert(!ForecastMath.steadyReferenceScore({lock_rate:rate},{},{lock_rate:0}).parts.some(p=>p.key==='lock'));
+for(const rate of [0,.5,1,null,'',-1,1.2])assert(!ForecastMath.steadyReferenceScore({lock_rate:rate},{},{lock_rate:rate}).parts.some(p=>p.key==='lock'));
+assert.equal(ForecastMath.steadyReferenceStart('2026-05-31'),'2026-02-28');
+const cutoff='2026-01-04';
+const weeks=ForecastMath.releaseWeeks({launchDate:'2026-01-01',today:'2026-01-22',since:cutoff,
+  rows:Array.from({length:21},(_,i)=>({date:'2026-01-'+String(i+1).padStart(2,'0'),lock:10}))});
+assert.deepEqual(weeks.map(row=>row.week),[2,3]);
+const dates=Array.from({length:28},(_,i)=>new Date(Date.UTC(2026,3,20+i)).toISOString().slice(0,10));
+const planned=dates.map((_,i)=>i%7===6?150:100);
+const shaped=ForecastMath.steadyMonthlyAllocation(dates,planned);
+const sum=(values,lo,hi)=>values.slice(lo,hi).reduce((a,b)=>a+b,0);
+assert.equal(sum(shaped,0,11),sum(planned,0,11)); // April, including the partial week.
+assert.equal(sum(shaped,11,28),sum(planned,11,28));
+assert(sum(shaped,7,11)/4>sum(shaped,0,7)/7);
+assert(sum(shaped,21,28)>sum(shaped,14,21));
+assert(shaped[20]>shaped[19]); // Source calendar weighting is retained inside each week.

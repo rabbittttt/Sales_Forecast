@@ -161,7 +161,7 @@ const start=source.indexOf('  const forecastStages=');
 const end=source.indexOf('  loadForecastState();',start);
 assert(start>=0&&end>start,'production state loader must be found');
 const load=new Function('location','localStorage','FORECAST_APP',`
-  const DATA={};
+  const DATA={config:{}};
   ${source.slice(start,end)}
   loadForecastState();
   return {drafts:[...forecastDrafts],imports:[...importedForecastRows],
@@ -197,6 +197,15 @@ assert.deepEqual(moved.writes,[newKey]);
 assert.deepEqual(JSON.parse(moved.storage.get(newKey)),saved);
 assert.equal(moved.storage.get(oldKey),raw,'migration copies, never deletes the old state');
 assert.deepEqual(moved.reads,[newKey,oldKey]);
+for(const slice of ['', '2026-11-09']){
+  const url=new URL(page);
+  url.searchParams.set('sandbox','1');
+  if(slice)url.searchParams.set('slice',slice);
+  const isolated=probe(url,{[newKey]:raw,[oldKey]:raw});
+  assert.deepEqual(isolated.result.drafts,[]);
+  assert.deepEqual(isolated.reads,['forecast-sandbox-drafts-v1:'+page.pathname+':'+slice]);
+  assert.deepEqual(isolated.writes,[]);
+}
 const newer=JSON.parse(raw);newer.drafts[0][1].controls[0].value='73';newer.imports[0][1].rows[0].quantity=99;
 const preferred=probe(page,{[newKey]:JSON.stringify(newer),[oldKey]:raw});
 assert.deepEqual(preferred.result.drafts,newer.drafts);

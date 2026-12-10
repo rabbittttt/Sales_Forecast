@@ -13,6 +13,30 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is required for forecast math numeric tests")
 class ForecastMathTests(unittest.TestCase):
+    def test_extended_small_order_window_replaces_estimates_with_dated_observations(self):
+        cases = self.run_node('''(() => {
+          const base = {start:'2026-09-01',originalEnd:'2026-09-03',end:'2026-09-07',
+            today:'2026-09-05',originalRows:[{orders:17,actual:true},{orders:5,actual:true},{orders:2,actual:false}],
+            daily:[{date:'2026-09-04',orders:0}],todayFloor:9};
+          return [m.smallExtensionRows(base),m.smallExtensionRows({...base,daily:[]}),
+            m.smallExtensionRows({...base,originalRows:[{orders:0,actual:true}]}),
+            m.smallExtensionRows({...base,today:'2026-08-31',originalRows:[{orders:4},{orders:2}]}),
+            m.smallExtensionRows({...base,end:'2026-09-02'})];
+        })()''')
+        self.assertEqual([r['orders'] for r in cases[0]['rows']], [0, 9, 5, 5])
+        self.assertEqual([r['actual'] for r in cases[0]['rows']], [True, False, False, False])
+        self.assertIn('2026-09-04', cases[1]['error'])
+        self.assertEqual(cases[2]['minimum'], 0)
+        self.assertEqual([r['orders'] for r in cases[3]['rows']], [2, 2, 2, 2])
+        self.assertIn('截止', cases[4]['error'])
+
+    def test_blind_order_flag_requires_an_explicit_value(self):
+        from modules.sales_forecast import _blind_order_flag
+
+        self.assertIsNone(_blind_order_flag({'车型': '测试盲订'}))
+        self.assertTrue(_blind_order_flag({}, {'是否盲订': '有'}))
+        self.assertFalse(_blind_order_flag({'是否盲订': False}, {'是否盲订': True}))
+
     def test_missing_primary_conversion_does_not_dilute_valid_auxiliary(self):
         from modules.sales_forecast import _history_item
         primary = _history_item({'传播名':'X6M', '小订转化率':None}, True)
@@ -105,7 +129,7 @@ class ForecastMathTests(unittest.TestCase):
         self.assertEqual(self.run_node("m.stretchCompletion([.1,.4,.3,.8,1],10)"), [])
 
     def test_full_launch_baseline_retains_early_and_middle_observations(self):
-        result = self.run_node("(()=>{const rows=Array.from({length:30},(_,i)=>({date:'2026-09-'+String(i+1).padStart(2,'0'),direct:i===0?300:30,gross:500,lock:400}));const args={rows,launchDate:'2026-09-01',endDate:'2026-09-30',today:'2026-10-01'};const a=m.launchDirectLockBaseline(args);rows[10].direct=400;return [a,m.launchDirectLockBaseline(args)];})()")
+        result = self.run_node("(()=>{const rows=Array.from({length:30},(_,i)=>({date:'2026-09-'+String(i+1).padStart(2,'0'),direct:i===0?300:30,gross:500,lock:400}));const args={rows,launchDate:'2026-09-01',endDate:'2026-09-30',today:'2026-10-01'};const a=m.launchDirectBaseline(args);rows[10].direct=400;return [a,m.launchDirectBaseline(args)];})()")
         self.assertEqual(result[0]['days'], 30)
         self.assertNotEqual(result[0]['level'], result[1]['level'])
         self.assertNotEqual(result[0]['ratio'], result[1]['ratio'])
@@ -228,15 +252,16 @@ class ForecastMathTests(unittest.TestCase):
                 result = self.run_node(f"m.resolveBridgeWeights({json.dumps(text)}, 4)")
                 self.assertTrue(result['error'])
 
-    def test_launch_direct_lock_uses_completed_days_and_same_window_rate(self):
-        result = self.run_node("m.launchDirectLockBaseline({launchDate:'2026-09-01',endDate:'2026-09-03',today:'2026-09-03',rows:[{date:'2026-09-01',direct:40,gross:100,lock:80},{date:'2026-09-02',direct:60,gross:100,lock:80},{date:'2026-09-03',direct:999,gross:999,lock:999}]})")
+    def test_launch_direct_baseline_uses_completed_direct_orders(self):
+        result = self.run_node("m.launchDirectBaseline({launchDate:'2026-09-01',endDate:'2026-09-03',today:'2026-09-03',rows:[{date:'2026-09-01',direct:40,gross:100,lock:80},{date:'2026-09-02',direct:60,gross:100,lock:80},{date:'2026-09-03',direct:999,gross:999,lock:999}]})")
         self.assertTrue(result['available'])
         self.assertEqual(result['days'], 2)
-        self.assertAlmostEqual(result['level'], 40)
+        self.assertAlmostEqual(result['level'], 50)
+        self.assertEqual((result['first'],result['last']),('2026-09-01','2026-09-02'))
         self.assertEqual(result['ratio'], 1)
 
     def test_launch_direct_lock_missing_is_not_zero_or_historical(self):
-        result = self.run_node("m.launchDirectLockBaseline({launchDate:'2026-09-01',endDate:'2026-09-03',today:'2026-09-02',rows:[{date:'2026-09-01',direct:null,gross:100,lock:80}]})")
+        result = self.run_node("m.launchDirectBaseline({launchDate:'2026-09-01',endDate:'2026-09-03',today:'2026-09-02',rows:[{date:'2026-09-01',direct:null,gross:100,lock:80}]})")
         self.assertFalse(result['available'])
         self.assertIsNone(result['level'])
 
@@ -402,14 +427,52 @@ class ForecastMathTests(unittest.TestCase):
         self.assertEqual(baseline, future, 'Historical D3 and final total cannot affect a D2 score')
         parts = {part['key']: part for part in different_d1['parts']}
         self.assertEqual({key: part['weight'] for key, part in parts.items()},
-                         {'d1': .35, 'size': .30, 'tier': .15, 'node': .10, 'energy': .05, 'days': .05})
+                         {'d1': .25, 'size': .20, 'tier': .06, 'node': .04, 'energy': .02, 'days': .03})
         self.assertEqual(parts['d1']['value'], .5)
         self.assertEqual(parts['size']['value'], 1)
         self.assertAlmostEqual(baseline['score'], 1)
-        self.assertAlmostEqual(different_d1['score'], .825)
+        self.assertAlmostEqual(different_d1['score'], (.25*.5 + .35)/.60)
         first_keys = {part['key'] for part in first_day['parts']}
         self.assertIn('d1', first_keys)
         self.assertNotIn('size', first_keys, 'Do not count the first day twice')
+
+    def test_small_score_stretches_only_closed_history_middle(self):
+        result = self.run_node("""(()=>{
+          const target={smallDays:8,smallStartDate:'2026-11-01'};
+          const item={days:6,small_start_date:'2026-10-01',daily_actual:true,daily_orders:[60,40,20,20,30,50]};
+          const get=(completedOrders, extra={}, asOf='2026-11-08')=>m.smallReferenceScore(
+            {...item,...extra},target,{completedOrders,asOf}).parts.find(p=>p.key==='size');
+          return [2,3,4,5,6,7,8].map(n=>get([60,40,10,10,10,10,30,50].slice(0,n)))
+            .concat([get([60,40,10],{total_complete:false}),get([60,40,10],{},'2026-10-05'),
+                     get([60,40,10],{daily_orders:[60,40,null,20,30,50]})]);
+        })()""")
+        for row in result[:7]:
+            self.assertAlmostEqual(row["value"], 1)
+        self.assertIn("6→8天折算", result[5]["evidence"])
+        self.assertEqual(result[7:], [None]*3)
+
+    def test_small_slope_compares_completed_observations_with_calendar_and_closing_alignment(self):
+        results=self.run_node("""(()=>{
+          const ref={days:6,small_start_date:'2026-10-01',daily_actual:true,daily_orders:[10,20,10,20,10,40]};
+          const target={smallDays:8,smallStartDate:'2026-11-01'};
+          const observed=[10,20,20,20,99,20,10,40];
+          const calc=(count,factor,orders=observed,weights=m.smallScoreWeights)=>m.smallReferenceScore(
+            ref,target,{completedOrders:orders.slice(0,count),factor},3,weights);
+          const factor=(date,index)=>date===target.smallStartDate && index===2?2:1;
+          const get=(...args)=>calc(...args).parts.find(p=>p.key==='slope');
+          return [get(3,factor),get(4,factor),get(4,()=>1),get(4,factor,[10,0,20,20]),get(8,factor),
+            calc(4,()=>1,observed,{...m.smallScoreWeights,slope:1,d1:0,size:0,days:0}).score];
+        })()""")
+        insufficient, aligned, unadjusted, zero, closing, custom = results
+        self.assertIsNone(insufficient)
+        self.assertIsNone(zero)
+        self.assertAlmostEqual(aligned['value'], 1)
+        self.assertEqual(aligned['weight'], .40)
+        self.assertAlmostEqual(unadjusted['value'], .5)
+        self.assertAlmostEqual(closing['value'], 1)
+        self.assertIn('D7', closing['evidence'])
+        self.assertIn('D5', closing['evidence'])
+        self.assertAlmostEqual(custom, .5)
 
     def test_small_score_d1_partial_compares_the_same_hours_since_release(self):
         history = {'release_start_hour': 18, 'daily_orders': [300, 50, 900],
@@ -461,7 +524,7 @@ class ForecastMathTests(unittest.TestCase):
             [{'tier': '轿车', 'node': '改款'}, {'completedOrders': []}],
         ])
         self.assertGreater(volumes_match['score'], metadata_match['score'])
-        self.assertAlmostEqual(no_volume['score'], (.15*.45 + .10*.62 + .05 + .05)/.35)
+        self.assertAlmostEqual(no_volume['score'], (.06*.45 + .04*.62 + .02 + .03)/.15)
 
     def test_steady_reference_requires_three_valid_evidence_items(self):
         insufficient = self.run_node(

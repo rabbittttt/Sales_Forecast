@@ -1256,14 +1256,24 @@ def restrict_launch_reference(item, master, today):
             item[field] = None
 
 
-def read_public_forecast(book, history, today=None):
+def read_public_forecast(book, history, today=None, *, replay=False):
     """Reconstruct raw candidates from public business cells; resolve stages later."""
     from core.model_identity import model_key
     from modules.sales_forecast import _read_model_mapping, _read_model_master, _master_record, _brand
     current = today or date.today()
+    cutoff = current.isoformat()
 
     masters = table_records(book, MASTER_SHEET)
     days = table_records(book, DAILY_SHEET)
+    if replay:
+        days = [row for row in days if (day := calendar_day(row.get("日期"))) and day <= cutoff]
+        # The published candidate rows also contain terminal ratios, source-quality scores
+        # and quantities without observation timestamps. Only closed launches can supply
+        # these fields; dated facts of active targets remain available in profiles.
+        master_by_name = {row.get("历史传播名"): row for row in masters}
+        history[:] = [item for item in history if (end := calendar_day(
+            master_by_name.get(item["model"], {}).get("首销结束") or item.get("end_date"))) and end < cutoff]
+
     canonical = "字段来源" in [c.value for c in book[DAILY_SHEET][1]]
     mapping, model_master = _read_model_mapping(), _read_model_master()
     grouped = {}
@@ -1311,6 +1321,8 @@ def read_public_forecast(book, history, today=None):
         applies = has_reservation(row) is not False
         reported_small = row.get("总小订")
         small_total = reported_small if applies and (row.get("小订参考总量有效", True) or reported_small == 0) else None
+        if replay and not (calendar_day(row.get("小订结束")) and calendar_day(row.get("小订结束")) < cutoff):
+            small_total = None
         windows[model_key(model)] = {"generation": model, "history_model": row.get("历史传播名"),
             "primary_generation": row.get("primary_generation") or model,
             "secondary_generation": row.get("secondary_generation") or "",
@@ -1359,6 +1371,11 @@ def read_public_forecast(book, history, today=None):
         profile = by_model.get(row.get("订单分析代际名"))
         if profile is None:
             continue
+        if replay:
+            reservation_end = windows[model_key(profile["model"])].get("small_end_date")
+            source_end = calendar_day(row.get("数据结束"))
+            if not reservation_end or reservation_end >= cutoff or not source_end or source_end > cutoff:
+                continue
         prefix = "cancel" if row.get("来源类型") == "小订退订" else "launch"
         value = row.get("总小订")
         profile[prefix + "_total_small"] = value or 0
@@ -1379,7 +1396,7 @@ def read_public_forecast(book, history, today=None):
         for row in table_records(book, sheet):
             model, d = row.get("订单分析代际名"), iso_day(row.get("日期"))
             profile = by_model.get(model)
-            if profile is None or d > current.isoformat():
+            if profile is None or d > cutoff or (replay and not d):
                 continue
             value = row.get(label)
             if key == "small_hourly_days":
@@ -1462,12 +1479,18 @@ def read_public_forecast(book, history, today=None):
         else:
             daily = [r.get("小订数量") for r in selected]
             dates = [iso_day(r.get("日期")) for r in selected]
+        if replay and (not start or start > cutoff):
+            continue
         final_total = row.get("总小订")
+        if replay and not (end and end < cutoff):
+            final_total = None
         if type(final_total) not in (int, float) or not math.isfinite(final_total) or final_total < 0:
             final_total = None
         complete = bool(final_total and end and end < current.isoformat() and row.get("小订参考总量有效", True))
         actual = any(value is not None for value in daily)
-        if canonical or complete or final_total == 0:
+        if replay and final_total is None:
+            total = None
+        elif canonical or complete or final_total == 0:
             total = final_total
         else:
             total = sum(v for v in daily if v is not None) if actual else None
@@ -1497,7 +1520,7 @@ def read_public_forecast(book, history, today=None):
                 model_key(generation or name), start or "no-date", str(source_sheet or "no-sheet")))}
         completed = max((current-date.fromisoformat(start)).days, 0) if start else 0
         item["cancel_progress"] = [small_cancel_curves.get(name, {}).get(f"D{i+1}")
-                                   for i in range(min(int(item.get("days") or 0), completed))]
+                                   for i in range(min(int(item.get("days") or 0), completed))] if not replay or complete else []
         small.append(item)
     # Flat sales belongs to the primary generation, even when launch inputs
     # are split into independent editions. Derive its window without duplicating
@@ -1558,7 +1581,7 @@ def read_public_forecast(book, history, today=None):
             "daily": [{"date": iso_day(r["日期"]), "lock": r.get("交车锁单"), "gross": r.get("大定"), "complete": iso_day(r["日期"]) < current.isoformat()} for r in daily_rows],
             "source_file": filename, "source_sheet": WEEKLY_SHEET, "daily_source_sheets": sheets,
             "event_id": "|".join(("steady", model_key(model), str(filename))), "lock_rate": None, "launch_days": None})
-    if canonical:
+    if canonical or replay:
         for item in history:
             master = next((r for r in masters if r.get("历史传播名") == item["model"]), {})
             restrict_launch_reference(item, master, current)

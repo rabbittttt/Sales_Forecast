@@ -40,8 +40,8 @@
     const model = index(['车型（代际）','车型','代际','代际名','历史传播名']);
     const date = index(['日期','预测日期']);
     const quantity = index(['预测数量','预测销量','逐日预测销量']);
-    const small=index(['预测小订']),gross=index(['预测大定','预测总大定']);
-    if(model<0||date<0||(quantity<0&&small<0&&gross<0))throw Error('表头需要：车型（代际）、日期、预测小订、预测大定；大定为总大定，不是留存大定');
+    const small=index(['预测小订']),gross=index(['预测大定','预测总大定']),lock=index(['预测锁单','预测交车锁单']);
+    if(model<0||date<0||(quantity<0&&small<0&&gross<0&&lock<0))throw Error('表头需要：车型（代际）、日期、预测小订、预测大定或预测锁单');
     const seen = new Set();
     return rows.slice(1).map((row,i) => {
       const name = String(row[model] ?? '').trim(), day = isoDate(row[date], date1904);
@@ -50,7 +50,7 @@
       if(seen.has(key))throw Error('第'+(i+2)+'行重复：同一车型同一天只能有一条记录');
       seen.add(key);
       const result={model:name,date:day};
-      for(const [field,column] of (small>=0||gross>=0?[['small',small],['gross',gross]]:[['quantity',quantity]])){
+      for(const [field,column] of (small>=0||gross>=0||lock>=0?[['small',small],['gross',gross],['lock',lock]]:[['quantity',quantity]])){
         if(column<0)continue;
         const raw=row[column];if(raw==null||String(raw).trim()==='')continue;
         const value=Number(raw);if(typeof raw==='boolean'||!Number.isFinite(value)||value<0||value>Number.MAX_SAFE_INTEGER)throw Error('第'+(i+2)+'行数量须为可安全计算的非负数');

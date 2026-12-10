@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parent
 LOGGER = logging.getLogger(__name__)
 
 
-def build_page(input_dir: Path, live_dir: Path, *, reuse_summary_only: bool = False) -> bytes | None:
+def build_page(input_dir: Path, live_dir: Path, *, reuse_summary_only: bool = False, replay_day=None) -> bytes | None:
     live_dir.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".build-", dir=live_dir) as temp_dir:
         staging = Path(temp_dir) / FORECAST_PAGE_NAME
@@ -43,6 +43,8 @@ def build_page(input_dir: Path, live_dir: Path, *, reuse_summary_only: bool = Fa
         refresh_mode = "--reuse-summary-only" if reuse_summary_only else "--force-refresh"
         command = [sys.executable, str(ROOT / "main.py"), "--no-open", refresh_mode,
                    "--input", str(input_dir), "--output", str(staging), "--log-dir", str(dynamic_log_directory(PROJECT_ROOT))]
+        if replay_day:
+            command.extend(["--sandbox-date", replay_day])
         completed = subprocess.run(command, cwd=PROJECT_ROOT)
         if reuse_summary_only and completed.returncode == SUMMARY_REUSE_UNAVAILABLE:
             return None
@@ -91,13 +93,14 @@ def main() -> int:
     instance_id = hashlib.sha256(f"{PROJECT_ROOT}|{live_dir}|{service_version}|{args.public_prefix}".encode("utf-8")).hexdigest()
     monitor = LiveMonitor(lambda: scan_inputs(input_dir),
                           lambda: build_page(input_dir, live_dir),
-                          output_file=live_dir / FORECAST_PAGE_NAME,
+                          output_file=live_dir / FORECAST_PAGE_NAME, slices_dir=live_dir.parent / "daily-slices",
                           service_version=service_version, page_version=page_version,
                           cache_files=(forecast_summary_path(PROJECT_ROOT), forecast_database_path(PROJECT_ROOT)),
                           build_from_current_summary=lambda: build_page(input_dir, live_dir, reuse_summary_only=True))
     try:
         server = ForecastServer((args.host, args.port), monitor, live_dir / "forecast_assets", instance_id, args.public_prefix,
-                                import_db=import_db, source_templates=None if packaged else ROOT / "templates")
+                                import_db=import_db, replay=lambda day: build_page(input_dir, live_dir, reuse_summary_only=True, replay_day=day),
+                                source_templates=None if packaged else ROOT / "templates")
     except OSError:
         # Reopening the launcher should open the existing local service.
         existing = f"http://{'127.0.0.1' if args.host == '0.0.0.0' else args.host}:{args.port}"

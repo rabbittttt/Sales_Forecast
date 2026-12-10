@@ -732,6 +732,24 @@ class ForecastHTTPTests(TestCase):
         self.assertNotEqual(json.loads(self.get("/api/status")[2])["revision"], old)
         self.assertIn(b"fresh page", self.get("/")[2])
 
+    def test_sandbox_date_serves_only_selected_archive_or_read_only_replay(self):
+        self.monitor.seed(b"<html><head></head><body>current</body></html>")
+        with TemporaryDirectory() as folder:
+            self.monitor.slices_dir = Path(folder)
+            (Path(folder) / "2026-01-01.html").write_bytes(b"<head></head>archived")
+            self.server.replay = Mock(return_value=b"<head></head>rebuilt")
+            self.assertEqual(json.loads(self.get("/api/slices")[2]), ["2026-01-01"])
+            status, _, page = self.get("/?sandbox=1&slice=2026-01-01")
+            self.assertEqual(status, 200)
+            self.assertIn(b"archived", page)
+            self.assertNotIn(b"__forecast_live.js", page)
+            self.assertNotIn(b"forecast-import-api", page)
+            self.assertEqual(self.get("/?sandbox=1&slice=2026-01-02")[0], 404)
+            self.assertEqual(self.get("/?sandbox=1&replay=invalid")[0], 400)
+            self.assertIn(b"rebuilt", self.get("/?sandbox=1&replay=2026-01-02")[2])
+            self.server.replay.assert_called_once_with("2026-01-02")
+            self.assertIn(b"current", self.get("/")[2])
+
     def test_live_client_is_served_as_javascript(self):
         status, headers, body = self.get("/__forecast_live.js")
         self.assertEqual(status, 200)

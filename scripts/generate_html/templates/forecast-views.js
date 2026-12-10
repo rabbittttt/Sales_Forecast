@@ -22,7 +22,7 @@
     return [...card.querySelectorAll('[data-lifecycle-chart-ref]:checked:not(:disabled)')].map((input,index)=>{const item=history.find(item=>(item.event_id||item.model)===input.value),slot=selected.findIndex(row=>(row.item.event_id||row.item.model)===input.value),weight=slot>=0?selected[slot].weight:0;return item?{item,weight,label:`${slot>=0?(slot?'辅助':'主参考')+weight+'%':'对比'} · ${item.model}`,color:slot===0?'#FF8A00':slot===1?'#7C3AED':palette[index%palette.length]}:null}).filter(Boolean);
   }
   function renderLifecycleReferenceScores(rows,scoreFor,currentName='当前预测对象'){
-    const labels={tier:'产品档位',energy:'能源类型',node:'发布类型',days:'小订窗口天数',d1:'D1 小订量',size:'同期累计小订量',release_hour:'发布时间',hour_slope:'小时增量斜率',hour_progress:'前几小时累计占比',lock:'首销期大定到锁单率',launch_shape:'全首销直接大定曲线',steady_shape:'平销实际趋势'};
+    const labels={tier:'产品档位',energy:'能源类型',node:'发布类型',days:'小订窗口天数',d1:'D1 小订量',size:'同期累计小订量',slope:'近期小订日环比',release_hour:'发布时间',hour_slope:'小时增量斜率',hour_progress:'前几小时累计占比',lock:'首销期大定到锁单率',launch_shape:'全首销直接大定曲线',steady_shape:'平销实际趋势'};
     const scored=rows.map(row=>({...row,result:scoreFor(row.item)})),main=scored[0],aux=scored[1],partOf=(result,key)=>result?.parts?.find(part=>part.key===key),display=part=>{const evidence=String(part?.evidence||'数据不足'),pieces=evidence.split('↔');return pieces.length>1?{current:pieces.shift().trim()||'数据不足',reference:pieces.join('↔').trim()||'数据不足'}:{current:'当前数据',reference:evidence}};
     const parts=[...new Map(scored.flatMap(row=>row.result?.parts||[]).map(part=>[part.key,part])).values()],score=(part)=>part&&Number.isFinite(Number(part.value))?`${Math.round(Number(part.value)*100)}分`:'—',name=(item,fallback)=>item?.model||fallback,total=(row,prefix,kind)=>`<span class="${kind}">${prefix} ${row&&Number.isFinite(Number(row.result?.score))&&row.result.score>=0?`${Math.round(row.result.score*100)}分`:'—'}</span>`;
     const body=parts.map(part=>{const mainPart=partOf(main?.result,part.key),auxPart=partOf(aux?.result,part.key),mainView=display(mainPart),auxView=display(auxPart),currentView=display(mainPart||auxPart);return `<tr><td><b>${esc(labels[part.key]||part.label||part.key)}</b></td><td>${esc(currentView.current)}</td><td>${esc(mainView.reference)}</td><td>${esc(auxView.reference)}</td><td><div class="forecast-ref-row-scores"><span class="primary">主 ${score(mainPart)}</span><span class="auxiliary">辅 ${score(auxPart)}</span></div></td></tr>`}).join('');
@@ -68,6 +68,14 @@
     const progress=renderLifecycleReferenceCard('small','progress','小订累计完成度','按已发生进度反推最终总小订',history,'data-small-ref','data-small-weight','data-small-reference-chart')
       .replace('<div class="forecast-ref-comparison" data-lifecycle-ref-reason></div></details>', '<div class="forecast-ref-comparison" data-lifecycle-ref-reason></div><div class="forecast-reference-context" data-small-evidence></div></details>');
     const hourly=renderLifecycleReferenceCard('small','hourly','D1 小订分时预测','按发布时间、分时斜率和累计占比选参考；不比较D1绝对量',history,'data-small-hourly-ref','data-small-hourly-weight','data-small-hourly-reference-chart');
+    const blindOptions=value=>[['','未标注'],['yes','有盲订'],['no','无盲订']].map(([key,label])=>
+      `<option value="${key}"${key===(value===true?'yes':value===false?'no':'')?' selected':''}>${label}</option>`).join('');
+    const targetEvent=history.find(item=>item.model===data.target?.name&&item.small_start_date===data.target?.small_start_date);
+    const selectedBlind=data.target?.blind_order??targetEvent?.blind_order;
+    const basis=`<section class="forecast-day-allocation"><div class="forecast-bridge-fields">
+      <label>是否盲订<select data-small-input="blind">${blindOptions(selectedBlind)}</select></label>
+      <label>小订延期至<input type="date" data-small-input="extendedEnd"></label></div>
+      <details class="forecast-parameter-details"><summary>到天参考车型盲订分类</summary><div class="forecast-bridge-fields">${history.map(item=>`<label>${esc(item.model)} · ${esc(item.small_start_date||'')}<select data-small-input="referenceBlind" data-small-event="${esc(item.event_id||item.model)}">${blindOptions(item.blind_order)}</select></label>`).join('')}</div></details></section>`;
     const daily=renderLifecycleReferenceCard('small','daily','小订到天基础曲线','分配未来逐日小订；历史日历影响先剔除，再应用目标日期系数',history,'data-small-daily-ref','data-small-daily-weight','data-small-daily-reference-chart');
     const slope=renderLifecycleReferenceCard('small','slope','每日斜率（仅展示）','剔除日历影响后的日量环比；独立主辅选择，不参与预测计算',history,'data-small-slope-ref','data-small-slope-weight','data-small-slope-reference-chart');
     return `<div class="forecast-lifecycle-workspace forecast-small-order" data-small-order-workspace>
@@ -83,6 +91,7 @@
       <section id="small-forecast-pane-evidence" aria-labelledby="forecast-tab-evidence" class="forecast-lifecycle-subpane${state.forecastView==='evidence'?' active':''}" role="tabpanel" data-lifecycle-subpane="small-evidence">
         <aside class="forecast-evidence-controls" data-forecast-region="controls" aria-label="参数设置">
           ${renderForecastGroupHeading('参数设置','小订日量分配','1个参数模块')}
+          ${basis}
           ${renderStageCommonControls('small')}
         </aside>
         <div class="forecast-evidence-groups">
