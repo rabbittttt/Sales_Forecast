@@ -1,0 +1,84 @@
+import sys
+import unittest
+from datetime import date
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(HERE), str(HERE.parent / 'generate_html')]
+
+from core.forecast_summary import DAILY_SHEET, MASTER_SHEET, SMALL_HOURLY_SHEET, WEEKLY_SHEET, WorkbookView
+from replay import DAY, Edition, Sheet, checkpoints, steady_periods
+from report import metrics
+from run import score
+
+
+class ReplayTests(unittest.TestCase):
+    def test_intraday_censors_day_total_future_hours_weeks_and_inferred_launch_time(self):
+        day = date(2025, 3, 10)
+        master = ('小订开始','小订开始小时','小订开始小时来源','小订发布时段',
+                  '首销开始','首销开始小时','首销开始小时来源','首销发布时段')
+        edition = object.__new__(Edition)
+        edition.book = WorkbookView([
+            Sheet(MASTER_SHEET, master, [(day, 7, 'D1首个正数订单小时', '上午', day + DAY, 15, 'D1首个正数订单小时', '下午')]),
+            Sheet(DAILY_SHEET, ('日期',), [(day - DAY,), (day,), (day + DAY,)]),
+            Sheet(SMALL_HOURLY_SHEET, ('日期','小时'), [(day, 7), (day, 8), (day, 11), (day + DAY, 0)]),
+            Sheet(WEEKLY_SHEET, ('统计结束',), [(day - DAY,), (day,)]),
+        ])
+        view = edition.censored_book(day, 8)
+        self.assertEqual(view[DAILY_SHEET].rows, [(day - DAY,)])
+        self.assertEqual(view[SMALL_HOURLY_SHEET].rows, [(day, 7), (day, 8)])
+        self.assertEqual(view[WEEKLY_SHEET].rows, [(day - DAY,)])
+        self.assertEqual(view[MASTER_SHEET].rows[0][1], 7)
+        self.assertIsNone(view[MASTER_SHEET].rows[0][5])
+        self.assertIsNone(edition.censored_book(day, 6)[MASTER_SHEET].rows[0][1])
+        close = edition.censored_book(day, None)
+        self.assertEqual(close[DAILY_SHEET].rows, [(day - DAY,), (day,)])
+        self.assertNotIn((day + DAY, 0), close[SMALL_HOURLY_SHEET].rows)
+
+    def test_partial_sums_cannot_be_truth_and_true_zero_counts(self):
+        day = date(2025, 1, 1)
+        e = object.__new__(Edition)
+        e.masters = {'A': {'小订开始':day, '小订结束':day + DAY, '总小订':0}}
+        e.terminal_days = {('A','small_orders'): {day:0}}
+        e.as_of = day + 2 * DAY
+        self.assertIsNone(e.terminal('A','small_orders'))
+        e.terminal_days['A','small_orders'][day + DAY] = 0
+        self.assertEqual(e.terminal('A','small_orders'), 0)
+        e.masters['A']['总小订'] = 1
+        self.assertIsNone(e.terminal('A','small_orders'))
+
+    def test_opening_week_and_disjoint_weeks_use_only_verified_truth(self):
+        e = object.__new__(Edition)
+        start = date(2025, 1, 1)  # Wednesday
+        e.as_of = start + 40 * DAY
+        e.daily = {'A': {start + i * DAY: 1 for i in range(5)}}
+        e.weekly = {'A': {(start + (5 + 7*i) * DAY, start + (11 + 7*i) * DAY): 70 for i in range(3)}}
+        periods = steady_periods(start)
+        self.assertEqual(e.steady_actual('A', *periods['W1']), 5)
+        self.assertEqual(e.steady_actual('A', *periods['4W']), 215)
+        del e.daily['A'][start + DAY]
+        self.assertIsNone(e.steady_actual('A', *periods['4W']))
+        self.assertEqual(e.steady_actual('A', *periods['W3']), 70)
+
+    def test_hour_buckets_require_contiguous_samples_and_no_terminal_day_forecast(self):
+        start = date(2025, 1, 2)
+        e = object.__new__(Edition)
+        e.masters = {'A': {'小订开始': start, '小订结束':start + 2 * DAY, '有小订':True}}
+        e.hourly = {('A',start): {4: 6, 6: 3}}
+        e.as_of = start + 5 * DAY
+        self.assertEqual(e.small_hour('A', start, 1), (4,'首笔正数所在小时',''))
+        self.assertIsNone(e.small_hour('A', start, 3)[0])
+        cases = list(checkpoints(e, None, {'small'}, None))
+        self.assertEqual([c['day'] for c in cases if c['label'].endswith('收盘')], [1,2])
+
+    def test_missing_zero_and_signed_bias(self):
+        case = {'model': 'A'}
+        def one(actual, estimate):
+            return next(score(case, {('x', 'm'): (actual,'','')}, [{'method':'x','metric':'m','prediction':estimate}]))
+        valid = one(0, 2)
+        self.assertEqual(metrics([valid])[-3:], [2, None, None])
+        self.assertEqual(metrics([valid, one(10, 7), one(None, 0), one(5, None)]), [4,1,2,1,1,2.5,50,-10])
+
+
+if __name__ == '__main__':
+    unittest.main()

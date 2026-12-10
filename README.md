@@ -73,6 +73,18 @@
 
 两个启动 bat 均放在项目根目录。根目录的 `main.py`、`serve.py` 分别提供静态和动态命令行入口。默认输入、输出路径以项目根目录解析。
 
+### 历史预测回测
+
+在项目根目录运行下面的命令，用当前正式页面的默认参考和参数重算历史预测。命令只读与共享 Excel 匹配的 SQLite 批次。需要项目 Python 环境、Node.js、Playwright 和浏览器。可通过 `PLAYWRIGHT_MODULE` 指定已安装的 Playwright，Windows 默认使用 Edge。
+
+```powershell
+..\.venv\Scripts\python scripts/backtest/run.py --days 1,2,3,7,14,28 --workers 1
+```
+
+省略 `--days` 会评估所有收官前的日序。`--stage small`、`--stage launch`、`--stage steady` 可以单独运行，`--model` 按活动全名筛选，平销按主代际筛选。小订额外检查首个有效小时后的 1、3 个小时桶及 D1 的 09:59、11:59。平销从起始日及此后每周一预测至第 4 个自然周结束。
+
+打开 `analysis_outputs/预测回测/回测报告.html` 查看指标与明细。完整日实绩与汇总终值一致才计入小订、首销误差。平销逐个验证周窗口。有实绩但未出数、缺实绩、真实零单分别处理。首销占比上下调整 5 个百分点的结果仅供敏感度分析。相同数据和代码下已完成的回放缓存于项目私有 `.cache/forecast-backtest/`，中断后可重跑相同命令。事后补录、历史人工参数和当时的延期决定无法由本次回算还原。
+
 ## 门户接入与发布
 
 门户仍访问 `/forecast/`，独立运行仍访问 `/`。原项目启动示例：

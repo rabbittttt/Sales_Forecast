@@ -136,7 +136,8 @@
       const historicalTrend=Number.isFinite(referenceRatio)?referenceRatio:launchBasis.ratio;
       const ratio=actualWeight===1?(Number.isFinite(ownTrend)?ownTrend:1):actualWeight>0?(Number.isFinite(ownTrend)?ownTrend:1)*actualWeight+historicalTrend*(1-actualWeight):historicalTrend;
       const basisText=(actualWeight===1?'本车型平销实际锁单':(useProjection?'首销预测全周期直接大定':'首销实际直接大定')+' × 历史同龄平销锁单承接系数 '+(Number.isFinite(transfer)?transfer.toFixed(3):'—'))+'；本车型近期平销实际校准权重'+(actualWeight*100).toFixed(0)+'%';
-      workspace._steadyBasis={...launchBasis,level,ratio,actualWeight,transfer,source:actualWeight>=.5?'own_steady':useProjection?'launch_forecast':'launch_direct'};
+      const trendSource=actualWeight===1?'own_steady':Number.isFinite(referenceRatio)?'reference_weeks':'launch_fallback';
+      workspace._steadyBasis={...launchBasis,level,ratio,actualWeight,transfer,trendSource,source:actualWeight>=.5?'own_steady':useProjection?'launch_forecast':'launch_direct'};
       if(!target.steadyStartDate)message='平销开始日期缺失。';
       else if(!useProjection&&!hasOwn&&!launchBaseline.available)message=launchBaseline.reason;
       else if(!hasOwn&&!Number.isFinite(transfer))message='近三个月缺少可比承接周和本车平销实际锁单。';

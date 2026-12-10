@@ -1,0 +1,173 @@
+"""Run the production sales forecast against historical information cutoffs."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+from datetime import datetime
+import shutil
+import subprocess
+import sys
+import tempfile
+from uuid import uuid4
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / 'scripts' / 'generate_html'))
+
+from core.data_paths import forecast_database_path, forecast_summary_path
+from core.summary_sqlite import open_workbook
+from replay import Edition, as_date, checkpoints, quantity, steady_periods
+from report import publish
+
+
+def expected(case, edition):
+    stage, model = case['stage'], case['model']
+    if stage == 'steady':
+        return {('滚动平销', key): (edition.steady_actual(model, a, b), a.isoformat(), b.isoformat())
+                for key, (a, b) in steady_periods(as_date(case['asOf'])).items()}
+    methods = ['小订预测'] if stage == 'small' else ['进度法', '参数法']
+    metrics = ['small_orders'] if stage == 'small' else ['small_to_big', 'direct', 'gross']
+    return {(method, metric): (edition.terminal(model, metric), '', '') for method in methods for metric in metrics}
+
+
+def score(case, truth, predictions):
+    indexed = {(r['method'], r['metric']): r for r in predictions}
+    if len(indexed) != len(predictions) or (predictions and indexed.keys() != truth.keys()):
+        raise ValueError(f'预测工作区和回测指标不一致 {case} {list(indexed)}')
+    for key, (actual, start, end) in truth.items():
+        result = indexed.get(key, {})
+        if result and start and (result.get('periodStart'), result.get('periodEnd')) != (start, end):
+            raise ValueError(f'平销预测与验真区间不同 {case} {key}')
+        forecast = result.get('prediction')
+        if forecast is not None and not quantity(forecast):
+            raise ValueError(f'预测值无效 {case} {key} {forecast}')
+        if actual is None:
+            status, reason = '缺实绩', '缺少有效终值或完整区间锁单实绩'
+        elif forecast is None:
+            status, reason = '未出数', case.get('skip') or result.get('reason') or '当前日期无可用预测对象'
+        else:
+            status, reason = '可评分', ''
+        yield {**case, **result, 'method': key[0], 'metric': key[1], 'periodStart': start, 'periodEnd': end,
+               'prediction': forecast, 'actual': actual, 'error': forecast - actual if status == '可评分' else None,
+               'status': status, 'reason': reason}
+
+
+def cache_directory(summary):
+    # Each result belongs to the exact data edition and production/replay code.
+    digest = hashlib.sha256(summary.read_bytes())
+    paths = [*HERE.glob('*.cjs'), HERE / 'run.py', HERE / 'replay.py', *sorted((ROOT / 'scripts' / 'generate_html').glob('core/*.py')),
+             *sorted((ROOT / 'scripts' / 'generate_html').glob('modules/*.py')), *sorted((ROOT / 'scripts' / 'generate_html' / 'templates').glob('*'))]
+    for path in sorted(paths):
+        if path.is_file():
+            digest.update(path.name.encode()); digest.update(path.read_bytes())
+    folder = ROOT / '.cache' / 'forecast-backtest' / digest.hexdigest()
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def cache_path(folder, case):
+    key = json.dumps(case, sort_keys=True, ensure_ascii=False).encode('utf-8')
+    return folder / (hashlib.sha256(key).hexdigest() + '.json')
+
+
+def evaluate(edition, summary, cases, workers=1):
+    grouped, rows = defaultdict(list), []
+    cache = cache_directory(summary)
+    for case in cases:
+        truth = expected(case, edition)
+        if case.get('skip') or all(value[0] is None for value in truth.values()):
+            rows.extend(score(case, truth, []))
+        elif (saved := cache_path(cache, case)).is_file():
+            rows.extend(score(case, truth, json.loads(saved.read_text(encoding='utf-8'))))
+        else:
+            grouped[(case['cutoff'], case.get('hourEnd'))].append((case, truth))
+    executable = shutil.which('node')
+    if not executable:
+        raise RuntimeError('回测需要 Node.js 和 Playwright（使用项目现有浏览器测试环境）')
+    batches = list(grouped.items())
+    if batches:
+        workers = min(workers, len(batches))
+        print(f'运行 {len(batches)} 个数据截点，{workers} 个独立浏览器。', flush=True)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            jobs = [pool.submit(run_batches, edition, summary, executable, batches[i::workers], i + 1, cache) for i in range(workers)]
+            for job in jobs:
+                rows.extend(job.result())
+    return rows
+
+
+def run_batches(edition, summary, executable, batches, number, cache):
+    rows = []
+    worker = subprocess.Popen([executable, str(HERE / 'score.cjs')], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              text=True, encoding='utf-8')
+    try:
+        for i, ((cutoff, hour), items) in enumerate(batches, 1):
+            data = edition.payload(summary, as_date(cutoff), hour)
+            batch = {'data': data, 'cases': [case for case, _ in items]}
+            worker.stdin.write(json.dumps(batch, ensure_ascii=False, allow_nan=False, separators=(',', ':')) + '\n')
+            worker.stdin.flush()
+            response = worker.stdout.readline()
+            if not response:
+                raise RuntimeError(f'预测工作区执行失败，最近批次 {cutoff}，见上方浏览器错误')
+            output = json.loads(response)
+            if len(output) != len(items):
+                raise ValueError(f'回测批次不完整 {cutoff}')
+            for (case, truth), predictions in zip(items, output):
+                rows.extend(score(case, truth, predictions))
+                with tempfile.NamedTemporaryFile(dir=cache, mode='w', encoding='utf-8', delete=False) as handle:
+                    json.dump(predictions, handle, ensure_ascii=False, allow_nan=False)
+                Path(handle.name).replace(cache_path(cache, case))
+            if i == 1 or i % 50 == 0 or i == len(batches):
+                print(f'批组 {number} 已计算 {i}/{len(batches)} 个数据截点', flush=True)
+    finally:
+        worker.stdin.close()
+        worker.stdout.close()
+        if worker.wait() and sys.exc_info()[0] is None:
+            raise RuntimeError('预测工作区退出异常')
+    return rows
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--days', default='all', help='要评估的完整日序，例如 1,2,3,7,14；all 为所有未收官日。')
+    parser.add_argument('--stage', choices=('small', 'launch', 'steady'), action='append')
+    parser.add_argument('--model', action='append', help='精确活动名；平销使用主代际。可重复。')
+    parser.add_argument('--workers', type=int, choices=range(1, 9), default=2, help='并行回放数，默认 2。')
+    parser.add_argument('--output', type=Path, default=ROOT / 'analysis_outputs' / '预测回测')
+    args = parser.parse_args()
+    days = None if args.days == 'all' else {int(s) for s in args.days.split(',')}
+    if days is not None and any(d < 1 for d in days):
+        parser.error('日序必须为正整数')
+    destination = args.output.resolve()
+    if not destination.is_relative_to((ROOT / 'analysis_outputs').resolve()):
+        parser.error('回测报告只能写入本项目 analysis_outputs 的子目录')
+    summary = forecast_summary_path()
+    with open_workbook(forecast_database_path(), source_path=summary) as workbook:
+        edition, signature = Edition(workbook), workbook.signature
+    cases = list(checkpoints(edition, days, args.stage or ('small', 'launch', 'steady'), args.model))
+    if not cases:
+        parser.error('指定条件未找到可回测的历史活动')
+    rows = evaluate(edition, summary, cases, args.workers)
+    destination.mkdir(parents=True, exist_ok=True)
+    batches = destination / '批次'
+    batches.mkdir(exist_ok=True)
+    name = datetime.now().strftime('%Y%m%d-%H%M%S') + '-' + uuid4().hex[:8]
+    with tempfile.TemporaryDirectory(dir=batches) as temporary:
+        stage = Path(temporary)
+        publish(stage, rows, edition.as_of.isoformat(), signature, args.days)
+        stage.rename(batches / name)
+    # A single rename exposes the matching HTML and both immutable CSVs together.
+    index = (batches / name / '回测报告.html').read_text(encoding='utf-8')
+    for filename in ('回测明细.csv', '分时点汇总.csv'):
+        index = index.replace(f'href="{filename}"', f'href="批次/{name}/{filename}"')
+    with tempfile.NamedTemporaryFile(dir=destination, mode='w', encoding='utf-8', delete=False) as handle:
+        handle.write(index)
+    Path(handle.name).replace(destination / '回测报告.html')
+    print(f'报告已生成 {destination}；{len(cases)} 个业务时点，{len(rows)} 条指标记录。')
+
+
+if __name__ == '__main__':
+    main()
