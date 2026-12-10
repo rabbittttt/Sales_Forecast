@@ -24,7 +24,7 @@ const rows=ROWS, today=TODAY;
 const target={name:'test',launchDate:'2026-09-01',endDate:'2026-09-04',days:4};
 const context={todayIso:()=>today,factors:()=>({workday:1,weekend:2}),
  calendarType:(start,index)=>({type:index===1?'weekend':'workday'}),findStageActual:()=>({days:rows})};
-const start=source.indexOf('    const directFeature='),end=source.indexOf('    const scoreResult=',start);
+const start=source.indexOf('    const launchRows='),end=source.indexOf('    const scoreResult=',start);
 if(start<0||end<start)throw Error('Feature helper not found');
 const feature=new Function('context','targetLaunch','observedDailyPrefix','window','target',
  source.slice(start,end)+'return directFeature({},target);')(

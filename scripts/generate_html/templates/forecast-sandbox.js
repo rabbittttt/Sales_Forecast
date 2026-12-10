@@ -33,29 +33,37 @@
     return total>0 ? Object.fromEntries(Object.keys(defaults).map(k=>[k,weights[k]/total])) : defaults;
   }
 
-  function bindSandboxMenu(sources) {
-    const link=document.createElement('a'), url=new URL(location.href);
-    url.searchParams.set('subject',state.subject);
-    url.searchParams.set('forecastStage',state.forecastStage);
-    url.searchParams.set('forecastView',state.forecastView);
-    if (!sandboxMode) {
-      url.searchParams.set('sandbox','1');
-      link.href=url.href;link.textContent='测试沙盒';
-      link.onclick=()=>{const current=new URL(location.href);current.searchParams.set('sandbox','1');link.href=current.href;};
-      sources.append(link);return;
+  function bindSandboxControls(host) {
+    const link=document.createElement('a');
+    function updateLink(){
+      const url=new URL(location.href);
+      for (const [key,value] of Object.entries({subject:state.subject,forecastStage:state.forecastStage,
+          forecastView:state.forecastView,forecastCampaign:state.forecastCampaign})) {
+        if(value)url.searchParams.set(key,value);
+        else url.searchParams.delete(key);
+      }
+      if(sandboxMode){
+        for(const key of ['sandbox','slice','replay'])url.searchParams.delete(key);
+      }else url.searchParams.set('sandbox','1');
+      link.href=url.href;
     }
-    document.querySelector('.brand strong').textContent='销量预测 · 测试沙盒'+(sandboxSlice?' · '+sandboxSlice:'');
-    url.searchParams.delete('sandbox');url.searchParams.delete('slice');url.searchParams.delete('replay');
-    link.href=url.href;link.textContent='退出沙盒';
-    link.onclick=()=>{const current=new URL(location.href);for(const key of ['sandbox','slice','replay'])current.searchParams.delete(key);link.href=current.href;};
-    const button=document.createElement('button');button.type='button';button.textContent='沙盒设置';
-    sources.append(button,link);
-    button.onclick=()=>openForecastSandbox();
+    updateLink();
+    for(const event of ['focus','pointerdown','click','contextmenu'])link.addEventListener(event,updateLink);
+    link.textContent=sandboxMode?'退出沙盒':'测试沙盒';
+    host.replaceChildren(link);
+    host.hidden=false;
+    if(sandboxMode){
+      document.querySelector('.brand strong').textContent='测试沙盒'+(sandboxSlice?' · '+sandboxSlice:'');
+      const button=document.createElement('button');
+      button.type='button';button.textContent='沙盒设置';button.setAttribute('aria-haspopup','dialog');
+      button.onclick=openForecastSandbox;
+      host.prepend(button);
+    }
   }
 
   function openForecastSandbox() {
     const dlg=document.createElement('dialog');dlg.className='forecast-sandbox-dialog';dlg.setAttribute('aria-label','沙盒设置');
-    dlg.innerHTML='<form method="dialog"><header><strong>测试沙盒</strong><button>关闭</button></header></form><section data-dates></section><label>评分任务 <select></select></label><fieldset></fieldset><footer><button data-default>恢复默认权重</button><button data-save>应用权重</button></footer>';
+    dlg.innerHTML='<form method="dialog"><header><strong>测试沙盒</strong><button>关闭</button></header></form><section data-dates></section><label>评分任务 <select></select></label><fieldset><legend>评分权重（%）</legend></fieldset><footer><button data-default>恢复默认权重</button><button data-save>应用权重</button></footer>';
     document.body.append(dlg);
     dlg.onclose=()=>dlg.remove();
     const groups=dlg.querySelector('select'),fields=dlg.querySelector('fieldset');
@@ -65,12 +73,12 @@
     const preferred=state.forecastStage==='launch'?'launch.hourly':state.forecastStage;
     if(sandboxGroups.has(preferred))groups.value=preferred;
     function fill() {
-      fields.replaceChildren();
+      fields.replaceChildren(fields.querySelector('legend'));
       const record=sandboxGroups.get(groups.value);if(!record)return;
       const active=sandboxWeights(groups.value,record.defaults,record.labels);
       for(const [key,weight] of Object.entries(active)){
         const label=document.createElement('label'),input=document.createElement('input');
-        label.textContent=(record.labels[key]||key)+' 权重';input.type='number';input.min='0';input.max='100';input.step='any';input.required=true;
+        label.textContent=record.labels[key]||key;input.type='number';input.min='0';input.max='100';input.step='any';input.required=true;
         input.dataset.metric=key;input.value=String(Math.round(weight*10000)/100);label.append(input);fields.append(label);
       }
     }

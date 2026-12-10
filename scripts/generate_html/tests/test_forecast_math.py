@@ -30,6 +30,73 @@ class ForecastMathTests(unittest.TestCase):
         self.assertEqual([r['orders'] for r in cases[3]['rows']], [2, 2, 2, 2])
         self.assertIn('截止', cases[4]['error'])
 
+    def test_extended_launch_uses_dated_facts_then_minimum_for_both_methods(self):
+        cases = self.run_node('''(() => {
+          const scenario={available:true,rows:[{date:'2026-10-01',gross:50,actual:true,cumulative_small:20,cumulative_direct:30},
+            {date:'2026-10-02',gross:10,actual:true,cumulative_small:24,cumulative_direct:36}],
+            small:24,direct:36,gross:60,lock:20,share:.6};
+          const options={start:'2026-10-01',originalEnd:'2026-10-02',end:'2026-10-06',today:'2026-10-04',
+            originalRows:scenario.rows,observations:[{date:'2026-10-03',gross:1,small_to_big:0,direct:1,lock:1},
+              {date:'2026-10-04',gross:20,direct:19,lock:12},{date:'2026-10-06',gross:900}],
+            hasSmall:true,lockRate:.5};
+          const extend=share=>m.extendLaunchScenario(scenario,m.launchExtensionRows({...options,share}),100);
+          const missing=m.launchExtensionRows({...options,observations:[]});
+          const noSplit=m.launchExtensionRows({...options,observations:[{date:'2026-10-03',gross:0,lock:0}]});
+          return [extend(.6),extend(.75),missing,m.extendLaunchScenario(scenario,noSplit,100),
+            m.launchExtensionRows({...options,hasSmall:false}),m.launchExtensionRows({...options,end:'2027-12-01'}),
+            m.launchExtensionRows({...options,end:'2026-10-01'}),m.launchExtensionRows({...options,end:''})];
+        })()''')
+        left, right, missing, no_split, direct, too_long, early, cleared = cases
+        for result in (left, right):
+            self.assertEqual([row['daily_gross'] for row in result['rows'][2:]], [1, 20, 10, 10])
+            self.assertEqual([row['actual'] for row in result['rows'][2:]], [True, False, False, False])
+            self.assertEqual(result['gross'], 101)
+            self.assertEqual(result['lock'], 43)
+            self.assertEqual(result['small'] + result['direct'], 101)
+            self.assertEqual(result['rows'][3]['direct'], 19)
+            self.assertEqual(result['rows'][-1]['cumulative_direct'], result['direct'])
+            self.assertEqual(result['rows'][-1]['small_completion'], 1)
+        self.assertNotEqual(left['direct'], right['direct'])
+        self.assertIn('2026-10-03', missing['error'])
+        self.assertEqual(no_split['rows'][2]['daily_gross'], 0)
+        self.assertIsNone(no_split['rows'][2]['small_to_big'])
+        self.assertIsNone(no_split['small'])
+        self.assertTrue(all(row['direct'] == row['gross'] for row in direct['rows']))
+        self.assertTrue(too_long['error'] and early['error'])
+        self.assertFalse(cleared['rows'] or cleared['error'])
+
+    def test_extended_launch_before_start_uses_each_methods_lowest_daily_estimate(self):
+        cases = self.run_node('''(() => {
+          const options={start:'2026-10-01',originalEnd:'2026-10-02',end:'2026-10-04',today:'2026-09-30',
+            observations:[],hasSmall:false,lockRate:.5};
+          return [m.launchExtensionRows({...options,originalRows:[{gross:8},{gross:3}]}),
+            m.launchExtensionRows({...options,originalRows:[{gross:0},{gross:9}]}),
+            m.launchExtensionRows({...options,originalRows:[]})];
+        })()''')
+        self.assertEqual([row['gross'] for row in cases[0]['rows']], [3, 3])
+        self.assertEqual([row['gross'] for row in cases[1]['rows']], [0, 0])
+        self.assertTrue(cases[2]['error'])
+
+    def test_extended_launch_caps_estimated_conversion_by_remaining_reservations(self):
+        cases = self.run_node('''(() => {
+          const scenario={rows:[{gross:10,date:'2026-10-01',actual:true}],gross:10,small:8,direct:2,lock:5};
+          const options={start:'2026-10-01',originalEnd:'2026-10-01',end:'2026-10-04',today:'2026-10-03',
+            originalRows:scenario.rows,hasSmall:true,share:.2,lockRate:.5,observations:[{date:'2026-10-02',gross:5,small_to_big:2,direct:3,lock:5}]};
+          const calc=(input,cap)=>m.extendLaunchScenario(scenario,m.launchExtensionRows(input),cap);
+          return [calc(options,12),calc(options,10),
+            calc({...options,observations:[{date:'2026-10-02',gross:5,lock:5}]},12),
+            calc({...options,originalEnd:'2026-10-02',observations:[{date:'2026-10-03',gross:11,small_to_big:4,direct:7}]},10)];
+        })()''')
+        capped, spent, unknown, observed = cases
+        self.assertEqual([r['small_to_big'] for r in capped['rows'][1:]], [2, 2, 0])
+        self.assertEqual(capped['conversion'], 1)
+        self.assertEqual(spent['direct'] + spent['small'], spent['gross'])
+        self.assertEqual([r['direct'] for r in spent['rows'][2:]], [10, 10])
+        self.assertIsNone(unknown['rows'][-1]['small_to_big'])
+        self.assertIsNone(unknown['rows'][-1]['direct'])
+        self.assertEqual(observed['rows'][1]['small_to_big'], 4)
+        self.assertEqual(observed['rows'][2]['small_to_big'], 0)
+
     def test_blind_order_flag_requires_an_explicit_value(self):
         from modules.sales_forecast import _blind_order_flag
 

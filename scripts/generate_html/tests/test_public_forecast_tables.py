@@ -199,6 +199,24 @@ class PublicForecastTablesTests(TestCase):
         self.assertIsInstance(book[DAILY_SHEET].cell(2, headers.index('日期') + 1).value, datetime)
         book.close()
 
+    def test_launch_extension_reads_only_dated_post_launch_facts_for_same_model(self):
+        book = self.make_public()
+        sheet = book[DAILY_SHEET]
+        headers = [c.value for c in sheet[1]]
+        for model, day, gross, lock in [
+            ("测试车", "2026-01-10", 8, None), ("测试车", "2026-01-11", 0, 2),
+            ("其他车", "2026-01-10", 99, 3), ("测试车", "2026-01-12", 56, None),
+        ]:
+            row = {"订单分析代际名": model, "日期": day, "订单阶段": "平销", "大定": gross, "交车锁单": lock}
+            sheet.append([row.get(h) for h in headers])
+        for replay in (False, True):
+            profiles, *_ = read_public_forecast(book, [], today=date(2026, 1, 11), replay=replay)
+            profile = next(p for p in profiles if p["model"] == "测试车")
+            self.assertEqual(profile["launch_extension_days"], [
+                {"date": "2026-01-10", "gross": 8}, {"date": "2026-01-11", "gross": 0, "lock": 2}])
+            self.assertFalse(any(row["date"] >= "2026-01-10" for row in profile["days"]))
+        book.close()
+
     def test_public_cells_are_authoritative_and_partial_history_is_not_padded(self):
         book = self.make_public()
         profiles, windows, small, _ = read_public_forecast(book, [])

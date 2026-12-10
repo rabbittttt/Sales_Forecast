@@ -104,6 +104,20 @@ pending[0]({target:{}});await old;console.log(JSON.stringify(state));
 ''')
         self.assertEqual(result['forecastStage'], 'steady')
 
+    def test_saved_launch_extension_selects_only_its_campaign_through_the_last_day(self):
+        result = self.run_js(r'''
+const draft={controls:[{key:'|INPUT|data-forecast-input=extensionEnd|type=date',value:'2026-09-11'}]};
+const config={forecast_as_of_date:'2026-09-11'}, window={ForecastMath:require('./templates/forecast-math.js')};
+const classify=new Function('DATA','window','state','forecastDraftForSubject','forecastModelKey',
+ extract('  function savedLaunchExtension(', '  async function syncForecastStageToTarget(')+';return forecastStageFromTarget;')(
+ {config},window,state,key=>key==='A|edition'?draft:null,x=>x);
+const target={name:'edition',secondary_generation:'edition',stage:'ended',launch_date:'2026-08-05',end_date:'2026-09-08',days:35};
+const first=classify(target),other=classify({...target,name:'other'});
+config.forecast_as_of_date='2026-09-12';
+console.log(JSON.stringify([first,other,classify(target)]));
+''')
+        self.assertEqual(result, ['launch', 'steady', 'steady'])
+
     def test_pending_auto_stage_does_not_change_new_subject(self):
         result = self.run_js(r'''
 state.module='sales_forecast';state.forecastStageAuto=true;state.forecastStage='small';

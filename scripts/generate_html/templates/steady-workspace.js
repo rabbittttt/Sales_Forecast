@@ -2,7 +2,12 @@
     const workspace=root.querySelector('[data-steady-workspace]');if(!workspace)return;
     const history=data.steady_history||[],launchHistory=[...data.steady_launch_history||[],...data.history||[]],sameModel=context.sameModel,targetState=context.targetState;
     const setEstimate=createForecastEstimateLogger(workspace);
-    const targetSteady=target=>history.find(item=>sameModel(item.generation||item.model,target.name)||sameModel(item.model,target.name));
+    const targetSteady=target=>{
+      const item=history.find(row=>sameModel(row.generation||row.model,target.name)||sameModel(row.model,target.name));
+      if(!item||!target.originalLaunchEnd)return item;
+      return {...item,daily:(item.daily||[]).filter(row=>row.date>=target.steadyStartDate),
+        weeks:(item.weeks||[]).filter(row=>row.start_date>=target.steadyStartDate)};
+    };
     const targetLaunch=target=>launchHistory.find(item=>sameModel(item.generation||item.model,target.name)||sameModel(item.model,target.name));
     const minimumEvidence=3;
     const steadyScoreRules=[
@@ -15,10 +20,15 @@
     const weightsForScore=()=>typeof sandboxWeights==='function'
       ? sandboxWeights('steady',window.ForecastMath.steadyScoreWeights,Object.fromEntries(steadyScoreRules.map(rule=>[rule.key,rule.label])))
       : window.ForecastMath.steadyScoreWeights;
+    const launchRows=(profile,target)=>{
+      if(!target.originalLaunchEnd)return profile?.days||[];
+      const extra=(profile?.launch_extension_days||[]).filter(row=>row.date>target.originalLaunchEnd&&row.date<=target.endDate);
+      return [...(profile?.days||[]).filter(row=>row.date<=target.originalLaunchEnd),...extra];
+    };
     const directFeature=(item,target=null)=>{
       const launch=target?targetLaunch(target):launchHistory.find(row=>sameModel(row.generation||row.model,item.generation||item.model));
       const settings=context.factors('launch'),launchDate=target?.launchDate||launch?.launch_date,endDate=target?.endDate||launch?.end_date,days=target?.days||launch?.days;
-      const currentRows=target?(context.findStageActual(target.name,context.todayIso()>target.endDate?'ended':'active')?.days||[]):launchDate?(launch?.daily_direct||[]).map((direct,index)=>({date:context.calendarType(launchDate,index).date,direct})):[];
+      const currentRows=target?launchRows(context.findStageActual(target.name,context.todayIso()>target.endDate?'ended':'active'),target):launchDate?(launch?.daily_direct||[]).map((direct,index)=>({date:context.calendarType(launchDate,index).date,direct})):[];
       const since=window.ForecastMath.steadyReferenceStart(context.todayIso());
       const curve=launchDate>=since?window.ForecastMath.launchDirectObservations({rows:currentRows,launchDate,endDate,days,today:context.todayIso(),factor:(_,index)=>settings[context.calendarType(launchDate,index).type]||1}):[];
       const steadyFactors=context.factors('steady');
@@ -97,7 +107,7 @@
       const projectedRows=steadyNotStarted&&upstream?.name===target.name&&upstreamScenario?.available&&!upstreamScenario.bridgeError?(upstreamScenario.rows||[]):[];
       const projectedBaseline=window.ForecastMath.launchDirectBaseline({rows:projectedRows,launchDate:target.launchDate,endDate:target.endDate,today:target.steadyStartDate,factor:launchCalendarFactor});
       const useProjection=steadyNotStarted&&projectedBaseline.available;
-      const launchBaseline=window.ForecastMath.launchDirectBaseline({rows:launchProfile?.days||[],launchDate:target.launchDate,endDate:target.endDate,today,factor:launchCalendarFactor});
+      const launchBaseline=window.ForecastMath.launchDirectBaseline({rows:launchRows(launchProfile,target),launchDate:target.launchDate,endDate:target.endDate,today,factor:launchCalendarFactor});
       const hasLaunch=!!target.launchDate&&today>target.launchDate;
       const ownDaily=window.ForecastMath.recentSteadyBaseline({rows:own?.daily||[],startDate:target.steadyStartDate,today,factor});
       const ownLevel=normalLevel(own),ownRatio=normalRatio(own),hasOwn=ownDaily.available||Number.isFinite(ownLevel);

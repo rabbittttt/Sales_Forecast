@@ -29,13 +29,16 @@ const historyList=[reference,{...reference,model:'终值缺失',direct_share:nul
 let asOf='2026-11-09',d1;
 const {scoreSummary:score,scoredForTask,rankedForTask}=new Function(
   'window','sameModel','actualSignals','absoluteStage','calendarProfile','calendarSimilarity','fmt',
-  'adaptationText','rebasedForecastCompletionCurve','historyList',
+  'adaptationText','rebasedForecastCompletionCurve','historyList','todayIso',
+  `const root={},DATA={meta:{}},bridgeSettings=()=>({factors:{workday:1}}),
+     calendarType=(date,index)=>({date,type:'workday'}),
+     dayIndexForDate=(start,date)=>Math.round((Date.parse(date)-Date.parse(start))/86400000);`+
   section('    const observed=window.ForecastMath.observedQuantity','    const updateWeightSummary=')+
   section('    const minimumScoreCoverage=','    const renderScoreDashboard=')+
   ';return {scoreSummary,scoredForTask,rankedForTask};')(
   {ForecastMath},(a,b)=>a===b,()=>({days:d1?[d1]:[],d1}),
   candidate=>ForecastMath.launchStage(candidate,asOf),()=>({}),()=>NaN,String,
-  ()=>'',(item,task)=>item[task],historyList);
+  ()=>'',(item,task)=>item[task],historyList,()=>asOf);
 
 for (const date of ['2026-11-09', '2026-11-12']) {
   asOf=date;

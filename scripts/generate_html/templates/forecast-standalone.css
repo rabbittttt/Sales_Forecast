@@ -800,3 +800,23 @@ body.forecast-app #forecastHeaderTools .forecast-target-tabs button:hover {backg
     width:auto;
   }
 }
+
+#forecastSandboxActions:not([hidden]) {display:inline-flex; align-items:center; gap:6px; flex:none}
+#forecastSandboxActions :is(a,button) {
+  display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; min-height:30px;
+  padding:4px 10px; border:1px solid var(--line); border-radius:7px; background:var(--card);
+  color:var(--primary-strong); font:600 13px/1.3 var(--ui-font); white-space:nowrap; text-decoration:none; cursor:pointer;
+}
+#forecastSandboxActions > :first-child {background:var(--primary-strong); border-color:var(--primary-strong); color:white}
+#forecastSandboxActions :is(a,button):hover {filter:brightness(.93)}
+#forecastSandboxActions :is(a,button):focus-visible {outline:2px solid var(--primary); outline-offset:2px}
+@media(max-width:700px) {
+  body.forecast-app .topbar:has(> #forecastNavParameters) > .brand {
+    display:grid; grid-template-columns:auto minmax(0,1fr); gap:2px 4px; height:auto; max-width:49%;
+  }
+  body.forecast-app .topbar .brand-mark {width:20px;height:20px}
+  .planhub-embedded .brand > div {grid-column:1/-1}
+  body.forecast-app .topbar .brand strong {overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  #forecastSandboxActions {grid-column:1/-1}
+  #forecastSandboxActions :is(a,button) {min-height:28px; padding:3px 7px}
+}

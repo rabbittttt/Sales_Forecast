@@ -1115,6 +1115,28 @@
 [data-launch-score-task] .forecast-candidate-heading {align-content:center}
 [data-launch-score-task] .score-ledger {align-self:start}
 
+/* Keep the optional campaign end dates beside the existing controls. */
+.forecast-studio .forecast-window-fields {
+  display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px;
+}
+.forecast-studio .forecast-window-fields label {
+  display:flex; align-items:center; gap:6px; min-width:0;
+  color:var(--ink-2); font-size:13px; white-space:nowrap;
+}
+.forecast-studio .forecast-window-fields .forecast-field-control {width:168px}
+.forecast-studio .forecast-window-fields .forecast-field-control:has(select) {width:132px}
+.forecast-studio .forecast-small-settings {display:block; min-width:0; container:small-settings / inline-size}
+.forecast-studio .forecast-small-settings>.forecast-window-fields {flex-direction:row; justify-content:flex-start; gap:6px 12px}
+.forecast-small-settings .forecast-parameter-details .forecast-bridge-fields {
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,19em),1fr)); gap:6px 12px;
+}
+@container small-settings (min-width:280px) and (max-width:400px) {
+  .forecast-studio .forecast-small-settings>.forecast-window-fields {display:grid; grid-template-columns:2fr 3fr}
+  .forecast-studio .forecast-small-settings .forecast-window-fields label {display:grid; gap:3px}
+  .forecast-studio .forecast-small-settings .forecast-window-fields .forecast-field-control {width:100%}
+  .forecast-studio .forecast-small-settings .forecast-window-fields select {min-height:44px}
+}
+#forecast-pane-evidence .forecast-window-fields {justify-content:space-between}
 /* Launch parameters share row boundaries when both panels fit beside one another. */
 #forecast-pane-evidence {container:launch-evidence / inline-size}
 #forecast-pane-evidence>.forecast-evidence-controls {grid-template-columns:minmax(0,1fr)}
@@ -1285,4 +1307,15 @@
 .forecast-ranking-table details {display:inline-block; vertical-align:top; max-width:100%; text-align:start}
 .forecast-ranking-table summary {cursor:pointer; color:var(--score-accent)}
 
-.forecast-sandbox-dialog{width:min(32rem,92vw);max-height:85vh;overflow:auto;border:1px solid #d5dae3;border-radius:12px;padding:18px;color:#24344b}.forecast-sandbox-dialog::backdrop{background:#17253b55}.forecast-sandbox-dialog header,.forecast-sandbox-dialog footer,.forecast-sandbox-dialog [data-dates]{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px}.forecast-sandbox-dialog label{display:flex;align-items:center;justify-content:space-between;gap:8px}.forecast-sandbox-dialog fieldset{display:grid;gap:8px;margin:12px 0;padding:12px;border:1px solid #d5dae3}.forecast-sandbox-dialog input[type=number]{width:6em}.forecast-sandbox-dialog button,.forecast-sandbox-dialog select,.forecast-sandbox-dialog input{font:inherit}
+.forecast-sandbox-dialog {box-sizing:border-box;width:min(37rem,94vw);max-height:85dvh;overflow:auto;padding:14px;border:1px solid var(--line);border-radius:12px;color:var(--ink);background:var(--card)}
+.forecast-sandbox-dialog::backdrop {background:#17253b55}
+.forecast-sandbox-dialog :is(header,footer,[data-dates]:not(:empty)) {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.forecast-sandbox-dialog footer {justify-content:flex-end;margin:0}
+.forecast-sandbox-dialog label {display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
+.forecast-sandbox-dialog fieldset {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px;margin:8px 0;padding:6px 10px 10px;border:1px solid var(--line);border-radius:7px}
+.forecast-sandbox-dialog input[type=number] {box-sizing:border-box;flex:0 0 4.2em;width:4.2em}
+.forecast-sandbox-dialog :is(button,select,input) {min-height:30px;font:inherit}
+@media(max-width:450px) {
+  .forecast-sandbox-dialog {padding:10px}
+  .forecast-sandbox-dialog fieldset {grid-template-columns:1fr;row-gap:3px}
+}

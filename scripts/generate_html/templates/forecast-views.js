@@ -72,7 +72,7 @@
       `<option value="${key}"${key===(value===true?'yes':value===false?'no':'')?' selected':''}>${label}</option>`).join('');
     const targetEvent=history.find(item=>item.model===data.target?.name&&item.small_start_date===data.target?.small_start_date);
     const selectedBlind=data.target?.blind_order??targetEvent?.blind_order;
-    const basis=`<section class="forecast-day-allocation"><div class="forecast-bridge-fields">
+    const basis=`<section class="forecast-day-allocation forecast-small-settings"><div class="forecast-window-fields">
       <label>是否盲订<select data-small-input="blind">${blindOptions(selectedBlind)}</select></label>
       <label>小订延期至<input type="date" data-small-input="extendedEnd"></label></div>
       <details class="forecast-parameter-details"><summary>到天参考车型盲订分类</summary><div class="forecast-bridge-fields">${history.map(item=>`<label>${esc(item.model)} · ${esc(item.small_start_date||'')}<select data-small-input="referenceBlind" data-small-event="${esc(item.event_id||item.model)}">${blindOptions(item.blind_order)}</select></label>`).join('')}</div></details></section>`;
@@ -211,7 +211,7 @@
             </div>
             <div class="forecast-suggestion" data-forecast-suggestion></div>
           </section>
-          <section class="forecast-common-controls forecast-result-section" data-forecast-region="common"><div class="forecast-block-head"><div><small>首日锚点、锁单换算与逐日分配</small><h4>公共参数</h4></div><span>修改后实时重算</span></div><div class="forecast-common-grid">
+          <section class="forecast-common-controls forecast-result-section" data-forecast-region="common"><div class="forecast-block-head forecast-window-fields"><h4>公共参数</h4><label>首销延期至<input data-forecast-input="extensionEnd" type="date"></label></div><div class="forecast-common-grid">
             <div class="forecast-d1-card" data-forecast-d1-card><div class="forecast-block-head"><div><small>首日锚点</small><h4 data-forecast-d1-title>D1大定</h4></div><span data-forecast-d1-stage>判定中</span></div><label data-forecast-d1-input-wrap>D1预测大定<input data-forecast-input="d1Gross" type="number" min="0" placeholder="系统自动"><small>单</small></label><div class="forecast-d1-value"><strong data-forecast-d1-value>—</strong><em>单</em><details class="forecast-d1-details"><summary>来源与状态</summary><small data-forecast-d1-note></small></details></div><div class="forecast-d1-components"><span>小转大 <b data-forecast-d1-small>—</b></span><span>直接大定 <b data-forecast-d1-direct>—</b></span></div></div>
             <label class="forecast-common-lock">大定到锁单率<span>首销期锁单 ÷ 总大定</span><span class="forecast-common-lock-input"><input data-forecast-input="lock" type="number" min="0" max="100" step="0.1" value="${(target.lock_rate*100).toFixed(1)}"><small>%</small></span><em>用于两种方法的首销期锁单测算</em></label>
           </div>${renderBridgeControls('launch')}</section>

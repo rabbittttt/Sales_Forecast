@@ -1285,8 +1285,10 @@ def read_public_forecast(book, history, today=None, *, replay=False):
             if "小订" in str(row.get("订单阶段")):
                 grouped.setdefault((model, "逐日小订"), []).append(row)
                 grouped.setdefault((model, "历史小订"), []).append(row)
-            if "平销" in str(row.get("订单阶段")) and row.get("交车锁单") is not None:
-                grouped.setdefault((model, "平销锁单"), []).append(row)
+            if "平销" in str(row.get("订单阶段")):
+                grouped.setdefault((model, "首销延期实绩"), []).append(row)
+                if row.get("交车锁单") is not None:
+                    grouped.setdefault((model, "平销锁单"), []).append(row)
         elif row.get("来源Sheet") != "小订进度" or row.get("来源类型") not in {"历史小订", "逐日小订"}:
             grouped.setdefault((model, row.get("来源类型")), []).append(row)
     def lifecycle(row):
@@ -1355,6 +1357,14 @@ def read_public_forecast(book, history, today=None, *, replay=False):
                 day_source={"file": SUMMARY_NAME, "sheet": DAILY_SHEET})
         launch_start = profile["launch_date"]
         launch_end = windows[model_key(model)]["end_date"]
+        if launch_end:
+            # Keep post-launch facts separate from the original reference and scoring window.
+            extension_rows = grouped.get((model, "首销延期实绩" if canonical else "平销锁单"), [])
+            profile["launch_extension_days"] = [
+                {"date": stamp, **{key: r.get(field) for key, field in ORDER_FIELDS.items() if r.get(field) is not None}}
+                for r in extension_rows if (stamp := calendar_day(r.get("日期"))) and launch_end < stamp <= cutoff
+                and any(r.get(field) is not None for field in ORDER_FIELDS.values())
+            ]
         for r in grouped.get((model, "首销订单"), []):
             order_date = calendar_day(r.get("日期"))
             if canonical and (not order_date or order_date > current.isoformat() or (launch_start and order_date < launch_start) or

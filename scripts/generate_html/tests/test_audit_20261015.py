@@ -61,7 +61,7 @@ class BrowserDataWorkflowTests(unittest.TestCase):
 
     def reference(self, values, today):
         return self.js(r'''
-const begin=source.indexOf('    const directFeature='),end=source.indexOf('    const scoreResult=',begin);
+const begin=source.indexOf('    const launchRows='),end=source.indexOf('    const scoreResult=',begin);
 const launch={model:'测试车',launch_date:'2026-05-01',end_date:'2026-05-03',days:3,lock_rate:.5,daily_direct:VALUES};
 const context={factors:()=>({workday:1,holiday:2}),todayIso:()=>TODAY,
  calendarType:(start,index)=>({date:new Date(Date.parse(start+'T00:00:00Z')+index*86400000).toISOString().slice(0,10),type:index===1?'holiday':'workday'})};

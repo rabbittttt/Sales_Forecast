@@ -604,12 +604,12 @@
     return url.href;
   }
   function forecastDataFromBoard(board){const view=Object.values(board?.views||{})[0],page=Object.values(view?.pages||{})[0];return page?.workspace?.data}
-  function linkedForecastData(data){
+  function linkedForecastData(data,stage=state.forecastStage){
     const selected=subject();
     if(!data||selected?.type!=="generation")return data;
     const campaigns=(data.targets||[]).filter(item=>sameForecastModel(item.primary_generation||item.name,selected.name));
     const steady=(data.steady_targets||[]).find(item=>sameForecastModel(item.name,selected.name));
-    const option=state.forecastStage==='steady'&&steady?steady:campaigns.find(item=>item.name===state.forecastCampaign)||campaigns.find(item=>item.stage==='active')||campaigns.toSorted((a,b)=>String(b.launch_date||'').localeCompare(String(a.launch_date||'')))[0];
+    const option=stage==='steady'&&steady?steady:campaigns.find(item=>item.name===state.forecastCampaign)||campaigns.find(item=>item.stage==='active')||campaigns.toSorted((a,b)=>String(b.launch_date||'').localeCompare(String(a.launch_date||'')))[0];
     if(!option)return data;
     const original=data.target||{};
     if(sameForecastModel(option.name,original.name))return {...data,target:{...original,...option,name:option.name,launch_days:option.days??original.launch_days,total_small:Number(option.small??0)}};
@@ -634,7 +634,27 @@
     return actual?.day_source||workspace?.source;
   }
 
+  function savedLaunchExtension(target){
+    if(!target?.name)return null;
+    const owner=state.subject+(target.secondary_generation?'|'+forecastModelKey(target.name):'');
+    const draft=forecastDraftForSubject(owner);
+    if(!draft)return null;
+    const value=field=>draft.controls.find(control=>control.key.split('|').includes(field))?.value;
+    const end=value('data-forecast-input=extensionEnd');
+    if(!end)return null;
+    const base=window.ForecastMath.forecastWindows(target,{
+      launchDate:value('data-forecast-target=launchDate'),days:value('data-forecast-target=days'),
+    });
+    if(!base.endDate||end<=base.endDate)return null;
+    const windowInfo=window.ForecastMath.launchStage({...base,endDate:end},end);
+    return windowInfo.key==='active'&&windowInfo.days<=366?windowInfo:null;
+  }
   function forecastStageFromTarget(target){
+    if(target?.stage==='ended'){
+      const extension=savedLaunchExtension(target);
+      const today=DATA.config?.forecast_as_of_date||new Date().toLocaleDateString('sv-SE');
+      if(extension&&extension.start<=today&&today<=extension.end)return 'launch';
+    }
     if(target?.stage==="ended")return "steady";
     if(target?.stage==="active")return "launch";
     if(target?.stage==="before")return "small";
@@ -645,7 +665,7 @@
     const subjectId=state.subject,campaign=state.forecastCampaign;
     const board=await getDashboard();
     if(subjectId!==state.subject||campaign!==state.forecastCampaign||state.module!=="sales_forecast"||!state.forecastStageAuto)return;
-    const data=linkedForecastData(forecastDataFromBoard(board));
+    const data=linkedForecastData(forecastDataFromBoard(board),'launch');
     state.forecastStage=forecastStageFromTarget(data?.target);
   }
   function syncUrl(mode="replace"){

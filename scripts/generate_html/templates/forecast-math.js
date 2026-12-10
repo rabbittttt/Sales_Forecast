@@ -847,6 +847,79 @@
     return {rows,minimum};
   }
 
+  function launchExtensionRows({start, originalEnd, end, today, originalRows, observations, hasSmall, share, lockRate}) {
+    const days=(dateNumber(end)-dateNumber(originalEnd))/86400000;
+    const originalDays=(dateNumber(originalEnd)-dateNumber(start))/86400000+1;
+    if (!end) return {rows:[],error:''};
+    if (!Number.isInteger(days) || days<0 || !Number.isInteger(originalDays) || originalDays<1 || originalDays+days>366)
+      return {rows:[],error:'首销延期截止须在原结束日及之后，且总窗口最多366天'};
+    if (!days) return {rows:[],error:''};
+
+    const original=originalRows.filter(row=>Number.isFinite(observedQuantity(row.gross)));
+    const closed=original.filter(row=>row.actual && row.date<today);
+    const minimum=Math.min(...(closed.length?closed:original.filter(row=>!row.actual)).map(row=>Number(row.gross)));
+    const byDate=new Map(observations.map(row=>[row.date,row]));
+    const rows=[], missing=[];
+    let error='', actualLock=0, forecastGross=0, lockFloorAdjustment=0;
+    for (let i=0;i<days;i++) {
+      const index=originalDays+i, date=shiftCalendarDate(originalEnd,i+2), actual=date<today;
+      const entry=date<=today?byDate.get(date):null;
+      const observedSmall=observedQuantity(entry?.small_to_big);
+      let gross=observedQuantity(entry?.gross), small=observedSmall, direct=observedQuantity(entry?.direct);
+      const lock=observedQuantity(entry?.lock);
+      if (actual) {
+        if (!Number.isFinite(gross)) missing.push(date);
+        if (!hasSmall) {small=0;direct=gross;}
+        actualLock+=lock;
+      } else {
+        if (!Number.isFinite(minimum)) error='原首销窗口缺少可用日量，无法计算延期日量';
+        const smallFloor=hasSmall && Number.isFinite(small)?small:0;
+        const directFloor=Number.isFinite(direct)?direct:0;
+        gross=Math.max(minimum,Number.isFinite(gross)?gross:0,smallFloor+directFloor);
+        if (!hasSmall || gross===0) {small=0;direct=gross;}
+        else if (Number.isFinite(share)) {
+          direct=Math.max(directFloor,Math.min(Math.round(gross*share),gross-smallFloor));
+          small=gross-direct;
+        } else {small=NaN;direct=NaN;}
+        forecastGross+=gross;
+        if (Number.isFinite(lock)) lockFloorAdjustment=Math.max(0,lock-Math.round(gross*lockRate));
+      }
+      rows.push({day:'D'+(index+1),index,date,actual,extension:true,current_estimate:date===today,
+        day_type_label:actual?'延期实绩':'延期估算',day_type_short:actual?'真实':'延期',
+        gross:Number.isFinite(gross)?gross:null,small_to_big:Number.isFinite(small)?small:null,
+        direct:Number.isFinite(direct)?direct:null,observedSmall:date===today&&Number.isFinite(observedSmall)?observedSmall:0,
+        lock:actual&&Number.isFinite(lock)?lock:null});
+    }
+    if (missing.length) error='延期已结束日缺少真实大定：'+missing.join('、');
+    const lock=actualLock+(forecastGross===0?0:Math.round(forecastGross*lockRate)+lockFloorAdjustment);
+    return {rows,error,lock,hasSmall,minimum:Number.isFinite(minimum)?minimum:null};
+  }
+
+  function extendLaunchScenario(scenario,extension,smallTotal) {
+    if (extension.error) return {...scenario,available:false,bridgeError:extension.error,rows:[]};
+    if (!extension.rows.length) return scenario;
+    let gross=scenario.gross, small=scenario.small, direct=scenario.direct;
+    const tail=extension.rows.map(input=>{
+      const row={...input};
+      if (!row.actual && extension.hasSmall) {
+        const remaining=Number.isFinite(smallTotal)&&smallTotal>0&&Number.isFinite(small)
+          ? Math.max(0,smallTotal-small) : NaN;
+        if (Number.isFinite(remaining) && (remaining===0 || Number.isFinite(row.small_to_big))) {
+          row.small_to_big=Math.max(row.observedSmall,Math.min(row.small_to_big??0,remaining));
+          row.direct=row.gross-row.small_to_big;
+        } else if (row.gross===0) {row.small_to_big=0;row.direct=0;}
+        else {row.small_to_big=null;row.direct=null;}
+      }
+      gross+=observedQuantity(row.gross);small+=observedQuantity(row.small_to_big);direct+=observedQuantity(row.direct);
+      return {...row,daily_gross:row.gross,cumulative_gross:gross,cumulative_small:small,cumulative_direct:direct,
+        small_conversion:observedRatio(small,smallTotal),direct_share:observedRatio(direct,gross)};
+    });
+    const rows=[...scenario.rows,...tail].map(row=>({...row,small_completion:observedRatio(row.cumulative_small,small),
+      direct_completion:observedRatio(row.cumulative_direct,direct)}));
+    return {...scenario,rows,gross,small,direct,lock:scenario.lock+extension.lock,conversion:observedRatio(small,smallTotal),
+      share:observedRatio(direct,gross),extensionDays:tail.length,extensionMinimum:extension.minimum};
+  }
+
   // Bounded transition: protect the first future day, half participation on day 2.
   function defaultBridgeWeights(count) {
     return Array.from({length: Math.max(0, Math.floor(Number(count) || 0))}, (_, index) => index === 0 ? 0 : index === 1 ? .5 : 1);
@@ -1167,6 +1240,8 @@
     anchoredAllocate,
     completedSmallOrderDays,
     smallExtensionRows,
+    launchExtensionRows,
+    extendLaunchScenario,
     DEFAULT_COMPLETION_FLOOR,
     protectCompletion,
     distributeInteger,

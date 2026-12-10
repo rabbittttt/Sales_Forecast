@@ -20,7 +20,7 @@ const target={name:'target',launchDate:'2026-09-01',days:input.days};
 const calendarType=(date,index)=>({date:new Date(Date.parse(date+'T00:00:00Z')+index*86400000).toISOString().slice(0,10)});
 const resolvedFixed=input.rows.map(row=>({...row,date:calendarType(target.launchDate,row.index).date,day:'D'+(row.index+1)}));
 const actualGross=resolvedFixed.reduce((sum,row)=>sum+Number(row.gross||0),0),actualLock=input.lock_reference??resolvedFixed.reduce((sum,row)=>sum+Number(row.lock||0),0);
-const adapted=new Function('resolvedFixed','validQuantity','hasSmall','small','calendarCompletedDays','calendarType','target','actualGross','actualLock','endedLockReference',source.slice(start,end)+';return {known:knownActualRows,actualLockRate};')(
+const adapted=new Function('resolvedFixed','validQuantity','hasSmall','small','calendarCompletedDays','calendarType','target','actualGross','actualLock', 'endedLockReference','const extended=false;'+source.slice(start,end)+';return {known:knownActualRows,actualLockRate};')(
  resolvedFixed,v=>v!==null&&v!==undefined&&v!==''&&typeof v!=='boolean'&&Number.isFinite(Number(v))&&Number(v)>=0,true,1000,input.days,calendarType,target,actualGross,actualLock,input.lock_reference!=null?{lock:input.lock_reference}:null);
 const known=adapted.known;
 const a=source.indexOf('  function renderForecastReferenceChartV2('),b=source.indexOf('  // All stages share chart geometry',a),charts=[];

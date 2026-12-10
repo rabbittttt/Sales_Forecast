@@ -269,12 +269,14 @@ assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small
         self.assertIn("activateForecastStage(button.dataset.forecastStageSwitch)", script)
         self.assertIn("const root=document.querySelector('.forecast-workspace.forecast-v2');showForecastStageSummary(root,id);applyForecastView(root,state.forecastView||\"result\")", script)
         self.assertIn("setForecastStageSummary(root,'small',stageLabel,source.textContent)", script)
-        self.assertIn("setForecastStageSummary(root,'launch',stageBadge,stageSource)", script)
+        self.assertIn("setForecastStageSummary(root,'launch',stageBadge,", script)
+        self.assertIn("首销延期进行中", script)
         self.assertIn("setForecastStageSummary(root,'steady',stageLabel,sourceText)", script)
         self.assertIn("observedQuantity(current?.reported_total)", script)
         self.assertIn("优先取车型配置「小订进度」，缺值时依次取《小订选配比例分析》「代际by天」和《小订退订分析》「小订分时退订」的「小订数」按日合计", script)
         self.assertNotIn("findStageActual(target.name,'ended')", script)
-        self.assertIn("const targetSteady=target=>history.find", script)
+        self.assertIn("const targetSteady=target=>", script)
+        self.assertIn("weeks:(item.weeks||[]).filter(row=>row.start_date>=target.steadyStartDate)", script)
         self.assertIn("actualWeeks=[...(own?.weeks||[])]", script)
         self.assertIn('data-forecast-current-day aria-live="polite"', script)
         self.assertNotIn("data-small-stage", script)
@@ -586,7 +588,7 @@ assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small
 
     def test_sales_forecast_never_inherits_another_targets_parameters(self):
         script = read_template(ROOT / "templates/dashboard.js")
-        linked = script.split("function linkedForecastData(data)", 1)[1].split("function linkedForecastSource", 1)[0]
+        linked = script.split("function linkedForecastData(", 1)[1].split("function linkedForecastSource", 1)[0]
         self.assertNotIn("original.total_small", linked)
         self.assertNotIn("original.conversion", linked)
         self.assertNotIn("original.direct_share", linked)

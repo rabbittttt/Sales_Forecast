@@ -29,7 +29,7 @@ assert(linkStart>=0&&linkEnd>linkStart&&blockStart>=0&&blockEnd>blockStart);
 const link=new Function('root','targetState','absoluteStage','todayIso','sameModel','actualForTarget','findTarget',
  source.slice(linkStart,linkEnd)+'return {linkSmall,smallOngoing};');
 const check=new Function('root','actual','target','stageInfo','small','resolvedFixed','pastMissingIndexes','smallOngoing','esc','forecastDateRanges',
- source.slice(blockStart,blockEnd)+'return {rawDataError,componentsReady:componentIssues.length===0};');
+ 'const extensionDateError=false;'+source.slice(blockStart,blockEnd)+'return {rawDataError,componentsReady:componentIssues.length===0};');
 const method=new Function('rawDataError','small','baseConversion','componentsReady',
  'const endedComplete=false,hasSmall=true,baseShare=.2,actualSmall=0,actualDirect=0,actualGross=0,anchorSmall=0,anchorDirect=0,directD1=0,d1Ratio=0;'+
  source.slice(methodStart,methodEnd)+'return {available:parameterAvailable,gross:parameterGross,rawSmall:parameterRawSmall,rawDirect:parameterRawDirect};');
@@ -161,6 +161,7 @@ const start=source.indexOf('  const forecastStages=');
 const end=source.indexOf('  loadForecastState();',start);
 assert(start>=0&&end>start,'production state loader must be found');
 const load=new Function('location','localStorage','FORECAST_APP',`
+  const document={querySelector:name=>name.includes('forecast-slice-date')&&location.searchParams.has('slice')?{content:location.searchParams.get('slice')}:null};
   const DATA={config:{}};
   ${source.slice(start,end)}
   loadForecastState();
