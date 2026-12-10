@@ -1304,7 +1304,24 @@ def read_public_forecast(book, history, today=None, *, replay=False):
             selected = [by_date.get((date.fromisoformat(start)+timedelta(days=i)).isoformat(), {})
                         for i in range((date.fromisoformat(last)-date.fromisoformat(start)).days+1)] if last else []
         else:
-            selected = sorted([r for r in days if r.get("来源类型") == "历史首销" and r.get("历史传播名") == item["model"]], key=lifecycle)
+            # Missing or repeated legacy Dn rows must not shift later facts to an earlier age.
+            by_day = {}
+            start = calendar_day(item.get("launch_date"))
+            for row in days:
+                if row.get("来源类型") != "历史首销" or row.get("历史传播名") != item["model"]:
+                    continue
+                label = str(row.get("生命周期") or "").strip()
+                day = int(label[1:]) if label.startswith("D") and label[1:].isdecimal() else None
+                stamp = calendar_day(row.get("日期"))
+                if start and stamp:
+                    dated_day = (date.fromisoformat(stamp) - date.fromisoformat(start)).days + 1
+                    if day is not None and day != dated_day:
+                        continue
+                    day = dated_day
+                if day is None or day < 1 or (item.get("days") and day > item["days"]):
+                    continue
+                by_day[day] = row if day not in by_day else {}
+            selected = [by_day.get(day, {}) for day in range(1, max(by_day, default=0) + 1)]
         item["daily_orders"] = [r.get("大定") for r in selected]
         item["hourly_curve"] = []
 

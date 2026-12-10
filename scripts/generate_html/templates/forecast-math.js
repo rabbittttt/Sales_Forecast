@@ -352,18 +352,34 @@
     return Number.isFinite(fraction) ? total*fraction : NaN;
   }
 
-  function smallSlopeEvidence(completed, reference, target, item, factor) {
-    const targetDays=Number(target.smallDays), sourceDays=Number(item.days);
-    if (!(targetDays>0 && sourceDays>0)) return null;
-    const targetStart=target.smallStartDate, sourceStart=item.small_start_date || item.dates?.[0];
-    const corrected=(values,start,i)=>values[i]/factor(start,i);
+  // Inputs are age-indexed actual quantities (D1 at index 0), already cut off at
+  // each event's last closed day. Gaps end the usable prefix; zero is observed.
+  function recentDailySlopeEvidence({current, reference, currentDays, referenceDays, currentFactor, referenceFactor}) {
+    const targetDays=positiveDays(currentDays), sourceDays=positiveDays(referenceDays);
+    if (!targetDays || !sourceDays) return null;
+
+    function completeDays(values, horizon) {
+      const end=Math.min(values.length,horizon);
+      for (let i=0; i<end; i++) {
+        if (!Number.isFinite(observedQuantity(values[i]))) return i;
+      }
+      return end;
+    }
+    const n=completeDays(current,targetDays), m=completeDays(reference,sourceDays);
+    if (n<4 || m<4) return null;
+
+    function ratio(values, i, factor) {
+      const previousFactor=factor(i-1), dayFactor=factor(i);
+      if (!(Number.isFinite(previousFactor) && previousFactor>0 && Number.isFinite(dayFactor) && dayFactor>0)) return NaN;
+      return observedRatio(values[i]/dayFactor, values[i-1]/previousFactor);
+    }
     const pairs=[];
-    // Compare the last three daily changes only. Keep launch and closing effects at their own ages.
-    for (let i=Math.max(2,completed.length-3);i<completed.length;i++) {
+    // The D2/D1 change depends on release time. Compare the last two days by
+    // distance to closing and earlier days by age since release.
+    for (let i=Math.max(2,n-3); i<n; i++) {
       const closing=i>=targetDays-2, j=closing?sourceDays-(targetDays-i):i;
-      if (j<2 || j>=reference.length || (!closing && j>=sourceDays-2)) continue;
-      const left=corrected(completed,targetStart,i)/corrected(completed,targetStart,i-1);
-      const right=corrected(reference,sourceStart,j)/corrected(reference,sourceStart,j-1);
+      if (j<2 || j>=m || (!closing && j>=sourceDays-2)) continue;
+      const left=ratio(current,i,currentFactor), right=ratio(reference,j,referenceFactor);
       if (!Number.isFinite(left) || !Number.isFinite(right)) continue;
       pairs.push({i,j,left,right,similarity:left===right?1:Math.min(left,right)/Math.max(left,right)});
     }
@@ -371,9 +387,11 @@
     const scores=pairs.map(row=>row.similarity).sort((a,b)=>a-b);
     const middle=Math.floor(scores.length/2);
     const format=(value,day)=>`D${day+1} ${((value-1)*100).toFixed(1)}%`;
+    const left=pairs.map(p=>format(p.left,p.i)).join('、');
+    const right=pairs.map(p=>format(p.right,p.j)).join('、');
     return {
       value:scores.length%2?scores[middle]:(scores[middle-1]+scores[middle])/2,
-      evidence:pairs.map(p=>format(p.left,p.i)).join('、')+' ↔ '+pairs.map(p=>format(p.right,p.j)).join('、'),
+      current:left, reference:right, evidence:`${left} ↔ ${right}`,
     };
   }
 
@@ -399,25 +417,31 @@
       ? Math.max(0, 1 - Math.abs(targetDays - itemDays) / Math.max(targetDays, 36)) : NaN,
     `${targetDays || 0}天 ↔ ${itemDays || 0}天`);
     const completed = current.completedOrders || [], n=completed.length;
-    const reference = smallReferenceDailyPrefix(item,Math.max(itemDays||0,n,1),current.asOf);
+    const referenceStart=item.small_start_date || item.dates?.[0];
+    const datedReference=Number.isFinite(dateNumber(referenceStart));
+    const closedD1=!current.asOf || (datedReference && referenceStart<current.asOf);
+    const reference=closedD1 ? smallReferenceDailyPrefix(item,Math.max(itemDays||0,n,1),current.asOf) : [];
     const hourly = current.d1Hours;
     const quantities = [];
     if (n) {
-      const start=item.small_start_date || item.dates?.[0];
-      const d1=!current.asOf || !start || start<current.asOf ? (reference[0] ?? observedQuantity(item.small_hourly_total)) : NaN;
+      const d1=closedD1 ? (reference[0] ?? observedQuantity(item.small_hourly_total)) : NaN;
       quantities.push(['d1','D1 全天',completed[0],d1]);
     }
     else if (hourly) {
-      const sourceStart=item.small_start_date || item.dates?.[0];
-      const available=!current.asOf || !sourceStart || sourceStart<current.asOf;
-      quantities.push(['d1','D1 发布后前'+hourly.elapsed+'小时',hourly.orders,available?smallReferenceHourlyCount(item,reference[0],hourly.elapsed):NaN]);
+      quantities.push(['d1','D1 发布后前'+hourly.elapsed+'小时',hourly.orders,closedD1?smallReferenceHourlyCount(item,reference[0],hourly.elapsed):NaN]);
     }
     if (n>=2) {
       const sum=orders=>orders.reduce((total,value)=>total+observedQuantity(value),0);
       const equivalent=alignedSmallCumulative(reference,itemDays,targetDays,n,item.total_complete!==false);
       quantities.push(['size','D1–D'+n+' 累计',sum(completed),equivalent]);
-      const slope=smallSlopeEvidence(completed,reference,target,item,current.factor || (()=>1));
-      if (slope) add('slope',slope.value,slope.evidence);
+      if (datedReference && typeof current.factor==='function' && Number.isFinite(dateNumber(target.smallStartDate))) {
+        const slope=recentDailySlopeEvidence({
+          current:completed, reference, currentDays:targetDays, referenceDays:itemDays,
+          currentFactor:i=>current.factor(target.smallStartDate,i),
+          referenceFactor:i=>current.factor(referenceStart,i),
+        });
+        if (slope) add('slope',slope.value,slope.evidence);
+      }
     }
     for (const [key,period,left,right] of quantities) {
       if (!Number.isFinite(left) || !Number.isFinite(right)) continue;
@@ -1138,6 +1162,7 @@
     bridgeWeightTokens,
     resolveBridgeWeights,
     dailySlope,
+    recentDailySlopeEvidence,
     smallDailyEvidence,
     anchoredAllocate,
     completedSmallOrderDays,

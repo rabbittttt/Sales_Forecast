@@ -31,7 +31,7 @@
       const event=targetItem(),start=event?.small_start_date||event?.dates?.[0];
       const observation=window.ForecastMath.smallScoreObservation(target,today(),findActual(target.name),start===target.smallStartDate?event:null,context.generatedAt);
       const factors=context.factors('small');
-      observation.factor=(date,i)=>factors[context.calendarType(date,i).type]||1;
+      observation.factor=(date,i)=>factors[context.calendarType(date,i).type];
       return observation;
     };
     const scoreResult=(item,target,current)=>smallReferenceScore(item,target,current,minimumEvidence,scoreWeights);

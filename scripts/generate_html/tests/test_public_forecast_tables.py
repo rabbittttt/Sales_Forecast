@@ -220,6 +220,31 @@ class PublicForecastTablesTests(TestCase):
         self.assertEqual(history[0]['daily_orders'], [99])
         book.close()
 
+    def test_legacy_launch_gross_preserves_dated_gaps_and_duplicate_days(self):
+        book = Workbook()
+        self.addCleanup(book.close)
+        daily = book.create_sheet(DAILY_SHEET)
+        daily.append(['历史传播名', '来源类型', '生命周期', '日期', '大定'])
+        for label, stamp, gross in [
+            ('D6', '2026-01-06', 60),
+            ('D3', '2026-01-03', 30),
+            ('D1', '2026-01-01', 0),
+            ('D3', '2026-01-03', 35),
+            (None, '2026-01-04', 40),
+            ('D5', '2026-01-04', 999),
+        ]:
+            daily.append(['历史车', '历史首销', label, stamp, gross])
+        master = book.create_sheet(MASTER_SHEET)
+        master.append(['历史传播名', '首销开始', '首销结束'])
+        master.append(['历史车', '2026-01-01', '2026-01-06'])
+        with patch('modules.sales_forecast._read_model_mapping', return_value={}), \
+             patch('modules.sales_forecast._read_model_master', return_value={}):
+            for replay in (False, True):
+                with self.subTest(replay=replay):
+                    history = [{'model': '历史车', 'launch_date': '2026-01-01', 'days': 6}]
+                    read_public_forecast(book, history, date(2026, 1, 7), replay=replay)
+                    self.assertEqual(history[0]['daily_orders'], [0, None, None, 40, None, 60])
+
     def test_current_window_does_not_overwrite_historical_reference_dates(self):
         book = self.make_public(target_start='2026-01-05')
         rows = list(book[MASTER_SHEET].values)

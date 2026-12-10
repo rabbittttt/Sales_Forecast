@@ -474,6 +474,88 @@ class ForecastMathTests(unittest.TestCase):
         self.assertIn('D5', closing['evidence'])
         self.assertAlmostEqual(custom, .5)
 
+    def test_daily_slope_evidence_normalizes_each_events_multipliers(self):
+        results = self.run_node("""(()=>{
+          const calc=(current,reference,factors,refFactors)=>m.recentDailySlopeEvidence({
+            current,reference,currentDays:8,referenceDays:8,
+            currentFactor:i=>factors[i],referenceFactor:i=>refFactors[i]});
+          // Both have a flat underlying daily quantity; their workdays, weekends
+          // and holidays occur on different release days.
+          return [calc([100,100,120,150],[200,300,200,240],[1,1,1.2,1.5],[1,1.5,1,1.2]),
+                  calc([100,100,120,150],[200,300,200,240],[1,1,1,1],[1,1,1,1]),
+                  calc([100,100,120,150],[200,300,200,240],[1,1,0,1.5],[1,1.5,1,1.2])];
+        })()""")
+        self.assertEqual(results[0]['value'], 1)
+        self.assertEqual(results[0]['current'], 'D3 0.0%、D4 0.0%')
+        self.assertEqual(results[0]['reference'], results[0]['current'])
+        self.assertLess(results[1]['value'], 1)
+        self.assertIsNone(results[2])
+
+    def test_daily_slope_evidence_uses_only_complete_adjacent_observations(self):
+        flat, missing, zero, zero_drop = self.run_node("""(()=>{
+          const calc=(current,reference=current)=>m.recentDailySlopeEvidence({
+            current,reference,currentDays:8,referenceDays:8,currentFactor:()=>1,referenceFactor:()=>1});
+          return [calc([8,8,8,8,null,700,1,900]),calc([8,8,8,8],[8,8,null,8,8,8]),
+                  calc([8,0,1,2]),calc([8,8,8,0])];
+        })()""")
+        self.assertEqual(flat['current'], 'D3 0.0%、D4 0.0%')
+        self.assertIsNone(missing)
+        self.assertIsNone(zero)
+        self.assertEqual(zero_drop['value'], 1)
+        self.assertIn('D4 -100.0%', zero_drop['current'])
+
+    def test_small_slope_requires_dated_evidence_and_normalizes_each_calendar(self):
+        from datetime import date, timedelta
+        from core.china_calendar import classify_day
+
+        starts = ('2026-01-01', '2025-12-18')
+        # The target includes a holiday followed by an adjusted Sunday workday.
+        # The reference spans an ordinary weekend.
+        calendars = {start: [classify_day(date.fromisoformat(start) + timedelta(days=i))['type']
+                             for i in range(5)] for start in starts}
+        result = self.run_node('''(()=>{
+          const calendars=CALENDARS, weights={workday:1,weekend:1.2,holiday:1.4};
+          const [targetStart,historyStart]=Object.keys(calendars);
+          const volume=(start,base)=>calendars[start].map(type=>Math.round(base*weights[type]));
+          const ref={days:8,small_start_date:historyStart,daily_actual:true,daily_orders:volume(historyStart,200)};
+          const target={smallDays:8,smallStartDate:targetStart};
+          const factor=(date,i)=>weights[calendars[date]?.[i]] || 1;
+          const current={asOf:'2026-01-06',completedOrders:volume(targetStart,100),factor};
+          const score=(item,state,obs)=>m.smallReferenceScore(item,state,obs).parts.find(p=>p.key==='slope')?.value;
+          return [score(ref,target,current),score(ref,target,{...current,factor:()=>1}),
+            score({...ref,small_start_date:null},target,current),
+            score(ref,{...target,smallStartDate:'2026-02-30'},current),
+            score(ref,target,{...current,factor:undefined}),
+            score({...ref,small_start_date:null,dates:['2025-12-18','2025-12-19','2025-12-20','2025-12-21','2025-12-22']},target,current)];
+        })()'''.replace('CALENDARS', json.dumps(calendars)))
+        corrected, raw, no_history_date, invalid_target_date, no_calendar, dated_rows = result
+        self.assertAlmostEqual(corrected, 1)
+        self.assertLess(raw, corrected)
+        self.assertEqual([no_history_date, invalid_target_date, no_calendar], [None]*3)
+        self.assertAlmostEqual(dated_rows, 1)
+
+    def test_small_reference_closing_alignment_excludes_unfinished_and_undated_days_in_replay(self):
+        results = self.run_node('''(()=>{
+          const target={smallStartDate:'2026-01-01',smallEndDate:'2026-01-06',smallDays:6};
+          const history={small_start_date:'2026-01-03',days:10,daily_actual:true,daily_orders:Array(10).fill(10)};
+          const days=['01','02','03','04','05','06'];
+          const actual={small_daily_days:days.map(d=>({date:'2026-01-'+d,orders:10}))};
+          const get=(today,stamp,item=history)=>{
+            const observation=m.smallScoreObservation(target,today,actual,null,stamp);
+            observation.factor=()=>1;
+            return Object.fromEntries(m.smallReferenceScore(item,target,observation).parts.map(p=>[p.key,p.evidence]));
+          };
+          return [get('2026-01-11','2026-02-01 12:00'),get('2026-02-01','2026-01-12 12:00'),
+            get('2026-01-13','2026-02-01 12:00'),
+            get('2026-01-13','2026-02-01 12:00',{...history,small_start_date:'',days:6,small_hourly_total:30})];
+        })()''')
+        no_end, penultimate, complete, undated = results
+        self.assertNotIn('slope', no_end)
+        self.assertIn('D9', penultimate['slope'])
+        self.assertNotIn('D10', penultimate['slope'])
+        self.assertIn('D10', complete['slope'])
+        self.assertFalse({'slope','d1','size'} & undated.keys())
+
     def test_small_score_d1_partial_compares_the_same_hours_since_release(self):
         history = {'release_start_hour': 18, 'daily_orders': [300, 50, 900],
                    'small_hourly_curve': [0]*18 + [.1, .4, .6, .8, .95, 1]}

@@ -17,7 +17,17 @@
       catch { sandboxOverrides = {}; }
     }
     sandboxGroups.set(group,{defaults,labels});
-    const weights = sandboxOverrides[group];
+    let weights = sandboxOverrides[group];
+    if (weights && typeof weights==='object' && 'recentDailySlope' in defaults && !('recentDailySlope' in weights)) {
+      // Keep the relative mix saved before daily slope was added to launch scoring.
+      const priorKeys=Object.keys(defaults).filter(key=>key!=='recentDailySlope');
+      const priorTotal=priorKeys.reduce((sum,key)=>sum+weights[key],0);
+      if (priorTotal>0 && priorKeys.every(key=>Number.isFinite(weights[key]) && weights[key]>=0)) {
+        const slope=defaults.recentDailySlope;
+        weights=Object.fromEntries(priorKeys.map(key=>[key,(1-slope)*weights[key]/priorTotal]));
+        weights.recentDailySlope=slope;
+      }
+    }
     if (!weights || !Object.keys(defaults).every(k=>Number.isFinite(weights[k]) && weights[k]>=0)) return defaults;
     const total = Object.keys(defaults).reduce((s,k)=>s+weights[k],0);
     return total>0 ? Object.fromEntries(Object.keys(defaults).map(k=>[k,weights[k]/total])) : defaults;
