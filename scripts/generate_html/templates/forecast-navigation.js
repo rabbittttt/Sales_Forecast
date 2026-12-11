@@ -48,6 +48,7 @@
     root.querySelectorAll('[data-forecast-pane]').forEach(pane=>pane.classList.toggle('active',pane.dataset.forecastPane===id));
     root.querySelectorAll('[data-lifecycle-subpane]').forEach(pane=>pane.classList.toggle('active',pane.dataset.lifecycleSubpane===`${stage}-${id}`));
     if(stage==='launch'&&id==='score')root._renderLaunchScoreDashboard?.();
+    requestAnimationFrame(()=>root._syncChartScrollHints?.());
   }
   function mountForecastNavSettings(root){
     const menu = $('#forecastNavParameters');

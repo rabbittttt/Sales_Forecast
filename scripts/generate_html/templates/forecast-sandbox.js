@@ -52,35 +52,65 @@
     link.textContent=sandboxMode?'退出沙盒':'测试沙盒';
     host.replaceChildren(link);
     host.hidden=false;
+    document.body.classList.toggle('forecast-sandbox-active',sandboxMode);
     if(sandboxMode){
       document.querySelector('.brand strong').textContent='测试沙盒'+(sandboxSlice?' · '+sandboxSlice:'');
       const button=document.createElement('button');
       button.type='button';button.textContent='沙盒设置';button.setAttribute('aria-haspopup','dialog');
       button.onclick=openForecastSandbox;
       host.prepend(button);
+      const scrollBody=document.querySelector('.forecast-scroll-body');
+      if(scrollBody&&!scrollBody.querySelector('.forecast-sandbox-banner')){
+        const banner=document.createElement('div');
+        banner.className='forecast-sandbox-banner';
+        banner.setAttribute('role','note');
+        const noteText=sandboxSlice
+          ? `当前为测试沙盒模式（历史日期 ${sandboxSlice}）· 权重与参数调整仅本机试算，不影响正式口径`
+          : '当前为测试沙盒模式 · 评分权重与参数调整仅本机试算，不影响正式页面口径';
+        const span=document.createElement('span'),badge=document.createElement('b');
+        badge.textContent='沙盒试算';
+        span.append(badge,document.createTextNode(noteText));
+        const quickBtn=document.createElement('button');
+        quickBtn.type='button';quickBtn.textContent='调整沙盒权重';
+        quickBtn.onclick=openForecastSandbox;
+        banner.append(span,quickBtn);
+        scrollBody.prepend(banner);
+      }
     }
   }
 
   function openForecastSandbox() {
     const dlg=document.createElement('dialog');dlg.className='forecast-sandbox-dialog';dlg.setAttribute('aria-label','沙盒设置');
-    dlg.innerHTML='<form method="dialog"><header><strong>测试沙盒</strong><button>关闭</button></header></form><section data-dates></section><label>评分任务 <select></select></label><fieldset><legend>评分权重（%）</legend></fieldset><footer><button data-default>恢复默认权重</button><button data-save>应用权重</button></footer>';
+    dlg.innerHTML='<form method="dialog"><header><strong>测试沙盒设置</strong><button class="forecast-sandbox-close">关闭</button></header></form><section data-dates></section><label class="forecast-sandbox-task-row"><span>评分任务</span><select></select></label><fieldset><legend>评分权重（%）</legend><div class="forecast-sandbox-total" data-weight-total aria-live="polite"></div></fieldset><footer><button type="button" class="forecast-sandbox-secondary" data-default>恢复默认权重</button><button type="button" class="forecast-sandbox-primary" data-save>应用权重</button></footer>';
     document.body.append(dlg);
     dlg.onclose=()=>dlg.remove();
-    const groups=dlg.querySelector('select'),fields=dlg.querySelector('fieldset');
+    const groups=dlg.querySelector('select'),fields=dlg.querySelector('fieldset'),legend=fields.querySelector('legend'),totalEl=fields.querySelector('[data-weight-total]');
     const labels={small:'小订累计完成度',steady:'平销参考','small.hourly':'小订 D1 分时'};
     const launchNames={hourly:'D1 分时',small_progress:'小转大累计进度',direct_progress:'直接大定累计进度',conversion:'小订转化率',direct_share:'直接大定占比',lock:'大定到锁单率',daily:'到天基础曲线',daily_slope:'每日斜率',scale:'总量校验'};
     for(const key of sandboxGroups.keys())groups.add(new Option(labels[key]||'首销 · '+(launchNames[key.split('.')[1]]||key),key));
     const preferred=state.forecastStage==='launch'?'launch.hourly':state.forecastStage;
     if(sandboxGroups.has(preferred))groups.value=preferred;
+    function updateWeightTotal() {
+      const vals=[...fields.querySelectorAll('input')].map(el=>Math.max(Number(el.value)||0,0));
+      const sum=vals.reduce((a,b)=>a+b,0);
+      totalEl.classList.toggle('warn',sum<=0);
+      if(sum<=0)totalEl.textContent='当前合计 0%（至少一项权重须大于 0%）';
+      else if(Math.abs(sum-100)<0.05)totalEl.textContent='当前合计 100%';
+      else totalEl.textContent=`当前合计 ${Math.round(sum*10)/10}%（应用时按比例自动归一）`;
+    }
     function fill() {
-      fields.replaceChildren(fields.querySelector('legend'));
-      const record=sandboxGroups.get(groups.value);if(!record)return;
+      fields.replaceChildren(legend);
+      const record=sandboxGroups.get(groups.value);if(!record){fields.append(totalEl);return;}
       const active=sandboxWeights(groups.value,record.defaults,record.labels);
       for(const [key,weight] of Object.entries(active)){
         const label=document.createElement('label'),input=document.createElement('input');
         label.textContent=record.labels[key]||key;input.type='number';input.min='0';input.max='100';input.step='any';input.required=true;
-        input.dataset.metric=key;input.value=String(Math.round(weight*10000)/100);label.append(input);fields.append(label);
+        input.dataset.metric=key;input.value=String(Math.round(weight*10000)/100);
+        input.addEventListener('input',updateWeightTotal);
+        label.append(input);fields.append(label);
       }
+      fields.append(totalEl);
+      updateWeightTotal();
     }
     groups.onchange=fill;fill();
     async function apply(reset){

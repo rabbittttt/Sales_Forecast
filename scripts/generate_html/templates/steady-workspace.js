@@ -174,12 +174,17 @@
       workspace.querySelector('[data-steady-kpi="change"]').textContent=!blocked&&realMean>0&&Number.isFinite(futureMean)?((futureMean/realMean-1)*100).toFixed(1):'—';
       workspace.querySelector('[data-steady-kpi="basis"]').textContent=blocked?'等待有效数据':actualWeight>=.5?'平销实际主导':'首销曲线推算主导';
       workspace.querySelector('[data-steady-kpi="total"]').textContent=blocked?'—':fmt(future.reduce((sum,row)=>sum+row.lock,0));
-      workspace.querySelector('[data-steady-chart]').innerHTML=blocked?(rows.length?renderLifecycleBars(rows,'lock'):'<div class="empty-image">暂无可绘制的平销数据，具体原因见上方提示</div>'):renderLifecycleBars(rows,'lock');
+      workspace.querySelector('[data-steady-chart]').innerHTML=blocked?(rows.length?renderLifecycleBars(rows,'lock'):'<div class="empty-image forecast-steady-empty"><p>暂无可绘制的平销数据，具体原因见上方提示</p><div class="forecast-empty-actions"><button type="button" data-steady-goto="evidence">前往预测依据检查参考</button><button type="button" data-steady-goto="launch">查看首销预测</button></div></div>'):renderLifecycleBars(rows,'lock');
       workspace.querySelector('[data-steady-confidence]').textContent=message?'预测条件不足':steadyNotStarted?'平销前预测 · 上游估算输入':'按天衔接 · 按周汇总';
       showForecastCondition(error,{stage:'平销预测',reasons:[message],impact:'平销暂不输出预测；已知实际交车锁单保留。'});
       const sourceText=message||`${basisText}。本周起4周滚动区间，已实现${fmt(actualTotal)}单；按自然月逐周提高预测日均占比，跨月分段，周内按日期系数分配。${warnings.join('；')}`;
       const stageLabel=target.steadyStartDate>today?'平销尚未开始':'平销期进行中';workspace.querySelector('[data-steady-source]').textContent=sourceText;setForecastStageSummary(root,'steady',stageLabel,sourceText);renderEvidence(target,actualWeeks);
     };
+    workspace.addEventListener('click',event=>{
+      const button=event.target.closest('[data-steady-goto]');if(!button)return;
+      if(button.dataset.steadyGoto==='evidence'){applyForecastView(root,'evidence');syncUrl('push');}
+      else if(button.dataset.steadyGoto==='launch'){activateForecastStage('launch');}
+    });
     root._steadyForecastRefreshReferences=()=>{selects.forEach(select=>{if(!root._forecastTouched?.has(forecastDraftControlKey(select)))select.value='';});initializeReferences();refreshLifecycleRecommendationCharts(workspace,root);};
     initializeReferences();bindLifecycleReferenceCards(workspace,root,update);root._steadyForecastUpdate=update;update();
   }

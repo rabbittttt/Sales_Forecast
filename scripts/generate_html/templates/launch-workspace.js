@@ -560,6 +560,8 @@
       const partialComponentNote=partial&&partialEstimate.estimated?`当日分项：${partial.component_status||'分项缺失或未核对'}；未核对分项不作为真实输入，按历史参考占比估算，已知真实数量保留。`:'';
       if(partialComponentNote)root.querySelector('[data-forecast-suggestion]').append(document.createTextNode(' '+partialComponentNote));
       for(const node of [bridgeNotice, progressSource, allocation])if(node)node.hidden=endedComplete;
+      const evidencePane=root.querySelector('#forecast-pane-evidence');
+      if(evidencePane)evidencePane.dataset.stageEnded=String(endedComplete&&!extended);
       setEstimate('day_component_split',resolvedFixed.some(row=>row.component_derived)?`${target.name} | 已结束日小转大/直接大定缺失，按参考占比拆分真实大定：${resolvedFixed.filter(row=>row.component_derived).map(row=>row.day).join('、')}`:'');
       setEstimate('hourly_fallback',todayIndex!==0&&!endedComplete&&hourlyFallbackUsed?`${target.name} | 当前采集小时缺少可用的同期完成率；当日采用正常逐日分配，并保留实绩下限`:'');
       setEstimate('daily_fallback',!endedComplete&&dailyFallbackUsed?`${target.name} | 到天基础曲线无可用历史参考，按通用幂衰减回退（低置信度）`:'');
@@ -604,9 +606,39 @@
       }
       root._forecastComparison={name:target.name,extensionEnd:extended?extensionEnd:'',rows:scenarios.progress.rows.length?scenarios.progress.rows:scenarios.parameter.rows.length?scenarios.parameter.rows:knownActualRows,progressRows:scenarios.progress.rows,parameterRows:scenarios.parameter.rows,scenarios,hourlyActual,hourlyForecast,hourly,actualRates:{net_rate:NaN,lock_rate:actualLockRate},forecastRates:endedComplete&&(!extended||today>extensionEnd)?{net_rate:NaN,lock_rate:actualLockRate}:{net_rate:parameterReference(refs.lock,'net_rate','lock').value,lock_rate:lockRate}};
       if(linkSmall){const node=root.querySelector('[data-forecast-suggestion]');node.textContent=(smallResult.error?`小订预测不可用：${smallResult.error}`:`首销方法二的总小订采用当前小订预测 ${fmt(small)} 单；该值为预测，随小订参数更新。`)+(node.textContent?' '+node.textContent:'');}
-      root._syncParameterResets?.();root._steadyForecastUpdate?.();root._renderImportedForecast?.();renderScaleCheck({...target,small},scenarios);renderForecastDecisionChartV2(root,scenarios.progress.rows.length?scenarios.progress.rows:knownActualRows,'progress');renderForecastDecisionChartV2(root,scenarios.parameter.rows.length?scenarios.parameter.rows:knownActualRows,'parameter');renderForecastWeeklyV2(root,scenarios.progress.rows.length?scenarios.progress.rows:knownActualRows,'progress');renderForecastWeeklyV2(root,scenarios.parameter.rows.length?scenarios.parameter.rows:knownActualRows,'parameter');renderForecastReferenceChartV2(root,data,history);if(root.querySelector('[data-forecast-pane="score"].active'))renderScoreDashboard(target);
+      root._syncParameterResets?.();root._steadyForecastUpdate?.();root._renderImportedForecast?.();renderScaleCheck({...target,small},scenarios);renderForecastDecisionChartV2(root,scenarios.progress.rows.length?scenarios.progress.rows:knownActualRows,'progress');renderForecastDecisionChartV2(root,scenarios.parameter.rows.length?scenarios.parameter.rows:knownActualRows,'parameter');renderForecastWeeklyV2(root,scenarios.progress.rows.length?scenarios.progress.rows:knownActualRows,'progress');renderForecastWeeklyV2(root,scenarios.parameter.rows.length?scenarios.parameter.rows:knownActualRows,'parameter');renderForecastReferenceChartV2(root,data,history);root._syncChartScrollHints?.();if(root.querySelector('[data-forecast-pane="score"].active'))renderScoreDashboard(target);
     };
-    const activateForecastTab=(id,writeHistory=true)=>{if(!forecastViews.includes(id))return;applyForecastView(root,id);if(state.forecastStage==='launch'&&id==='evidence'){const target=targetState();root.querySelectorAll('[data-forecast-task]').forEach(card=>refreshCardExplanation(card,target));renderForecastReferenceChartV2(root,data,history)}if(writeHistory)syncUrl('push')};
+    const syncChartScrollHints=(scope=root)=>{
+      scope.querySelectorAll('.forecast-result-chart-scroll, .forecast-compact-line-scroll').forEach(box=>{
+        if(!box.dataset.scrollHintBound){
+          box.dataset.scrollHintBound='true';
+          box.addEventListener('scroll',()=>{
+            const maxLeft=Math.max(0,box.scrollWidth-box.clientWidth);
+            box.dataset.scrollLeft=String(maxLeft>2&&box.scrollLeft>2);
+            box.dataset.scrollRight=String(maxLeft>2&&box.scrollLeft<maxLeft-2);
+          },{passive:true});
+        }
+        const maxLeft=Math.max(0,box.scrollWidth-box.clientWidth);
+        box.dataset.scrollLeft=String(maxLeft>2&&box.scrollLeft>2);
+        box.dataset.scrollRight=String(maxLeft>2&&box.scrollLeft<maxLeft-2);
+      });
+    };
+    root._syncChartScrollHints=()=>syncChartScrollHints(root);
+    const decisionGrid=root.querySelector('.forecast-decision-grid');
+    const layoutToggle=root.querySelector('[data-decision-layout-toggle]');
+    if(decisionGrid&&layoutToggle){
+      layoutToggle.onclick=()=>{
+        const stacked=decisionGrid.dataset.layout==='stacked';
+        if(stacked)delete decisionGrid.dataset.layout;
+        else decisionGrid.dataset.layout='stacked';
+        layoutToggle.setAttribute('aria-pressed',String(!stacked));
+        layoutToggle.textContent=!stacked?'双列对比':'单列全宽';
+        requestAnimationFrame(()=>syncChartScrollHints(decisionGrid));
+      };
+    }
+    const onResizeScrollHints=()=>{if(root.isConnected)syncChartScrollHints(root);else window.removeEventListener('resize',onResizeScrollHints);};
+    window.addEventListener('resize',onResizeScrollHints,{passive:true});
+    const activateForecastTab=(id,writeHistory=true)=>{if(!forecastViews.includes(id))return;applyForecastView(root,id);if(state.forecastStage==='launch'&&id==='evidence'){const target=targetState();root.querySelectorAll('[data-forecast-task]').forEach(card=>refreshCardExplanation(card,target));renderForecastReferenceChartV2(root,data,history)}requestAnimationFrame(()=>syncChartScrollHints(root));if(writeHistory)syncUrl('push')};
     root.querySelectorAll('[data-forecast-stage-switch]').forEach(button=>button.onclick=()=>activateForecastStage(button.dataset.forecastStageSwitch));
     const forecastTabButtons=[...(root._forecastToolbar || root).querySelectorAll('[data-forecast-tab]')];
     forecastTabButtons.forEach(button=>{button.onclick=()=>activateForecastTab(button.dataset.forecastTab);button.onkeydown=event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const visible=forecastTabButtons.filter(tab=>!tab.hidden&&!tab.disabled),index=visible.indexOf(button),next=event.key==='Home'?0:event.key==='End'?visible.length-1:(index+(event.key==='ArrowRight'?1:-1)+visible.length)%visible.length;visible[next]?.focus();if(visible[next])activateForecastTab(visible[next].dataset.forecastTab)}});
@@ -682,7 +714,7 @@
         if(matching&&!matching.disabled){matching.checked=true;root._forecastTouched.add(forecastDraftControlKey(matching));}
         root.querySelectorAll('[data-forecast-task]').forEach(card=>updateWeightSummary(card));
         updatePickerCount(card);card._refreshLifecycleControls?.();
-        applySystemSuggestion();root._smallForecastUpdate?.();update();
+        applySystemSuggestion();root._smallForecastUpdate?.();update();root._syncParameterResets?.();
         root.dataset.forecastDirty='true';const saved=captureForecastDraft(),feedback=(root._forecastToolbar || root).querySelector('[data-forecast-feedback]');
         if(feedback){feedback.dataset.state=saved?'success':'loading';feedback.querySelector('span').textContent=name+'已恢复'+(saved?' · 本机已保存':' · 保存失败');}
       };
@@ -742,8 +774,26 @@
       };
     });
     root._syncParameterResets=()=>{
-      resetControls.forEach(control=>{control.closest('.forecast-field-control').querySelector('button').disabled=control.readOnly||control.disabled});
+      resetControls.forEach(control=>{
+        const wrapper=control.closest('.forecast-field-control');
+        wrapper.querySelector('button').disabled=control.readOnly||control.disabled;
+        const field=control.dataset.forecastInput;
+        let overridden=false;
+        if(field&&['conversion','direct','lock'].includes(field))overridden=parameterOverrides.has(field);
+        else if(field==='progressSmallCompletion')overridden=!!progressOverride.small;
+        else if(field==='progressDirectCompletion')overridden=!!progressOverride.direct;
+        else if(field==='small')overridden=root._forecastTouched?.has(forecastDraftControlKey(control))&&!control.readOnly;
+        else overridden=root._forecastTouched?.has(forecastDraftControlKey(control));
+        wrapper.dataset.overridden=String(Boolean(overridden));
+      });
+      referenceControls.forEach(control=>{
+        if(control.tagName!=='SELECT')return;
+        control.title=control.selectedOptions?.[0]?.textContent?.trim()||'';
+        const wrapper=control.closest('.forecast-field-control');
+        if(wrapper)wrapper.dataset.overridden=String(Boolean(root._forecastTouched?.has(forecastDraftControlKey(control))));
+      });
       weightEditors.forEach(sync=>sync());
+      root._syncChartScrollHints?.();
     };
     root._syncParameterResets();
     (root._forecastToolbar || root).querySelector('[data-forecast-reset]').onclick=async()=>{
@@ -756,6 +806,7 @@
       if(!event.target.matches(forecastDraftSelector))return;
       root._forecastTouched.add(forecastDraftControlKey(event.target));
       if(event.target.matches('[data-forecast-ref]'))event.target.closest('[data-forecast-task]')?.querySelectorAll('[data-forecast-ref],[data-forecast-chart-ref]').forEach(control=>root._forecastTouched.add(forecastDraftControlKey(control)));
+      root._syncParameterResets?.();
       root.dataset.forecastDirty='true';root.setAttribute('aria-busy','true');
       const feedback=(root._forecastToolbar || root).querySelector('[data-forecast-feedback]');if(feedback){feedback.dataset.state='loading';feedback.querySelector('span').textContent='正在应用参数…'}
       clearTimeout(feedbackTimer);feedbackTimer=setTimeout(()=>{
