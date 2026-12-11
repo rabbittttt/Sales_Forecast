@@ -1172,8 +1172,8 @@
       ${footer}
     </section>`;
   }
-  function renderStageCommonControls(stage){
-    return `<section class="forecast-common-controls forecast-stage-common forecast-result-section" data-forecast-region="common"><div class="forecast-block-head"><div><small>日历影响与逐日分配</small><h4>公共参数</h4></div><span>修改后实时重算</span></div>${renderBridgeControls(stage)}</section>`;
+  function renderStageCommonControls(stage,windowControls=''){
+    return `<section class="forecast-common-controls forecast-stage-common forecast-result-section" data-forecast-region="common">${renderBridgeControls(stage,windowControls)}</section>`;
   }
   function bridgeSettings(root,stage,count){
     const panels=root._forecastBridgePanels ||= new Map();

@@ -1213,8 +1213,7 @@
 .forecast-common-controls [data-bridge-stage] .forecast-allocation-inputs{margin-top:0}
 .forecast-common-controls [data-bridge-stage]>label{display:grid;grid-template-columns:minmax(150px,.42fr) minmax(0,1fr);margin-top:0}
 .forecast-common-controls [data-bridge-stage] [data-bridge-notice]{grid-column:1/-1;margin:0}
-.forecast-stage-common{margin-top:10px}
-.forecast-stage-common>.forecast-block-head{margin-bottom:7px}
+.forecast-stage-common{margin-top:0}
 @media(max-width:1100px){.forecast-common-controls [data-bridge-stage]{grid-template-columns:1fr 1fr}.forecast-common-controls [data-bridge-stage]>strong,.forecast-common-controls [data-bridge-stage] [data-bridge-notice]{grid-column:1/-1;max-width:none}}
 @media(max-width:680px){.forecast-common-controls [data-bridge-stage]{grid-template-columns:1fr}.forecast-common-controls [data-bridge-stage]>strong,.forecast-common-controls [data-bridge-stage] [data-bridge-notice]{grid-column:auto}}
 

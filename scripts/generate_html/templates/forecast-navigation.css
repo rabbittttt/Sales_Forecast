@@ -830,24 +830,6 @@
   }
   .forecast-studio [data-bridge-notice] {grid-column:1/-1}
 }
-/* Short lifecycle forms keep their groups distinct without three stacked input rows. */
-@container (min-width:740px) {
-  .forecast-studio .forecast-stage-common :is(.forecast-calendar-group,.forecast-weight-group) {
-    padding:4px 10px; border:0; border-radius:0;
-  }
-  .forecast-studio .forecast-stage-common .forecast-weight-group {border-inline-start:1px solid var(--line)}
-  .forecast-stage-common .forecast-bridge-fields {grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-  .forecast-stage-common .forecast-weight-group .forecast-bridge-fields {grid-template-columns:repeat(2,minmax(0,1fr))}
-  .forecast-studio .forecast-stage-common .forecast-bridge-fields label {grid-template-columns:minmax(0,1fr);gap:3px}
-}
-@container (max-width:469px) {
-  .forecast-studio .forecast-stage-common :is(.forecast-calendar-group,.forecast-weight-group) {
-    padding:4px 0; border:0; border-radius:0;
-  }
-  .forecast-studio .forecast-stage-common .forecast-weight-group {padding-top:8px;border-top:1px solid var(--line)}
-  .forecast-stage-common .forecast-weight-group .forecast-bridge-fields {grid-template-columns:repeat(2,minmax(0,1fr))}
-  .forecast-studio .forecast-stage-common .forecast-weight-group label {grid-template-columns:minmax(0,1fr);gap:3px}
-}
 .forecast-workspace.forecast-studio [data-bridge-stage]>.forecast-parameter-details{margin:0}
 .forecast-workspace.forecast-studio .forecast-field-control{display:flex;align-items:center;gap:4px;min-width:0;width:100%;padding-right:3px;border:1px solid var(--line-strong);border-radius:7px;background:#fff;box-sizing:border-box}
 .forecast-workspace.forecast-studio .forecast-field-control:focus-within{border-color:var(--primary);box-shadow:0 0 0 2px var(--primary-soft)}
@@ -1125,41 +1107,47 @@
 }
 .forecast-studio .forecast-window-fields .forecast-field-control {width:168px}
 .forecast-studio .forecast-window-fields .forecast-field-control:has(select) {width:132px}
-.forecast-workspace.forecast-studio .forecast-small-parameters .forecast-day-allocation[data-bridge-stage] {
+.forecast-workspace.forecast-studio .forecast-stage-common .forecast-day-allocation[data-bridge-stage] {
   grid-template-columns:minmax(0,1fr); gap:12px; margin:0; padding:0; border:0;
 }
-.forecast-small-parameters .forecast-small-settings {min-width:0}
-.forecast-studio .forecast-small-parameters h5 {margin:0 0 8px;font-size:13px;color:var(--ink)}
-.forecast-studio .forecast-small-parameters :is(.forecast-calendar-group,.forecast-weight-group) {
-  border:0; border-top:1px solid var(--line); border-radius:0; padding:12px 0 0;
+.forecast-stage-common .forecast-small-settings {min-width:0}
+.forecast-studio .forecast-stage-common h5 {margin:0 0 8px;font-size:13px;color:var(--ink)}
+.forecast-studio .forecast-stage-common :is(.forecast-calendar-group,.forecast-weight-group) {
+  border:0; border-radius:0; padding:0;
 }
-.forecast-small-parameters .forecast-window-fields,
-.forecast-small-parameters .forecast-weight-group .forecast-bridge-fields {
+.forecast-studio .forecast-stage-common [data-bridge-stage]>section+section {
+  border-top:1px solid var(--line); padding-top:12px;
+}
+.forecast-stage-common .forecast-window-fields,
+.forecast-stage-common .forecast-weight-group .forecast-bridge-fields {
   display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px;
 }
-.forecast-small-parameters .forecast-window-fields {grid-template-columns:minmax(0,2fr) minmax(0,3fr)}
-.forecast-small-parameters .forecast-calendar-group .forecast-bridge-fields {grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.forecast-studio .forecast-small-parameters :is(.forecast-window-fields,.forecast-calendar-group,.forecast-weight-group) label {
+.forecast-stage-common .forecast-window-fields {grid-template-columns:minmax(0,2fr) minmax(0,3fr)}
+.forecast-stage-common .forecast-calendar-group .forecast-bridge-fields {grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.forecast-studio .forecast-stage-common :is(.forecast-window-fields,.forecast-calendar-group,.forecast-weight-group) label {
   display:grid; grid-template-columns:minmax(0,1fr); gap:4px;
 }
-.forecast-studio .forecast-small-parameters .forecast-window-fields .forecast-field-control {width:100%}
+.forecast-studio .forecast-stage-common .forecast-window-fields .forecast-field-control {width:100%}
 @container (max-width:469px) {
-  .forecast-workspace.forecast-studio .forecast-small-parameters .forecast-calendar-group input {
+  .forecast-workspace.forecast-studio .forecast-stage-common .forecast-calendar-group input {
     appearance:textfield; padding-inline:4px;
   }
-  .forecast-small-parameters .forecast-calendar-group input::-webkit-inner-spin-button {appearance:none}
+  .forecast-stage-common .forecast-calendar-group input::-webkit-inner-spin-button {appearance:none}
 }
 @container (min-width:900px) {
-  .forecast-workspace.forecast-studio .forecast-small-parameters .forecast-day-allocation[data-bridge-stage] {
-    grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px;
+  .forecast-workspace.forecast-studio .forecast-stage-common .forecast-day-allocation[data-bridge-stage] {
+    grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px;
   }
-  .forecast-studio .forecast-small-parameters :is(.forecast-calendar-group,.forecast-weight-group) {
+  .forecast-workspace.forecast-studio .forecast-stage-common .forecast-day-allocation[data-bridge-stage="small"] {
+    grid-template-columns:repeat(3,minmax(0,1fr));
+  }
+  .forecast-studio .forecast-stage-common [data-bridge-stage]>section+section {
     align-self:stretch; border-top:0; border-inline-start:1px solid var(--line); padding:0 0 0 16px;
   }
 }
 @container (max-width:335px) {
-  .forecast-small-parameters .forecast-calendar-group .forecast-bridge-fields {grid-template-columns:1fr}
-  .forecast-studio .forecast-small-parameters .forecast-calendar-group label {grid-template-columns:6em minmax(0,1fr); align-items:center}
+  .forecast-stage-common .forecast-calendar-group .forecast-bridge-fields {grid-template-columns:1fr}
+  .forecast-studio .forecast-stage-common .forecast-calendar-group label {grid-template-columns:6em minmax(0,1fr); align-items:center}
 }
 #forecast-pane-evidence .forecast-window-fields {justify-content:space-between}
 /* Launch parameters share row boundaries when both panels fit beside one another. */

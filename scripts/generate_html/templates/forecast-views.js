@@ -91,9 +91,7 @@
       <section id="small-forecast-pane-evidence" aria-labelledby="forecast-tab-evidence" class="forecast-lifecycle-subpane${state.forecastView==='evidence'?' active':''}" role="tabpanel" data-lifecycle-subpane="small-evidence">
         <aside class="forecast-evidence-controls" data-forecast-region="controls" aria-label="参数设置">
           ${renderForecastGroupHeading('参数设置','小订日量分配','1个参数模块')}
-          <section class="forecast-common-controls forecast-result-section forecast-small-parameters" data-forecast-region="common">
-            ${renderBridgeControls('small',basis)}
-          </section>
+          ${renderStageCommonControls('small',basis)}
         </aside>
         <div class="forecast-evidence-groups">
           ${renderForecastEvidenceGroup('终局预测参考','累计完成度用于日进度反推；D1分时用于首日滚动预测',progress+hourly,2)}

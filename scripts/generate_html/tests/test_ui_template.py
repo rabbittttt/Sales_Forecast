@@ -862,7 +862,7 @@ for(const length of [1,7,35,120]){
         self.assertLess(steady.index('data-steady-error'), steady.index('id="steady-forecast-pane-result"'))
         self.assertLess(steady.index('data-steady-chart'), steady.index('data-forecast-import-anchor="steady"'))
         self.assertLess(steady.index('data-steady-chart'), steady.index("renderStageCommonControls('steady')"))
-        self.assertLess(small.index('data-small-chart'), small.index("renderBridgeControls('small',basis)"))
+        self.assertLess(small.index('data-small-chart'), small.index("renderStageCommonControls('small',basis)"))
         self.assertLess(launch.index('data-forecast-data-error'), launch.index('id="forecast-pane-result"'))
         self.assertLess(launch.index('data-forecast-decision-chart="parameter"'), launch.index('data-forecast-import-anchor="launch"'))
         self.assertLess(launch.index('data-forecast-region="curves"'), launch.index('data-forecast-region="parameters"'))
@@ -877,7 +877,7 @@ for(const length of [1,7,35,120]){
         self.assertIn("[data-bridge-stage] .forecast-allocation-inputs{grid-template-columns:repeat(3", css)
         self.assertIn("[data-bridge-stage]>label{display:grid;grid-template-columns:minmax(150px,.38fr)", css)
         self.assertIn(".forecast-common-controls [data-bridge-stage]{display:grid", css)
-        self.assertIn("function renderStageCommonControls(stage)", script)
+        self.assertIn("function renderStageCommonControls(", script)
         self.assertIn("min-height:29px", css)
 
     def test_steady_missing_lock_days_cover_the_full_steady_period(self):
