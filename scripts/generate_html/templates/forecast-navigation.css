@@ -1125,16 +1125,41 @@
 }
 .forecast-studio .forecast-window-fields .forecast-field-control {width:168px}
 .forecast-studio .forecast-window-fields .forecast-field-control:has(select) {width:132px}
-.forecast-studio .forecast-small-settings {display:block; min-width:0; container:small-settings / inline-size}
-.forecast-studio .forecast-small-settings>.forecast-window-fields {flex-direction:row; justify-content:flex-start; gap:6px 12px}
-.forecast-small-settings .forecast-parameter-details .forecast-bridge-fields {
-  grid-template-columns:repeat(auto-fit,minmax(min(100%,19em),1fr)); gap:6px 12px;
+.forecast-workspace.forecast-studio .forecast-small-parameters .forecast-day-allocation[data-bridge-stage] {
+  grid-template-columns:minmax(0,1fr); gap:12px; margin:0; padding:0; border:0;
 }
-@container small-settings (min-width:280px) and (max-width:400px) {
-  .forecast-studio .forecast-small-settings>.forecast-window-fields {display:grid; grid-template-columns:2fr 3fr}
-  .forecast-studio .forecast-small-settings .forecast-window-fields label {display:grid; gap:3px}
-  .forecast-studio .forecast-small-settings .forecast-window-fields .forecast-field-control {width:100%}
-  .forecast-studio .forecast-small-settings .forecast-window-fields select {min-height:44px}
+.forecast-small-parameters .forecast-small-settings {min-width:0}
+.forecast-studio .forecast-small-parameters h5 {margin:0 0 8px;font-size:13px;color:var(--ink)}
+.forecast-studio .forecast-small-parameters :is(.forecast-calendar-group,.forecast-weight-group) {
+  border:0; border-top:1px solid var(--line); border-radius:0; padding:12px 0 0;
+}
+.forecast-small-parameters .forecast-window-fields,
+.forecast-small-parameters .forecast-weight-group .forecast-bridge-fields {
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px;
+}
+.forecast-small-parameters .forecast-window-fields {grid-template-columns:minmax(0,2fr) minmax(0,3fr)}
+.forecast-small-parameters .forecast-calendar-group .forecast-bridge-fields {grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.forecast-studio .forecast-small-parameters :is(.forecast-window-fields,.forecast-calendar-group,.forecast-weight-group) label {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:4px;
+}
+.forecast-studio .forecast-small-parameters .forecast-window-fields .forecast-field-control {width:100%}
+@container (max-width:469px) {
+  .forecast-workspace.forecast-studio .forecast-small-parameters .forecast-calendar-group input {
+    appearance:textfield; padding-inline:4px;
+  }
+  .forecast-small-parameters .forecast-calendar-group input::-webkit-inner-spin-button {appearance:none}
+}
+@container (min-width:900px) {
+  .forecast-workspace.forecast-studio .forecast-small-parameters .forecast-day-allocation[data-bridge-stage] {
+    grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px;
+  }
+  .forecast-studio .forecast-small-parameters :is(.forecast-calendar-group,.forecast-weight-group) {
+    align-self:stretch; border-top:0; border-inline-start:1px solid var(--line); padding:0 0 0 16px;
+  }
+}
+@container (max-width:335px) {
+  .forecast-small-parameters .forecast-calendar-group .forecast-bridge-fields {grid-template-columns:1fr}
+  .forecast-studio .forecast-small-parameters .forecast-calendar-group label {grid-template-columns:6em minmax(0,1fr); align-items:center}
 }
 #forecast-pane-evidence .forecast-window-fields {justify-content:space-between}
 /* Launch parameters share row boundaries when both panels fit beside one another. */

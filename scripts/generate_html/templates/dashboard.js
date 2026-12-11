@@ -1151,7 +1151,7 @@
     openForecastSourceDetails(source);
   }
   function showToast(message){const node=$("#toast");if(!node)return;node.textContent=message;node.classList.add("show");clearTimeout(showToast.timer);showToast.timer=setTimeout(()=>node.classList.remove("show"),4000)}
-  function renderBridgeControls(stage){
+  function renderBridgeControls(stage,windowControls=''){
     const factors=[['workday','工作日',1],['weekend','周末',1.15],['holiday','节假日',1.3]];
     const calendarFields=factors.map(([key,label,value])=>
       `<label>${label}<input data-bridge-control="${key}" type="number" min="0.01" max="5" step="0.05" value="${value}"><small>倍</small></label>`).join('');
@@ -1162,6 +1162,7 @@
       ? `<div class="forecast-allocation-footer"><details class="forecast-parameter-details forecast-allocation-details"><summary>当前预测的日历与分配说明</summary><p data-forecast-allocation-note></p></details>${notice}</div>`
       : notice;
     return `<section class="forecast-day-allocation" data-bridge-stage="${stage}">
+      ${windowControls}
       <section class="forecast-calendar-group"><h5>日历倍率</h5><div class="forecast-bridge-fields">${calendarFields}</div></section>
       <section class="forecast-weight-group"><h5>逐日差额权重</h5><div class="forecast-bridge-fields">${dayFields}</div>
         <details class="forecast-weight-batch forecast-parameter-details"><summary>批量设置 <small data-bridge-tail>第3天起默认 1</small></summary>

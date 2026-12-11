@@ -900,11 +900,6 @@ body.forecast-sandbox-active .topbar {
 .forecast-sandbox-banner b {
   padding:2px 8px; border-radius:999px; background:var(--primary-strong); color:#fff; font-size:11px; font-weight:600;
 }
-.forecast-sandbox-banner button {
-  padding:4px 10px; border:1px solid var(--line-strong); border-radius:7px;
-  background:var(--card); color:var(--primary-strong); font:600 12px/1.3 var(--ui-font); cursor:pointer;
-}
-.forecast-sandbox-banner button:hover { background:var(--primary-soft); border-color:var(--primary); }
 
 /* Dirty-state reset button de-emphasis & ended-stage subtle cue */
 .forecast-workspace.forecast-studio .forecast-field-control:not([data-overridden="true"]) > :is(.forecast-field-reset, .forecast-reference-reset) {

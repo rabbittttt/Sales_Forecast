@@ -72,7 +72,7 @@
       `<option value="${key}"${key===(value===true?'yes':value===false?'no':'')?' selected':''}>${label}</option>`).join('');
     const targetEvent=history.find(item=>item.model===data.target?.name&&item.small_start_date===data.target?.small_start_date);
     const selectedBlind=data.target?.blind_order??targetEvent?.blind_order;
-    const basis=`<section class="forecast-day-allocation forecast-small-settings"><div class="forecast-window-fields">
+    const basis=`<section class="forecast-small-settings"><h5>小订窗口</h5><div class="forecast-window-fields">
       <label>是否盲订<select data-small-input="blind">${blindOptions(selectedBlind)}</select></label>
       <label>小订延期至<input type="date" data-small-input="extendedEnd"></label></div>
       <details class="forecast-parameter-details"><summary>到天参考车型盲订分类</summary><div class="forecast-bridge-fields">${history.map(item=>`<label>${esc(item.model)} · ${esc(item.small_start_date||'')}<select data-small-input="referenceBlind" data-small-event="${esc(item.event_id||item.model)}">${blindOptions(item.blind_order)}</select></label>`).join('')}</div></details></section>`;
@@ -91,8 +91,9 @@
       <section id="small-forecast-pane-evidence" aria-labelledby="forecast-tab-evidence" class="forecast-lifecycle-subpane${state.forecastView==='evidence'?' active':''}" role="tabpanel" data-lifecycle-subpane="small-evidence">
         <aside class="forecast-evidence-controls" data-forecast-region="controls" aria-label="参数设置">
           ${renderForecastGroupHeading('参数设置','小订日量分配','1个参数模块')}
-          ${basis}
-          ${renderStageCommonControls('small')}
+          <section class="forecast-common-controls forecast-result-section forecast-small-parameters" data-forecast-region="common">
+            ${renderBridgeControls('small',basis)}
+          </section>
         </aside>
         <div class="forecast-evidence-groups">
           ${renderForecastEvidenceGroup('终局预测参考','累计完成度用于日进度反推；D1分时用于首日滚动预测',progress+hourly,2)}

@@ -862,7 +862,7 @@ for(const length of [1,7,35,120]){
         self.assertLess(steady.index('data-steady-error'), steady.index('id="steady-forecast-pane-result"'))
         self.assertLess(steady.index('data-steady-chart'), steady.index('data-forecast-import-anchor="steady"'))
         self.assertLess(steady.index('data-steady-chart'), steady.index("renderStageCommonControls('steady')"))
-        self.assertLess(small.index('data-small-chart'), small.index("renderStageCommonControls('small')"))
+        self.assertLess(small.index('data-small-chart'), small.index("renderBridgeControls('small',basis)"))
         self.assertLess(launch.index('data-forecast-data-error'), launch.index('id="forecast-pane-result"'))
         self.assertLess(launch.index('data-forecast-decision-chart="parameter"'), launch.index('data-forecast-import-anchor="launch"'))
         self.assertLess(launch.index('data-forecast-region="curves"'), launch.index('data-forecast-region="parameters"'))

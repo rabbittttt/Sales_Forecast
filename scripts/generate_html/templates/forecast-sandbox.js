@@ -70,10 +70,7 @@
         const span=document.createElement('span'),badge=document.createElement('b');
         badge.textContent='沙盒试算';
         span.append(badge,document.createTextNode(noteText));
-        const quickBtn=document.createElement('button');
-        quickBtn.type='button';quickBtn.textContent='调整沙盒权重';
-        quickBtn.onclick=openForecastSandbox;
-        banner.append(span,quickBtn);
+        banner.append(span);
         scrollBody.prepend(banner);
       }
     }
