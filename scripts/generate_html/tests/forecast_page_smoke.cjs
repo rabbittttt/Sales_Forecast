@@ -47,7 +47,9 @@ async function checkLayout(page, frame, {singleCampaign}) {
       return {
         viewport: innerWidth, scroll: document.documentElement.scrollWidth,
         subjectRight: rect('#subjectSelect').right, paramsLeft: rect('#forecastNavParameters').left,
-        paramsRight: rect('#forecastNavParameters').right, resetRight: rect('[data-forecast-reset]').right,
+        paramsRight: rect('#forecastNavParameters').right, sandboxRight: rect('#forecastSandboxActions').right,
+        actionsAligned:rect('#forecastSandboxActions').left >= rect('[data-forecast-reset]').right &&
+          rect('#forecastSandboxActions').top < rect('[data-forecast-reset]').bottom,
         stagesTop: rect('#moduleNav').top,
         navFits: ['#moduleNav','.forecast-target-tabs'].every(selector => {
           const nav = document.querySelector(selector);
@@ -63,7 +65,7 @@ async function checkLayout(page, frame, {singleCampaign}) {
     assert(layout.navFits && layout.navOffset <= 1, JSON.stringify(layout));
     assert(layout.scroll <= width + 1 && layout.viewport === width, JSON.stringify(layout));
     assert(layout.subjectRight <= layout.paramsLeft + 1 && layout.modelBottom <= layout.stagesTop + 1, JSON.stringify(layout));
-    assert(Math.abs(layout.paramsRight - layout.resetRight) <= 1, JSON.stringify(layout));
+    assert(layout.actionsAligned && Math.abs(layout.paramsRight - layout.sandboxRight) <= 1, JSON.stringify(layout));
 
     if (!wide) await parameterMenu.locator('summary').click();
     const tier = frame.locator('[data-forecast-target="tier"]');

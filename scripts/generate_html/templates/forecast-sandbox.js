@@ -101,7 +101,13 @@
     const dates=dlg.querySelector('[data-dates]');
     if(endpoint){
       const label=document.createElement('label'),picker=document.createElement('input'),go=document.createElement('button'),status=document.createElement('span');
-      label.textContent='历史日期';picker.type='date';picker.max=new Date().toLocaleDateString('sv-SE');picker.value=sandboxSlice;label.append(picker);go.textContent='载入切片';dates.append(label,go,status);
+      label.textContent='历史日期';picker.type='date';picker.max=new Date().toLocaleDateString('sv-SE');picker.value=sandboxSlice;label.append(picker);dates.append(label,go,status);
+      function updateDateAction(){
+        go.textContent=sandboxSlice&&!picker.value?'返回当前数据':'查看历史预测';
+        go.disabled=!picker.validity.valid || picker.value===sandboxSlice;
+      }
+      picker.addEventListener('input',updateDateAction);
+      updateDateAction();
       status.textContent=sandboxSlice?(sandboxQuery.has('slice')?'当日留档':'按现有资料回算'):'当前数据';
       go.onclick=async()=>{
         if(!picker.reportValidity())return;
@@ -110,7 +116,7 @@
           go.disabled=true;status.textContent='正在载入历史预测…';
           try{const r=await fetch(endpoint.content,{cache:'no-store'});if(!r.ok)throw Error();const days=await r.json();
             url.searchParams.set(days.includes(picker.value)?'slice':'replay',picker.value);
-          }catch{go.disabled=false;status.textContent='读取切片日期失败';return;}
+          }catch{updateDateAction();status.textContent='读取切片日期失败';return;}
         }
         location.assign(url.href);
       };

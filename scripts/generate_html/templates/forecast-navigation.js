@@ -78,9 +78,14 @@
     const statusArea = document.createElement('div');
     statusArea.className = 'forecast-header-status';
     statusArea.append(sources.querySelector('[data-forecast-current-day]'), menu);
-    meta.append(statusArea, sources.querySelector('[data-forecast-reset]'));
+    const actions = document.createElement('div');
+    actions.className = 'forecast-header-actions';
+    const sandboxActions = document.createElement('span');
+    sandboxActions.id = 'forecastSandboxActions';
+    actions.append(sources.querySelector('[data-forecast-reset]'), sandboxActions);
+    meta.append(statusArea, actions);
     menu.append(toggle, sources);
-    bindSandboxControls($('#forecastSandboxActions'));
+    bindSandboxControls(sandboxActions);
     host.append(meta);
     host.hidden = false;
     root._forecastToolbar = meta;

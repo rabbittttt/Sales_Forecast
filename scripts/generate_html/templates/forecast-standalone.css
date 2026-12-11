@@ -621,8 +621,12 @@ body.forecast-app .module-bar #moduleNav {grid-area:stage; width:auto}
 body.forecast-app .module-bar .top-actions {grid-area:time; color:var(--muted); font-size:12px}
 body.forecast-app #forecastHeaderTools:not([hidden]),
 body.forecast-app #forecastHeaderTools > .forecast-target-meta {display:contents}
+#forecastHeaderTools .forecast-header-actions {
+  grid-area:reset; justify-self:end; margin-inline-end:calc(var(--navigation-gutter) - 32px);
+  display:flex; align-items:center; gap:6px; flex:none;
+}
 #forecastHeaderTools [data-forecast-reset] {
-  grid-area:reset; justify-self:end; margin-inline-end:calc(var(--navigation-gutter) - 32px); white-space:nowrap; cursor:pointer; padding:6px 10px;
+  white-space:nowrap; cursor:pointer; padding:6px 10px;
   border:1px solid var(--line); border-radius:7px; background:var(--card); color:var(--primary-strong); font-weight:600;
 }
 body.forecast-app #forecastHeaderTools .forecast-target-tabs {
@@ -758,7 +762,7 @@ body.forecast-app #forecastHeaderTools .forecast-target-tabs button:hover {backg
   body.forecast-app .module-bar:has(#forecastHeaderTools) {
     grid-template-columns:minmax(0,1fr) auto; column-gap:4px; padding-inline:var(--navigation-gutter);
   }
-  body.forecast-app #forecastHeaderTools [data-forecast-reset] {margin-inline-end:0}
+  body.forecast-app #forecastHeaderTools .forecast-header-actions {margin-inline-end:0}
   body.forecast-app .module-bar #forecastHeaderTools .forecast-target-tabs {padding-inline-start:4px}
   body.forecast-app #forecastHeaderTools .forecast-target-tabs button {padding:0 3px; font-size:12px}
   body.forecast-app #forecastHeaderTools .forecast-target-tabs button {min-height:44px}
@@ -817,6 +821,5 @@ body.forecast-app #forecastHeaderTools .forecast-target-tabs button:hover {backg
   body.forecast-app .topbar .brand-mark {width:20px;height:20px}
   .planhub-embedded .brand > div {grid-column:1/-1}
   body.forecast-app .topbar .brand strong {overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-  #forecastSandboxActions {grid-column:1/-1}
   #forecastSandboxActions :is(a,button) {min-height:28px; padding:3px 7px}
 }
