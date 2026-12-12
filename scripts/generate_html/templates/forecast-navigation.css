@@ -763,10 +763,15 @@
 .forecast-import-manager,.forecast-import-caption {display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
 .forecast-import-caption {margin-inline-end:auto}
 .forecast-import-caption small {font-size:var(--type-note);color:var(--muted)}
-.forecast-workspace.forecast-studio .forecast-import-actions {display:flex;flex-direction:row;align-items:center;gap:4px;margin:0}
-.forecast-workspace.forecast-studio .forecast-import-manager :is(button,select,.forecast-upload) {
-  box-sizing:border-box;width:auto;min-height:34px;padding:4px 8px;border:1px solid var(--line-strong);border-radius:8px;
-  background:var(--card);color:var(--ink);font:inherit;font-size:var(--type-note);white-space:nowrap;
+.forecast-workspace.forecast-studio .forecast-import-actions {display:flex;flex-direction:row;align-items:center;gap:8px;margin:0}
+.forecast-workspace.forecast-studio .forecast-import-manager :is(button,select,:where(.forecast-upload)) {
+  box-sizing:border-box;width:auto;min-width:0;min-height:var(--control-height);padding:0 12px;
+  border:1px solid var(--control-line);border-radius:var(--control-radius);
+  background:var(--card);color:var(--ink);font:600 14px/1.4 var(--ui-font);white-space:nowrap;
+}
+.forecast-workspace.forecast-studio .forecast-import-manager select {font-weight:400}
+.forecast-workspace.forecast-studio .forecast-import-manager :is(button:enabled,.forecast-upload):hover {
+  border-color:var(--primary);background:var(--primary-soft);color:var(--primary-strong);
 }
 .forecast-import .forecast-upload {position:relative;justify-content:center;overflow:hidden}
 .forecast-import .forecast-upload input {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
@@ -774,7 +779,6 @@
 @container (max-width:580px) {
   .forecast-import-manager {display:grid;grid-template-columns:1fr auto}
   .forecast-import-manager .forecast-import-actions {grid-column:1/-1}
-  .forecast-workspace.forecast-studio .forecast-import-manager :is(button,select,.forecast-upload) {min-height:40px;padding-inline:5px}
 }
 /* Shared compact parameter fields: manual values and calendar controls use one treatment. */
 .forecast-workspace.forecast-studio .forecast-evidence-controls{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
@@ -831,12 +835,12 @@
   .forecast-studio [data-bridge-notice] {grid-column:1/-1}
 }
 .forecast-workspace.forecast-studio [data-bridge-stage]>.forecast-parameter-details{margin:0}
-.forecast-workspace.forecast-studio .forecast-field-control{display:flex;align-items:center;gap:4px;min-width:0;width:100%;padding-right:3px;border:1px solid var(--line-strong);border-radius:7px;background:#fff;box-sizing:border-box}
-.forecast-workspace.forecast-studio .forecast-field-control:focus-within{border-color:var(--primary);box-shadow:0 0 0 2px var(--primary-soft)}
+.forecast-workspace.forecast-studio .forecast-field-control{display:flex;align-items:center;gap:4px;min-width:0;width:100%;padding-right:3px;border:1px solid var(--control-line);border-radius:var(--control-radius);background:var(--card);box-sizing:border-box}
+.forecast-workspace.forecast-studio .forecast-field-control:focus-within{border-color:var(--primary);outline:2px solid var(--primary);outline-offset:1px}
 .forecast-workspace.forecast-studio .forecast-field-control input,
 .forecast-workspace.forecast-studio .forecast-field-control select,
 .forecast-workspace.forecast-studio .forecast-common-controls .forecast-field-control input,
-.forecast-workspace.forecast-studio .forecast-common-controls .forecast-field-control select{flex:1 1 0;width:0;min-width:0;min-height:34px;margin:0;padding:6px 7px;border:0;border-radius:7px;background:transparent;color:var(--ink);font-size:13px;outline:none;box-shadow:none}
+.forecast-workspace.forecast-studio .forecast-common-controls .forecast-field-control select{flex:1 1 0;width:0;min-width:0;min-height:calc(var(--control-height) - 2px);margin:0;padding:0 7px;border:0;border-radius:7px;background:transparent;color:var(--ink);font:400 14px/1.4 var(--ui-font);outline:none;box-shadow:none}
 .forecast-workspace.forecast-studio .forecast-field-control>small{position:static;transform:none;flex:none;margin:0;font-size:var(--type-note);color:var(--muted);line-height:1}
 .forecast-workspace.forecast-studio .forecast-ref-weights .forecast-field-control input{padding:6px 2px;appearance:textfield;-moz-appearance:textfield}
 .forecast-workspace.forecast-studio .forecast-ref-weights input::-webkit-inner-spin-button,
@@ -1033,7 +1037,6 @@
 /* Shared surfaces for the forecast views, including content inside disclosures. */
 .forecast-workspace.forecast-studio {
   --forecast-table-head:#f5f5f6;
-  --primary-strong:var(--primary);
 }
 .forecast-workspace.forecast-studio :is(.forecast-score-table,.forecast-ref-comparison,.forecast-weekly,.forecast-chart-picker-panel,.forecast-scale-summary article:not(.ok,.warn),.forecast-weekly article,.forecast-chart-options fieldset,.forecast-task-chart) {border-color:var(--line)}
 .forecast-workspace.forecast-studio .forecast-ref-score-details {background:var(--card)}

@@ -91,7 +91,12 @@ async function checkLayout(page, frame, {singleCampaign}) {
     if (!wide) await tier.press('Escape');
     const modelStyle = await keyboardStyle(model);
     assert.deepEqual(modelStyle, tierStyle);
-    assert.equal(modelStyle[2], '6px');
+    assert.equal(modelStyle[0], width <= 640 ? '44px' : '36px');
+    assert.equal(modelStyle[1], '0px 12px');
+    assert.equal(modelStyle[2], '8px');
+    assert.equal(modelStyle[3], '14px');
+    assert.equal(modelStyle[4], 'rgb(255, 255, 255)');
+    assert.equal(modelStyle[6], 'rgb(40, 89, 245)');
     assert.equal(modelStyle[5], 'solid');
     assert.equal(modelStyle[7], '-2px');
     assert.equal(modelStyle[8], 'none');
