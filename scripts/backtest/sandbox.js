@@ -57,29 +57,37 @@
       $('error').textContent=Number.isFinite(n)?'本次试算 · 沙盒权重':'沙盒权重下未出数';
     }catch(e){fail(e)}finally{if(token===serial&&!locked)reuse.disabled=false}
   };
-  const blind=query.get('study')==='blind';
-  const switchLink=document.createElement('a');
-  switchLink.textContent=blind?'方法试算':'历史盲测';
-  switchLink.id='studySwitch';
-  $('exit').before(switchLink);
-  if (window.frameElement?.id==='forecastStudyFrame') {
-    switchLink.hidden=true;
-    $('exit').hidden=true;
-  }
+  const switchMode=$('studySwitch');
+  let blind=switchMode.checked=query.get('study')==='blind';
+  const embedded=window.frameElement?.id==='forecastStudyFrame';
+  document.body.classList.toggle('embedded',embedded);
+  switchMode.onchange=()=>{
+    blind=switchMode.checked;
+    if(!embedded){
+      const url=new URL(location.href);
+      url.searchParams.set('study',blind?'blind':'trial');
+      history.replaceState(history.state,'',url);
+    }
+    if(!trial||main.hidden)return;
+    // A fresh mode uses the same cut-off, controls and uncommitted input.
+    // Invalidate any outstanding reveal before clearing the previous result.
+    const wasLocked=!!locked;
+    ++serial;
+    rounds=[];
+    $('outcome').replaceChildren();
+    $('error').textContent='';
+    resetRound();
+    if(wasLocked)tune();
+    else reuse.disabled=false;
+  };
   const ledgerKey='forecast-blind-v1:'+location.pathname;
   let rounds=[],locked=null,done=false;
-  function updateLink(){
-    const u=new URL(location.href);
-    Object.entries({study:blind?'trial':'blind',model:current.model,stage:current.stage,day:current.cutoff,checkpoint:current.key,metric})
-      .forEach(([k,v])=>u.searchParams.set(k,v));
-    switchLink.href=u.href;
-  }
   function attemptKey(c){
     return ledgerKey+':'+JSON.stringify([catalog.source,c.activity,c.cutoff,c.label,metric]);
   }
   function resetRound(){
     locked=null;done=false;
-    $('title').textContent=blind?'历史盲测':'方法试算';
+    $('title').textContent=blind?'盲测报数':'本次试算';
     for(const el of document.querySelectorAll('#actions button'))el.remove();
     $('amount').disabled=$('method').disabled=false;
     if(!blind)return;
@@ -173,7 +181,8 @@
     if(current.periods)[current.periodStart,current.periodEnd]=current.periods[metric];
     if(previous&&(previous.activity!==current.activity||changed==='metric'||done||
         (changed==='day'&&$('day').selectedIndex<=rows.indexOf(previous))))rounds=[];
-    updateLink();
+    const only=$('model').selectedOptions[0];
+    $('activityFilter').hidden=$('model').options.length===1&&only?.text===$('primary').selectedOptions[0]?.text;
     start().catch(fail);
   }
   function mounts(url,token,customWeights){
@@ -249,7 +258,9 @@
     $('source').textContent=(current.hasArchive?'当日有留档，发布时点可能早于收盘 · ':'当前截点无留档 · ')+'现有汇总按截止日重算 · 当时的配置版本、补录及历史手调值不可恢复';
     const amount=document.createElement('b');amount.className='amount';amount.textContent=num(trial.observed)+' 台';
     $('observed').replaceChildren(current.stage==='steady'?'已知累计锁单':'已知累计',amount);
-    $('refs').textContent='有效参考　'+(refs(root).join('　')||'暂无有效参考');
+    const refsLabel=document.createElement('span');
+    refsLabel.textContent='有效参考';
+    $('refs').replaceChildren(refsLabel,refs(root).join('　')||'暂无有效参考');
     const a=trial.rows.find(r=>r.method===trial.baseline)?.prediction;
     const b=trial.rows.find(r=>r.method===trial.selected)?.prediction;
     const suggestion=document.createElement('p');

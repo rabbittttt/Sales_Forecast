@@ -1,13 +1,41 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>测试沙盒 · 销量预测</title><style>__STYLE__
-body{max-width:1130px}header,footer,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:14px}h1{margin:0}footer{margin-top:18px}input{width:135px}b.amount{font-size:22px;color:#145b92;font-variant-numeric:tabular-nums}button.main{background:#12619d;color:#fff;border-color:#12619d}button:disabled{opacity:.55;cursor:default}#refs{margin-bottom:14px}a{text-decoration:none}header a{font-size:14px}#error{color:#a83918}#observed{display:flex;gap:9px;align-items:center;flex-wrap:wrap}#source{font-size:13px}#engine{display:none}#actions{padding-top:14px;border-top:1px solid #dce4ec}select{max-width:100%}#day{width:100%}@media(max-width:640px){#filters label:has(#day){width:100%}}
-</style></head><body>
-<header><h1>测试沙盒 · <span id="title">方法试算</span></h1><a id="exit">返回测试沙盒</a></header>
-<section id="filters"><label>车型<select id="primary"></select></label><label>活动<select id="model"></select></label>
-<label>阶段<select id="stage"></select></label><label>目标<select id="metric"></select></label><label>截止日 · 时点<select id="day"></select></label></section>
-<p id="error" role="status"></p>
-<main hidden><p id="source" class="muted"></p><div id="observed"></div>
-<div id="refs" class="muted"></div><div id="alternatives"></div><h2>本次试算</h2>
-<div class="row"><label>试算方法<select id="method"></select></label><div class="row" id="tuning"></div><button id="calculate">试算</button></div>
-<footer id="actions"><label>本次报数（台）<input id="amount" type="number" step="1" min="0" max="999999999" required></label></footer>
-<section id="outcome"></section></main><iframe title="隔离计算" id="engine" hidden></iframe>
-<script>__APP__</script></body></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>测试沙盒 · 销量预测</title>
+  <style>__STYLE__</style>
+</head>
+<body class="sandbox-page">
+  <header><h1>测试沙盒</h1><a id="exit">返回测试沙盒</a></header>
+  <section id="filters" aria-label="历史试算条件">
+    <label>车型<select id="primary"></select></label>
+    <label id="activityFilter">活动<select id="model"></select></label>
+    <label>阶段<select id="stage"></select></label>
+    <label>目标<select id="metric"></select></label>
+    <label>截止日 · 时点<select id="day"></select></label>
+    <label class="blind-switch"><input type="checkbox" role="switch" id="studySwitch">历史盲测</label>
+  </section>
+  <p id="error" role="status"></p>
+  <main hidden>
+    <div class="checkpoint"><div id="observed"></div><div id="refs"></div><p id="source" class="muted"></p></div>
+    <div class="trial-grid">
+      <section class="panel"><h2>方法对比</h2><div id="alternatives"></div></section>
+      <section class="panel editor">
+        <h2 id="title">本次试算</h2>
+        <div class="row edit-inputs">
+          <label>试算方法<select id="method"></select></label>
+          <div id="tuning"></div>
+        </div>
+        <div class="row edit-controls"><button id="calculate" class="main">试算</button></div>
+        <footer id="actions">
+          <label id="quote">本次报数（台）<input id="amount" type="number" step="1" min="0" max="999999999" required></label>
+        </footer>
+      </section>
+    </div>
+    <section id="outcome" class="panel" aria-live="polite"></section>
+  </main>
+  <iframe title="隔离计算" id="engine" hidden></iframe>
+  <script>__APP__</script>
+</body>
+</html>

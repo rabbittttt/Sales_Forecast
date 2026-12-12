@@ -38,9 +38,12 @@ async function checkResearchNav({page,frame},origin) {
   const tab = mode => frame.locator('[data-workspace-view="' + mode + '"]');
   const embedded = frame.frameLocator('#forecastStudyFrame');
   const before = await frame.locator('#subjectSelect').inputValue();
+  assert.deepEqual(await frame.locator('.forecast-main-nav > button').allTextContents(),['销量预测','历史预测回测','测试沙盒']);
+  assert.equal(await frame.getByRole('button',{name:'测试沙盒',exact:true}).count(),1);
+  assert.equal(await frame.locator('#forecastSandboxActions a').count(),0);
   for (const width of [390,1440]) {
     await page.setViewportSize({width,height:900});
-    for (const [view,text] of [['backtest','方法对比'],['blind','blind'],['trial','trial']]) {
+    for (const [view,text] of [['backtest','方法对比'],['sandbox','trial']]) {
       const control = tab(view);
       const bounds = await control.boundingBox();
       assert(bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.height >= 44);
@@ -52,6 +55,9 @@ async function checkResearchNav({page,frame},origin) {
       const url = new URL(await frame.locator('#forecastStudyFrame').getAttribute('src'));
       if (view !== 'backtest') {
         assert.equal(url.searchParams.get('sandbox'), '1');
+        assert.equal(url.searchParams.get('study'), 'trial');
+        assert.equal(await frame.locator('[data-sandbox-mode="trial"]').getAttribute('aria-pressed'),'true');
+        assert.equal(await frame.locator('[data-sandbox-mode="weights"]').isVisible(),true);
         assert.equal(url.searchParams.get('stage'), 'launch');
       }
     }
@@ -85,6 +91,8 @@ async function checkLayout(page, frame, {singleCampaign}) {
       // The resize handler reveals the active stage on the next animation frame.
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const rect = selector => document.querySelector(selector).getBoundingClientRect();
+      const sandbox = document.querySelector('#forecastSandboxActions');
+      const lastAction = sandbox.hidden ? rect('[data-forecast-reset]') : rect('#forecastSandboxActions');
       const stages = document.querySelector('#moduleNav');
       const strip = stages.getBoundingClientRect();
       const active = rect('#moduleNav [aria-current="page"]');
@@ -92,9 +100,9 @@ async function checkLayout(page, frame, {singleCampaign}) {
       return {
         viewport: innerWidth, scroll: document.documentElement.scrollWidth,
         subjectRight: rect('#subjectSelect').right, paramsLeft: rect('#forecastNavParameters').left,
-        paramsRight: rect('#forecastNavParameters').right, sandboxRight: rect('#forecastSandboxActions').right,
-        actionsAligned:rect('#forecastSandboxActions').left >= rect('[data-forecast-reset]').right &&
-          rect('#forecastSandboxActions').top < rect('[data-forecast-reset]').bottom,
+        paramsRight: rect('#forecastNavParameters').right, sandboxRight: lastAction.right,
+        actionsAligned:sandbox.hidden ? lastAction.width > 0 :
+          lastAction.left >= rect('[data-forecast-reset]').right && lastAction.top < rect('[data-forecast-reset]').bottom,
         stagesTop: rect('#moduleNav').top,
         navFits: views.scrollWidth <= views.clientWidth + 1 &&
           active.width > 0 && active.left >= strip.left - 1 && active.right <= strip.right + 1 &&

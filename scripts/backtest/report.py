@@ -4,6 +4,8 @@ from collections import Counter, defaultdict
 import csv
 from html import escape
 import json
+import re
+import tempfile
 from statistics import median
 
 
@@ -146,27 +148,84 @@ def publish(out, rows, as_of, signature, days):
         csv_file(out / '方法对比.csv', list(summary[0]), ([item.get(k) for k in summary[0]] for item in summary))
     content = {'archived':archived, 'timing':temporal, 'rows':rows, 'steadyPairs':steady_pairs, 'summary':summary, 'stages':STAGE, 'metrics':METRIC}
     payload = json.dumps(content, ensure_ascii=False, allow_nan=False, separators=(',', ':')).replace('<', r'\u003c')
-    source = Path(__file__).parent
-    html = f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>历史预测回测</title>
-    <meta name="viewport" content="width=device-width,initial-scale=1"><style>{(source/'report.css').read_text(encoding='utf-8')}</style></head>
-    <body><h1>历史预测回测</h1>
-    <p class="muted">数据判定日 {escape(as_of)}　·　现有汇总回算　·　收盘日序 {escape(days)}　·　平销按锁单验真，不代表交付</p>
-    <nav><button data-panel="methods">方法对比</button><button data-panel="timing">分时与收盘结果</button><button data-panel="cases">逐活动明细</button></nav>
-    <section id="filters">
-      <label>阶段<select id="stage"></select></label><label>目标<select id="metric"></select></label>
-      <label>时点<select id="point"></select></label><label>方法<select id="method"></select></label>
-      <label>逐活动明细<select id="model"></select></label><div id="case-filters" hidden><label>偏差方向<select id="direction"><option value="">全部</option><option>高估</option><option>低估</option><option>准确</option><option value="正常">正常（±10% 内）</option><option>未出数</option><option>待结算</option></select></label>
-      <label>绝对偏差下限（台）<input type="number" id="minimum" min="0" placeholder="不限"></label>
-      <label>对照基准<select id="relative"><option value="">全部</option><option value="-1">误差更小</option><option value="0">相同</option><option value="1">误差更大</option></select></label>
-      <label>记录来源<select id="source"><option value="">全部来源</option><option>当日留档</option><option>现有汇总回算</option></select></label></div>
-    </section><main id="results"></main><dialog id="detail"></dialog>
-    <details><summary>口径与样本</summary>
+    meta = f"数据判定日 {escape(as_of)}　·　现有汇总回算　·　收盘日序 {escape(days)}　·　平销按锁单验真，不代表交付"
+    appendix = f"""<details><summary>口径与样本</summary>
     <p>活动日程按当前配置重建，历史补录、人工改参和延期版本不可恢复。开订时刻缺失时，+1h、+3h 从首笔正数所在小时起算。未收官不作为已结算样本。</p>
     <p>出数覆盖按有实绩的记录计算。共同样本要求各方法同时有数，配对只要求该方法和基准有数。MAE 为平均绝对偏差，WAPE 为绝对偏差总和除以实绩总和，净偏差为预测减实绩之和。实绩总和为零时不报百分比。</p>
     <p>留档按发布时的默认状态复现，同日发布时刻可能早于收盘。留档单独列入逐活动明细，不混入回算指标。各阶段采用小订预测、进度法、滚动平销为基准。只在更早结算的活动中训练和留出，各至少 3 个活动，两段 WAPE 均下降至少 2 个百分点且过半活动改善才切换。手工参数未参与。</p>
     <code>{escape(metadata)} · {escape(str(rows[0].get('params','')) if rows else '')}</code></details>
     <details><summary>原分时点汇总与敏感度</summary>{''.join(sections)}</details>
-    <p><a href="方法对比.csv">方法对比</a>　<a href="分时点汇总.csv">分时点汇总</a>　<a href="回测明细.csv">回测明细</a></p>
-    <script type="application/json" id="study-data">{payload}</script>
+    <p><a href="方法对比.csv">方法对比</a>　<a href="分时点汇总.csv">分时点汇总</a>　<a href="回测明细.csv">回测明细</a></p>"""
+    (out / '回测报告.html').write_text(render_view(meta, appendix, payload), encoding='utf-8')
+
+
+DATA_TAG = '<script type="application/json" id="study-data">'
+REPORT = Path(__file__).resolve().parents[2] / 'analysis_outputs' / '预测回测' / '回测报告.html'
+
+
+def render_view(meta, appendix, payload):
+    """Render only presentation around an already computed report."""
+    source = Path(__file__).parent
+    return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>历史预测回测</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1"><style>{(source/'report.css').read_text(encoding='utf-8')}</style></head>
+    <body class="report-page"><h1>历史预测回测</h1>
+    <section id="filters">
+      <label>阶段<select id="stage"></select></label><label>目标<select id="metric"></select></label>
+      <label>时点<select id="point"></select></label><label>方法<select id="method"></select></label>
+      <label>车型或活动<select id="model"></select></label><div id="case-filters" hidden><label>偏差方向<select id="direction"><option value="">全部</option><option>高估</option><option>低估</option><option>准确</option><option value="正常">正常（±10% 内）</option><option>未出数</option><option>待结算</option></select></label>
+      <label>绝对偏差下限（台）<input type="number" id="minimum" min="0" placeholder="不限"></label>
+      <label>对照基准<select id="relative"><option value="">全部</option><option value="-1">误差更小</option><option value="0">相同</option><option value="1">误差更大</option></select></label>
+      <label>记录来源<select id="source"><option value="">全部来源</option><option>当日留档</option><option>现有汇总回算</option></select></label></div>
+    </section>
+    <nav><button data-panel="methods">方法对比</button><button data-panel="timing">分时与收盘结果</button><button data-panel="cases">逐活动明细</button><p class="report-meta">{meta}</p></nav>
+    <main id="results"></main><dialog id="detail"></dialog>
+    {appendix}
+    {DATA_TAG}{payload}</script>
     <script>{(source/'report.js').read_text(encoding='utf-8')}</script></body></html>"""
-    (out / '回测报告.html').write_text(html, encoding='utf-8')
+
+
+def refresh_view():
+    """Rebuild the private index only. Its batch links and model outputs stay frozen."""
+    if REPORT.resolve(strict=True) != REPORT:
+        raise ValueError('回测报告路径重定向，已停止刷新')
+    original = REPORT.read_bytes().decode('utf-8')
+    front, marker, rest = original.partition(DATA_TAG)
+    payload, closing, _ = rest.partition('</script>')
+    header, details, content = front.partition('<details><summary>口径与样本</summary>')
+    meta = re.search(r'<p class="(?:muted|report-meta)">(数据判定日 [^<]+)</p>', header)
+    appendix = (details + content).rstrip()
+    batch = re.search(r'href="(批次/\d{8}-\d{6}-[0-9a-f]{8}/)方法对比\.csv"', appendix)
+    if (not marker or not closing or '<' in payload or not details or not meta or not batch
+            or re.findall(r'href="([^"]*)"', appendix) !=
+            [batch[1] + name + '.csv' for name in ('方法对比', '分时点汇总', '回测明细')]):
+        raise ValueError('报告格式或批次链接不兼容，未覆盖原报告')
+    data = json.loads(payload)
+    if (not isinstance(data, dict)
+            or not all(isinstance(data.get(k), list) for k in ('archived', 'rows', 'steadyPairs', 'summary'))
+            or not all(isinstance(data.get(k), dict) for k in ('stages', 'metrics', 'timing'))
+            or not all(isinstance(data['timing'].get(k), list)
+                       for k in ('rules', 'points', 'comparisons', 'decisions', 'cases'))):
+        raise ValueError('回测数据结构不兼容，未覆盖原报告')
+    del data, rest
+    html = render_view(meta[1], appendix, payload)
+    with tempfile.NamedTemporaryFile(dir=REPORT.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+    try:
+        temporary.write_bytes(html.encode('utf-8'))
+        if REPORT.read_bytes().decode('utf-8') != original:
+            raise ValueError('报告已由其他任务更新，请重试')
+        temporary.replace(REPORT)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser(description='仅刷新当前已发布的历史预测回测报告样式与交互')
+    parser.add_argument('--refresh-view', action='store_true', required=True)
+    parser.parse_args()
+    try:
+        refresh_view()
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
+    print('已刷新历史预测回测报告，保留原批次及全部回测数据')

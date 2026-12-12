@@ -1,5 +1,6 @@
 (() => {
   'use strict';
+  document.body.classList.toggle('embedded',window.self!==window.top);
   const data=JSON.parse(document.querySelector('#study-data').textContent);
   const el=id=>document.getElementById(id);
   const escape=value=>String(value??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -122,7 +123,7 @@
     const pageSize=100;
     const start=Math.min(pageIndex*pageSize,Math.max(0,list.length-1));
     return '<h2>逐活动明细 · '+list.length+' 条</h2>'+
-      (list.length<=pageSize?'':'<p><button data-move="-1" '+(start?'':'disabled')+'>上一页</button>　'+(start+1)+'–'+Math.min(start+pageSize,list.length)+'　<button data-move="1" '+(start+pageSize>=list.length?'disabled':'')+'>下一页</button></p>')+
+      (list.length<=pageSize?'':'<p class="pagination"><button data-move="-1" '+(start?'':'disabled')+'>上一页</button>　'+(start+1)+'–'+Math.min(start+pageSize,list.length)+'　<button data-move="1" '+(start+pageSize>=list.length?'disabled':'')+'>下一页</button></p>')+
       table(['车型或活动','来源','截止日','时点','方法','预测','实绩','净偏差','较基准多错','方向','未解释','原因'],
         list.slice(start,start+pageSize).map(r=>[detailButton(r),escape(r.source),r.cutoff,escape(r.label),escape(r.method),
           num(r.prediction),num(r.actual),signed(r.error),signed(baselineDiff(r)),rankStatus(r),signed(r.unexplained),escape(r.reason||'')]));
@@ -156,7 +157,19 @@
   function render(){
     for(const b of document.querySelectorAll('[data-panel]'))b.setAttribute('aria-pressed',String(b.dataset.panel===panel));
     el('case-filters').hidden=panel!=='cases';
-    result.innerHTML=panel==='methods'?methods():panel==='timing'?timing():cases();
+    const contents=document.createElement('template');
+    contents.innerHTML=panel==='methods'?methods():panel==='timing'?timing():cases();
+    const sections=document.createDocumentFragment();
+    let section;
+    for (const item of Array.from(contents.content.children)) {
+      if (!section || item.tagName==='H2') {
+        section=document.createElement('section');
+        section.className=item.tagName==='H2'?'panel':'report-note';
+        sections.append(section);
+      }
+      section.append(item);
+    }
+    result.replaceChildren(sections);
   }
   for(const b of document.querySelectorAll('[data-panel]'))b.onclick=()=>{panel=b.dataset.panel;render()};
   for(const filter of document.querySelectorAll('#filters select,#filters input'))filter.onchange=()=>sync(filter.id);

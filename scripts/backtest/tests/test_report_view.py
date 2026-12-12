@@ -1,0 +1,65 @@
+"""A view-only refresh must never publish a new historical result."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import report
+
+
+class ReportViewTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name).resolve() / '回测报告.html'
+        self.enterContext(patch.object(report, 'REPORT', self.path))
+        self.meta = '数据判定日 2026-01-02　·　收盘日序 1,2,3'
+        self.links = ''.join(f'<a href="批次/20260103-011213-0123abcd/{file}.csv">{file}</a>'
+                             for file in ('方法对比', '分时点汇总', '回测明细'))
+        self.payload = json.dumps(dict(
+            stages={}, metrics={}, summary=[], steadyPairs=[], archived=[],
+            rows=[dict(prediction=0, actual=None, params='v0')],
+            timing=dict(rules=[], points=[], comparisons=[], decisions=[], cases=[])),
+            indent=2).replace('\n', '\r\n')
+        self.old = (f'<body><p class="muted">{self.meta}</p>'
+                    f'<details><summary>口径与样本</summary>旧口径</details>{self.links}'
+                    f'{report.DATA_TAG}{self.payload}</script><script>oldView()</script></body>')
+
+    def test_refresh_old_and_new_shells_preserves_results_and_provenance(self):
+        self.path.write_bytes(self.old.encode())
+        report.refresh_view()
+        updated = self.path.read_bytes().decode()
+        self.assertIn('<body class="report-page">', updated)
+        self.assertLess(updated.index('id="filters"'), updated.index('<nav>'))
+        self.assertIn(f'<p class="report-meta">{self.meta}</p>', updated)
+        self.assertIn(self.links, updated)
+        self.assertIn('旧口径', updated)
+        self.assertIn(report.DATA_TAG + self.payload + '</script>', updated)
+        self.assertNotIn('oldView()', updated)
+        report.refresh_view()
+        self.assertEqual(self.path.read_bytes(), updated.encode())
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_incompatible_reports_leave_previous_index_intact(self):
+        for value in ('<html>旧报告</html>', self.old.replace(self.payload, '{}'),
+                      self.old.replace('0123abcd/回测明细', '0123ffff/回测明细'),
+                      self.old.replace(self.payload, 'not json')):
+            with self.subTest(size=len(value)):
+                self.path.write_bytes(value.encode())
+                with self.assertRaises(ValueError):
+                    report.refresh_view()
+                self.assertEqual(self.path.read_bytes(), value.encode())
+
+    def test_concurrent_publication_is_not_replaced(self):
+        self.path.write_bytes(self.old.encode())
+        with patch.object(report, 'render_view', side_effect=lambda *a: self.publish_other()):
+            with self.assertRaisesRegex(ValueError, '其他任务'):
+                report.refresh_view()
+        self.assertEqual(self.path.read_bytes(), b'new publication')
+
+    def publish_other(self):
+        self.path.write_bytes(b'new publication')
+        return 'stale presentation'

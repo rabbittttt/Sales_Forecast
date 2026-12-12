@@ -38,6 +38,7 @@
     const link=document.createElement('a');
     function updateLink(){
       const url=new URL(location.href);
+      url.searchParams.delete('workspace');
       for (const [key,value] of Object.entries({subject:state.subject,forecastStage:state.forecastStage,
           forecastView:state.forecastView,forecastCampaign:state.forecastCampaign})) {
         if(value)url.searchParams.set(key,value);
@@ -51,9 +52,9 @@
     updateLink();
     for(const event of ['focus','pointerdown','click','contextmenu'])link.addEventListener(event,updateLink);
     link.textContent=sandboxMode?'退出沙盒':'测试沙盒';
-    host.replaceChildren(link);
-    mountResearchNav();
-    host.hidden=false;
+    const inMainNav=mountResearchNav(link);
+    host.replaceChildren(...(inMainNav?[]:[link]));
+    host.hidden=inMainNav&&!sandboxMode;
     document.body.classList.toggle('forecast-sandbox-active',sandboxMode);
     if(sandboxMode){
       document.querySelector('.brand strong').textContent='测试沙盒'+(sandboxSlice?' · '+sandboxSlice:'');
@@ -66,11 +67,9 @@
         const banner=document.createElement('div');
         banner.className='forecast-sandbox-banner';
         banner.setAttribute('role','note');
-        const noteText=sandboxSlice
-          ? `当前为测试沙盒模式（历史日期 ${sandboxSlice}）· 权重与参数调整仅本机试算，不影响正式口径`
-          : '当前为测试沙盒模式 · 评分权重与参数调整仅本机试算，不影响正式页面口径';
+        const noteText=(sandboxSlice?sandboxSlice+' · '+(sandboxQuery.has('slice')?'当日留档':'现有汇总回算'):'当前数据')+' · 仅本机生效';
         const span=document.createElement('span'),badge=document.createElement('b');
-        badge.textContent='沙盒试算';
+        badge.textContent='参数调试';
         span.append(badge,document.createTextNode(noteText));
         banner.append(span);
         scrollBody.prepend(banner);
