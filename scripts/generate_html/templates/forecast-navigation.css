@@ -677,12 +677,12 @@
 .forecast-workspace.forecast-studio .forecast-ref-card-head i{display:none}
 .forecast-workspace.forecast-studio .forecast-ref-selects{margin-top:8px;min-width:0;max-width:100%}
 .forecast-workspace.forecast-studio .forecast-ref-selects select,
-.forecast-workspace.forecast-studio .forecast-ref-weights input{min-height:36px;border-radius:var(--control-radius);background:var(--page);font-size:12px;border-color:var(--line-strong)}
+.forecast-workspace.forecast-studio .forecast-ref-weights input{min-height:36px;border-radius:var(--control-radius);background:var(--card);font-size:12px;border-color:var(--control-line)}
 .forecast-workspace.forecast-studio .forecast-ref-selects label,
 .forecast-workspace.forecast-studio .forecast-ref-weights label{font-size:12px;color:var(--ink-2)}
 .forecast-workspace.forecast-studio .forecast-ref-actions{justify-content:flex-start;gap:8px;margin-top:8px}
 .forecast-workspace.forecast-studio .forecast-ref-actions button,
-.forecast-workspace.forecast-studio .forecast-chart-picker>summary{min-height:32px;border-radius:var(--control-radius);padding:5px 8px;font-size:12px;background:#fff;border-color:var(--line-strong);color:var(--primary-strong);box-shadow:none}
+.forecast-workspace.forecast-studio .forecast-chart-picker>summary{min-height:32px;border-radius:var(--control-radius);padding:5px 8px;font-size:12px;background:#fff;border-color:var(--control-line);color:var(--primary-strong);box-shadow:none}
 .forecast-workspace.forecast-studio .forecast-ref-score-details{margin-top:8px;border-color:var(--line);border-radius:8px;background:var(--page)}
 .forecast-workspace.forecast-studio .forecast-ref-score-details>summary{padding:6px 8px;font-size:12px;color:var(--ink-2)}
 .forecast-workspace.forecast-studio .forecast-task-chart-title{padding:8px 0 0;margin-bottom:6px;gap:3px}
@@ -697,7 +697,7 @@
 .forecast-workspace.forecast-studio .forecast-import-actions{margin-top:8px}
 .forecast-workspace.forecast-studio .forecast-import-actions select,
 .forecast-workspace.forecast-studio .forecast-import button,
-.forecast-workspace.forecast-studio .forecast-import input::file-selector-button{min-height:34px;border-radius:var(--control-radius);border-color:var(--line-strong);background:var(--page);color:var(--primary-strong)}
+.forecast-workspace.forecast-studio .forecast-import input::file-selector-button{min-height:34px;border-radius:var(--control-radius);border-color:var(--control-line);background:var(--card);color:var(--primary-strong)}
 .forecast-parameter-facts{display:flex;flex-wrap:wrap;gap:8px 20px;margin:8px 0 0;padding:8px 10px;background:var(--page);border-radius:8px}
 .forecast-parameter-facts>div{display:grid;gap:3px}
 .forecast-parameter-facts dt{color:var(--muted);font-size:var(--type-note)}
@@ -770,8 +770,15 @@
   background:var(--card);color:var(--ink);font:600 14px/1.4 var(--ui-font);white-space:nowrap;
 }
 .forecast-workspace.forecast-studio .forecast-import-manager select {font-weight:400}
+.forecast-workspace.forecast-studio .forecast-import-manager select:enabled:hover,
+.forecast-workspace.forecast-studio .forecast-field-control:hover:not(:focus-within),
+.forecast-workspace.forecast-studio .forecast-ref-selects > label > select:enabled:hover,
+.forecast-workspace.forecast-studio .forecast-ref-actions button:enabled:hover,
+.forecast-workspace.forecast-studio .forecast-chart-picker>summary:hover {
+  border-color:var(--control-line-hover);
+}
 .forecast-workspace.forecast-studio .forecast-import-manager :is(button:enabled,.forecast-upload):hover {
-  border-color:var(--primary);background:var(--primary-soft);color:var(--primary-strong);
+  border-color:var(--control-line-hover);background:var(--primary-soft);color:var(--primary-strong);
 }
 .forecast-import .forecast-upload {position:relative;justify-content:center;overflow:hidden}
 .forecast-import .forecast-upload input {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
@@ -1362,22 +1369,23 @@
 }
 .forecast-sandbox-dialog .forecast-sandbox-total.warn {color:#b72d59; font-weight:600}
 .forecast-sandbox-dialog :is(select,input) {
-  min-height:34px; padding:5px 9px; border:1px solid var(--line-strong); border-radius:8px;
+  min-height:34px; padding:5px 9px; border:1px solid var(--control-line); border-radius:8px;
   background:var(--card); color:var(--ink); font:inherit; font-variant-numeric:tabular-nums;
   box-sizing:border-box;
 }
 .forecast-sandbox-dialog input[type=number] {flex:0 0 4.8em; width:4.8em; text-align:right}
+.forecast-sandbox-dialog :is(select,input):enabled:hover {border-color:var(--control-line-hover)}
 .forecast-sandbox-dialog :is(select,input):focus-visible {
   outline:2px solid var(--primary); outline-offset:1px; border-color:var(--primary);
 }
 .forecast-sandbox-dialog button {
   display:inline-flex; align-items:center; justify-content:center;
-  min-height:34px; padding:6px 14px; border:1px solid var(--line-strong); border-radius:8px;
+  min-height:34px; padding:6px 14px; border:1px solid var(--control-line); border-radius:8px;
   background:var(--card); color:var(--ink-2); font:600 13px/1.3 var(--ui-font, inherit);
   cursor:pointer; transition:background-color .15s ease, border-color .15s ease, color .15s ease;
 }
 .forecast-sandbox-dialog button:hover:not(:disabled) {
-  background:var(--surface-muted, #f7f8fa); border-color:var(--muted-2); color:var(--ink);
+  background:var(--surface-muted, #f7f8fa); border-color:var(--control-line-hover); color:var(--ink);
 }
 .forecast-sandbox-dialog button:disabled {opacity:.45; cursor:not-allowed}
 .forecast-sandbox-dialog .forecast-sandbox-primary {

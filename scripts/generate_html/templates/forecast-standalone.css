@@ -69,7 +69,7 @@ body.forecast-app .forecast-workspace.forecast-studio .forecast-target-settings 
 body.forecast-app .forecast-workspace.forecast-studio .forecast-target-settings .forecast-target-form input[type=number] {padding-right:20px}
 body.forecast-app .forecast-workspace.forecast-studio .forecast-target-settings .forecast-target-form label>small {bottom:10px;right:8px;font-size:var(--type-note)}
 body.forecast-app .forecast-workspace.forecast-studio .forecast-source-button {min-height:32px;padding:5px 10px;border:1px solid var(--line-strong);border-radius:7px;background:var(--primary-soft);color:var(--primary-strong);font-size:12px;white-space:nowrap}
-body.forecast-app .forecast-workspace.forecast-studio .forecast-source-button:hover {border-color:var(--primary);background:var(--page)}
+body.forecast-app .forecast-workspace.forecast-studio .forecast-source-button:hover {border-color:var(--control-line-hover);background:var(--page)}
 body.forecast-app .forecast-workspace.forecast-studio .forecast-target>.forecast-status {grid-column:3;grid-row:1;justify-self:end;align-self:center;gap:6px;min-height:32px;padding:6px 8px;font-size:var(--type-note);white-space:nowrap;box-sizing:border-box}
 body.forecast-app .forecast-workspace.forecast-studio .forecast-target-meta {display:flex;grid-column:1/-1;grid-row:2;order:0;flex-wrap:wrap;align-items:center;gap:6px 12px;padding-top:6px;border-top:1px solid var(--line)}
 body.forecast-app .forecast-workspace.forecast-studio .forecast-target-tabs {display:flex;align-items:center;flex:1 1 auto;gap:16px;width:auto;max-width:100%;margin:0;padding:0;border:0;border-radius:0;background:none;overflow:visible}
@@ -182,7 +182,7 @@ button,select,input {font-family:inherit}
 .topbar .brand {color:var(--ink)}
 .topbar .brand strong {font-size:17px;font-weight:700}
 .topbar .brand-mark {border:0;border-radius:10px;box-shadow:none}
-.topbar .filters select,.topbar .segments,.topbar .quick-generation-button {
+.topbar .quick-generation-button {
   border:1px solid var(--line);
   border-radius:999px;
   background:var(--surface-muted);
@@ -196,9 +196,27 @@ button,select,input {font-family:inherit}
   border-radius:999px;
   background:var(--surface-muted);
 }
-.topbar .segments button {color:var(--muted);border-radius:999px}
+.topbar .filters select {
+  border:1px solid var(--control-line);
+  border-radius:var(--control-radius);
+  background:var(--card);
+  color:var(--ink);
+  box-shadow:none;
+}
+.topbar .segments {
+  background:#f6f8fb;
+  border:1px solid var(--segment-line);
+  border-radius:var(--control-radius);
+  box-shadow:none;
+}
+.topbar .segments button {border:0;border-radius:8px;color:var(--ink);background:transparent;box-shadow:none}
+.topbar .segments button:enabled:hover {color:var(--primary-strong)}
+.topbar .segments button.active {
+  background:var(--card); color:var(--primary-strong);
+  box-shadow:0 1px 3px rgba(11,13,23,.12);
+}
 .topbar .segments button:disabled {color:var(--muted)}
-.topbar .segments button.active,.topbar .quick-generation-button.active {
+.topbar .quick-generation-button.active {
   border-color:var(--primary-soft);
   background:var(--primary-soft);
   color:var(--primary-strong);
@@ -374,13 +392,22 @@ body.forecast-app .module-bar .module-nav :is(button, a) .module-icon { width: 1
 /* Shared vertical rhythm of the embedded dashboards. */
 :root {
   --control-height: 36px;
-  --control-line: #8490a2;
+  --control-line: #d8dee8;
+  --control-line-hover: #b7c4d8;
+  --segment-line: var(--line);
   --control-radius: 12px;
   --toolbar-height: 64px;
   --navigation-gutter: 24px;
   --tab-gutter: 32px;
   --navigation-height: 56px;
   --dashboard-gap: 16px;
+}
+@media (prefers-contrast: more) {
+  :root {
+    --control-line: #8490a2;
+    --control-line-hover: var(--muted);
+    --segment-line: var(--control-line);
+  }
 }
 @media (max-width: 640px) {
   :root { --dashboard-gap: 12px; --control-height: 44px; }
@@ -472,10 +499,11 @@ body.forecast-app #forecastNavParameters > summary {
 }
 body.forecast-app #forecastNavParameters > summary:hover,
 body.forecast-app #forecastNavParameters[open] > summary {
-  border-color: var(--primary);
+  border-color: var(--control-line-hover);
   color: var(--primary-strong);
   background: var(--primary-soft);
 }
+body.forecast-app #forecastNavParameters[open] > summary {border-color:var(--primary)}
 body.forecast-app #forecastNavParameters .forecast-target-settings {
   position: absolute;
   top: 100%;
@@ -509,8 +537,12 @@ body.forecast-app #forecastNavParameters :is(input, select) {
   background: var(--card);
   font: 400 14px/1.4 var(--ui-font);
 }
-body.forecast-app .topbar :is(#subjectSelect, #periodSelect):is(:focus,:enabled:hover),
-body.forecast-app #forecastNavParameters :is(input,select):is(:focus,:enabled:hover) {
+body.forecast-app .topbar :is(#subjectSelect, #periodSelect):enabled:hover,
+body.forecast-app #forecastNavParameters :is(input,select):enabled:hover {
+  border-color: var(--control-line-hover);
+}
+body.forecast-app .topbar :is(#subjectSelect, #periodSelect):focus,
+body.forecast-app #forecastNavParameters :is(input,select):focus {
   border-color: var(--primary);
   box-shadow: none;
 }
@@ -633,7 +665,7 @@ body.forecast-app #forecastHeaderTools > .forecast-target-meta {display:contents
 #forecastHeaderTools [data-forecast-reset]:enabled:hover,
 #forecastSandboxActions :is(a,button):not(:disabled):hover,
 .forecast-header-menu .forecast-target-sources button:enabled:hover {
-  border-color:var(--primary); background:var(--primary-soft); color:var(--primary-strong);
+  border-color:var(--control-line-hover); background:var(--primary-soft); color:var(--primary-strong);
 }
 body.forecast-app #forecastHeaderTools .forecast-target-tabs {
   grid-area:views; display:flex; justify-self:start; align-items:center; gap:2px;
@@ -662,7 +694,7 @@ body.forecast-app #forecastHeaderTools .forecast-target-tabs {
   border:1px solid var(--control-line);border-radius:var(--control-radius);
   background:var(--card);color:var(--ink);font:600 14px/1.4 var(--ui-font);
 }
-.forecast-header-menu > summary:hover {background:var(--primary-soft);border-color:var(--primary);color:var(--primary-strong)}
+.forecast-header-menu > summary:hover {background:var(--primary-soft);border-color:var(--control-line-hover);color:var(--primary-strong)}
 .forecast-header-menu > summary::after {content:"▾"; padding-left:5px}
 .forecast-header-menu[open] > summary::after {content:"▴"}
 .forecast-header-menu > summary .forecast-source-brief {display:none}
@@ -862,7 +894,7 @@ body.forecast-sandbox-active #forecastSandboxActions > :first-child:not(:disable
   white-space:nowrap; cursor:pointer;
 }
 .forecast-workspace.forecast-studio .forecast-layout-toggle:hover {
-  background:var(--primary-soft); border-color:var(--primary);
+  background:var(--primary-soft); border-color:var(--control-line-hover);
 }
 .forecast-workspace.forecast-studio .forecast-layout-toggle[aria-pressed="true"] {
   background:var(--primary-soft); border-color:var(--primary); color:var(--primary-strong);
@@ -946,11 +978,11 @@ body.forecast-app .forecast-workspace.forecast-studio .forecast-decision-grid[da
 .forecast-workspace.forecast-studio .forecast-steady-empty p { margin:0; color:var(--muted); font-size:13px; }
 .forecast-workspace.forecast-studio .forecast-empty-actions { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; }
 .forecast-workspace.forecast-studio .forecast-empty-actions button {
-  min-height:34px; padding:6px 12px; border:1px solid var(--line-strong); border-radius:var(--control-radius);
+  min-height:34px; padding:6px 12px; border:1px solid var(--control-line); border-radius:var(--control-radius);
   background:var(--card); color:var(--primary-strong); font:600 12px/1.3 var(--ui-font); cursor:pointer;
 }
 .forecast-workspace.forecast-studio .forecast-empty-actions button:hover {
-  background:var(--primary-soft); border-color:var(--primary);
+  background:var(--primary-soft); border-color:var(--control-line-hover);
 }
 
 /* Score ranking table anchors, tier highlights, and crisp wrapping */

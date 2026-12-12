@@ -86,7 +86,10 @@ async function checkLayout(page, frame, {singleCampaign}) {
       const s = getComputedStyle(el);
       return [s.height, s.padding, s.border, s.borderRadius, s.backgroundColor, s.fontSize];
     });
-    assert.deepEqual(await normalStyle(model), await normalStyle(tier));
+    await page.mouse.move(0, 0);
+    const rest = await normalStyle(model);
+    assert.deepEqual(rest, await normalStyle(tier));
+    assert.equal(rest[2], '1px solid rgb(216, 222, 232)');
     const tierStyle = await keyboardStyle(tier);
     if (!wide) await tier.press('Escape');
     const modelStyle = await keyboardStyle(model);
