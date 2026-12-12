@@ -113,13 +113,13 @@
       if(locked||!$('amount').reportValidity())return;
       const record={key:current.key,source:'用户本次试算',edition:catalog.edition,
         activity:current.activity,model:current.model,stage:current.stage,metric,label:current.label,cutoff:current.cutoff,
-        periodStart:current.periodStart,periodEnd:current.periodEnd,amount:$('amount').valueAsNumber,method:$('method').value,when:new Date().toISOString(),
-        params:Object.fromEntries([...$('tuning').querySelectorAll('input')].map(i=>[i.id,i.value])),
+        periodStart:current.periodStart,periodEnd:current.periodEnd,amount:$('amount').valueAsNumber,method:[$('method').value,$('parameterSelect').value].filter(Boolean).join(' · '),when:new Date().toISOString(),
+        params:$('parameterSelect').value?{scheme:$('parameterSelect').value}:Object.fromEntries([...$('tuning').querySelectorAll('input')].map(i=>[i.id,i.value])),
         methods:trial.rows.map(r=>({method:r.method,prediction:r.prediction})),observed:trial.observed};
       try{localStorage.setItem(key,JSON.stringify([...saved(),record]))}
       catch{$('error').textContent='浏览器存储不可用，本轮仅保存在本页'}
       locked=record;rounds.push(record);reuse.disabled=true;
-      for(const el of document.querySelectorAll('#amount,#method,#calculate,#tuning input,#lock'))el.disabled=true;
+      for(const el of document.querySelectorAll('#amount,#method,#calculate,#parameterSelect,#tuning input,#lock'))el.disabled=true;
       next.disabled=$('day').selectedIndex+1>=$('day').options.length;
       show.disabled=again.disabled=false;
       $('outcome').textContent=rounds.map(r=>r.label+'　'+num(r.amount)+' 台').join('　·　');
@@ -255,7 +255,7 @@
     const snapshot=await get('trial',{primary:estimates.primary??'',second:estimates.second??''});
     if(token!==serial)return;
     trial=snapshot;
-    $('source').textContent=(current.hasArchive?'当日有留档，发布时点可能早于收盘 · ':'当前截点无留档 · ')+'现有汇总按截止日重算 · 当时的配置版本、补录及历史手调值不可恢复';
+    $('source').textContent=(trial.testBatch?'测试数据 · ':'')+(current.hasArchive?'当日有留档，发布时点可能早于收盘 · ':'当前截点无留档 · ')+'现有汇总按截止日重算 · 当时的配置版本、补录及历史手调值不可恢复';
     const amount=document.createElement('b');amount.className='amount';amount.textContent=num(trial.observed)+' 台';
     $('observed').replaceChildren(current.stage==='steady'?'已知累计锁单':'已知累计',amount);
     const refsLabel=document.createElement('span');
@@ -282,8 +282,41 @@
     wrap.append(label,el);$('tuning').append(wrap);
   }
   const sourceControl=key=>root?.querySelector('[data-forecast-input="'+key+'"]');
+  // A variant is an already replayed scenario, not a write to the editable
+  // reference selectors. Changing any input returns to the manual trial.
+  function showParameters(row){
+    const panel=$('parameterStudy'),select=$('parameterSelect'),hint=$('parameterHint');
+    const advice=row.tuning;
+    panel.hidden=!advice;
+    select.replaceChildren(new Option('原参数',''));
+    $('parameterDelta').textContent='';
+    if(!advice)return;
+    const options=advice.options||{};
+    for(const name of Object.keys(options)){
+      select.add(new Option(name===advice.recommended?'建议 · '+name:name,name));
+    }
+    select.disabled=false;
+    select.hidden=select.options.length===1;
+    const label=document.createElement('b');
+    label.textContent=advice.recommended?'建议 '+advice.recommended:select.hidden?'暂无参数建议':'沿用原参数';
+    const counts=advice.segment?' · '+advice.segment+' · 训练 '+advice.trainN+' / 留出 '+advice.holdoutN:'';
+    const delta=advice.recommended&&Number.isFinite(advice.delta)?' · 留出 WAPE 变化 '+signed(advice.delta)+' 个百分点':'';
+    hint.replaceChildren(label,'　'+advice.reason+counts+delta);
+    select.onchange=()=>{
+      $('error').textContent='';
+      if(!select.value){tune();return}
+      const estimate=options[select.value];
+      $('amount').value=Math.round(estimate);
+      $('parameterDelta').textContent='较原参数 '+signed(estimate-row.prediction)+' 台';
+      $('tuning').hidden=true;
+      $('calculate').parentElement.hidden=true;
+    };
+  }
   function tune(){
     const row=trial.rows.find(r=>r.method===$('method').value);
+    $('tuning').hidden=false;
+    $('calculate').parentElement.hidden=false;
+    showParameters(row);
     $('tuning').replaceChildren();
     $('amount').value=row.prediction==null?'':Math.round(row.prediction);
     if(row.method==='参数法'&&row.prediction!=null&&sourceControl('conversion')){
@@ -308,7 +341,7 @@
         item.value=$(k).value;item.dispatchEvent(new item.ownerDocument.defaultView.Event('input',{bubbles:true}));
       }
       for(let i=0;i<60&&root._forecastComparison===before;i++)await new Promise(resolve=>setTimeout(resolve,50));
-      if(token!==serial||method!==$('method').value)return;
+      if(token!==serial||method!==$('method').value||locked||$('parameterSelect').value)return;
       n=root._forecastComparison!==before?read(root).second:null;
     }else if($('progress'))n=trial.observed*100/$('progress').valueAsNumber;
     else n=row.prediction*$('multiplier').valueAsNumber/100;

@@ -117,8 +117,8 @@ dialog details {margin-top:14px}
 .trial-grid .panel {margin:0}
 #alternatives .scroll {max-height:none}
 #alternatives p {margin:12px 0 0; color:var(--ink-2)}
-.row,#actions {display:flex; align-items:end; gap:10px; flex-wrap:wrap}
-#tuning {display:contents}
+.row:not([hidden]),#actions {display:flex; align-items:end; gap:10px; flex-wrap:wrap}
+#tuning:not([hidden]) {display:contents}
 .edit-inputs label {flex:1 1 130px}
 .edit-controls {margin:12px 0}
 #actions {border-top:1px solid var(--line); padding-top:12px}
@@ -156,4 +156,19 @@ dialog details {margin-top:14px}
   .report-meta {padding-bottom:3px}
   #alternatives td:last-child,#alternatives th:last-child {white-space:normal; min-width:92px}
   #alternatives td,#alternatives th {padding:7px 5px}
+}
+
+.adjust {color:var(--primary-strong)}
+#parameterStudy {margin-top:12px; border-top:1px solid var(--line); padding-top:10px; margin-bottom:12px}
+#parameterStudy .row {align-items:center}
+#parameterStudy select {flex:1 1 175px}
+#parameterHint {font-size:var(--type-note); color:var(--ink-2); overflow-wrap:anywhere}
+#parameterHint b {color:var(--primary-strong)}
+#parameterDelta {font-size:var(--type-table); color:var(--primary-strong)}
+@media(max-width:1150px) {
+  .report-page .report-meta {margin-left:0; flex-basis:100%}
+}
+@media(max-width:460px) {
+  .report-page nav {display:grid; grid-template-columns:1fr 1fr}
+  .report-page nav .report-meta,#segmentFilter {grid-column:1/-1}
 }

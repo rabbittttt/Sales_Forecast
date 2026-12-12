@@ -175,8 +175,19 @@ class Research:
             def value(key):
                 n=float(query[key]) if query.get(key) else None
                 return n if quantity(n) else None
-            history=study.previous(self.signature,study.version(),stage,case['cutoff'],case['label'])
-            return trial(edition,case,metric,value('primary'),value('second'),history)
+            import tuning
+            version=study.version()
+            history=list(study.previous(self.signature,version,stage,case['cutoff'],case['label']))
+            result=trial(edition,case,metric,value('primary'),value('second'),history)
+            result['testBatch']=study.test_batch(self.signature)
+            for entry in result['rows']:
+                if entry['method'] not in tuning.ORIGINAL[stage]:
+                    continue
+                point=dict(case,method=entry['method'],metric=metric,
+                           periodStart=entry['periodStart'] or '',periodEnd=entry['periodEnd'] or '')
+                current=study.parameter_point(self.signature,version,point)
+                entry['tuning']=tuning.advice(history,current,entry['prediction'])
+            return result
         if action in ('reveal','archive'):
             answer=reveal(edition,case,metric,float(query['locked']))
             archived=archive_path(self.monitor.slices_dir,case)

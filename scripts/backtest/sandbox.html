@@ -28,6 +28,10 @@
           <div id="tuning"></div>
         </div>
         <div class="row edit-controls"><button id="calculate" class="main">试算</button></div>
+        <section id="parameterStudy" hidden>
+          <p id="parameterHint"></p>
+          <div class="row"><select id="parameterSelect" aria-label="历史参数方案"></select><span id="parameterDelta"></span></div>
+        </section>
         <footer id="actions">
           <label id="quote">本次报数（台）<input id="amount" type="number" step="1" min="0" max="999999999" required></label>
         </footer>

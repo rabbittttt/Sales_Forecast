@@ -40,7 +40,12 @@
     if(change==='stage')choices(metric,byStage().map(r=>r.metric),null,data.metrics,businessLabel[stage.value]);
     const list=byMetric();
     choices(point,unique(list.map(r=>r.label)).sort(orderLabels),'全部时点');
-    choices(method,list.map(r=>r.method),'全部方法');
+    const methods=panel==='tuning'?(data.tuning?.summary||[]).filter(r=>r.stage===stage.value&&r.metric===metric.value):list;
+    choices(method,methods.map(r=>r.method),'全部方法');
+    if(panel==='tuning'){
+      const segments=parameterRows().map(r=>r.segment);
+      choices(el('segment'),['全部活动',...segments],null);
+    }
     choices(model,list.map(r=>r.model),'全部活动');
     render();
   }
@@ -69,6 +74,43 @@
       '<h2>当时建议 · 逐次向前验证</h2>'+
       table(['截止日','车型或活动','时点','采用方法','训练活动','预测（台）','较基准（台）','实绩（台）','误差（台）','选择依据'],
         detail.map(r=>[r.cutoff,escape(r.model),escape(r.label),escape(r.prediction==null?'暂无推荐':r.selected),r.support,num(r.prediction),signed(diff(r.prediction,r.basePrediction)),num(r.actual),signed(r.error),escape(r.decision)]));
+  }
+  function parameterRows() {
+    return (data.tuning?.summary||[]).filter(r=>r.stage===stage.value&&r.metric===metric.value&&atPoint(r)&&withMethod(r));
+  }
+  function tuning() {
+    if(!data.tuning)return '<p class="muted">该报告未包含参数回放。</p>';
+    const entries=parameterRows().filter(r=>r.segment===el('segment').value).sort((a,b)=>orderLabels(a.label,b.label));
+    const info=data.tuning.support[stage.value];
+    const test=data.tuning.testBatch?'<b>仅验证流程</b>　':'';
+    const gaps=[];
+    if(!info?.prices)gaps.push('无可还原价格');
+    if(stage.value!=='steady'&&!info?.blind)gaps.push('缺盲订标识');
+    const basis=test+'按现有配置回算'+(gaps.length?'　·　'+gaps.join('　·　'):'');
+    const rows=entries.map(r=>{
+      const supported=r.comparisons.some(c=>c.paired>0);
+      const verdict=r.recommended?'<b class="adjust">'+escape(r.recommended)+'</b>':supported?'沿用原参数':'无法判断';
+      const reason=r.n&&!supported?'无可还原的候选参数':r.reason;
+      return [escape(r.label),escape(r.method),verdict,escape(reason),r.n,r.trainN,r.holdoutN,
+        escape(r.candidate||'—'),pct(r.baseWape),pct(r.wape),signed(r.delta),
+        r.holdoutPaired?r.wins+' / '+r.holdoutPaired:'—'];
+    });
+    const comparisons=entries.flatMap(r=>(r.comparisons||[]).map(c=>[escape(r.label),escape(r.method),escape(c.candidate),
+      c.paired+' / '+c.n,c.changedN,pct(c.trainBaseWape),pct(c.trainWape),c.holdoutPaired+' / '+c.holdoutN,
+      pct(c.holdoutBaseWape),pct(c.holdoutWape),signed(c.holdoutDelta),c.holdoutWins,c.holdoutLosses]));
+    const evaluation=entries.map(r=>[escape(r.label),escape(r.method),r.forwardN,r.forwardSwitches,
+      pct(r.forwardBaseWape),pct(r.forwardWape),signed(r.forwardDelta),signed(r.forwardBaseBias),signed(r.forwardBias),
+      r.forwardWins,r.forwardLosses,r.missing,r.noForecast,r.zero]);
+    return '<p>'+basis+'</p><h2>参数建议 · '+escape(el('segment').value)+'</h2>'+
+      table(['时点','预测方法','建议','判定依据','可比活动','训练','留出','训练首选','留出原 WAPE','留出候选 WAPE','变化（百分点）','改善 / 配对'],rows,'该时点没有已结算的可比活动')+
+      '<details><summary>判定口径</summary><p>训练和留出各至少 3 个独立活动。只按训练误差选定一个方案，两个阶段的 WAPE 均须下降至少 2 个百分点、改善活动过半且不损失出数覆盖。样本不足时保留原参数。评分倍数仅作用于已有证据，随后重新归一。</p>'+
+      '<p>分场景独立评估，发布类型按当前配置回算。有盲订仅代表活动标识，不能确认逐单转化。每个时点单独比较，不跨时点累计样本。</p></details>'+
+      '<h2>逐次向前验证 · 当时可选的参数</h2>'+
+      table(['时点','预测方法','可比活动','调整次数','原 WAPE','调整后 WAPE','变化（百分点）','原偏差（台）','调整后偏差（台）','改善','恶化','缺实绩','未出数','零实绩'],evaluation)+
+      '<details><summary>场景与时间</summary><p>每次仅使用该时点前已结算的其他活动，按盲订标识、发布类型、改款或换代、全部活动的顺序查找可用样本。平销只计同一活动最近的可比周，按锁单验证。</p></details>'+
+      '<h2>候选参数对比 · 同批配对</h2>'+
+      table(['时点','预测方法','参数方案','配对 / 可比','预测有变化','训练原 WAPE','训练候选','留出配对 / 留出','留出原 WAPE','留出候选','变化（百分点）','改善','恶化'],comparisons,
+        '可还原的参考车或分时数据不足');
   }
   function timing(){
     const stats=data.timing;
@@ -157,8 +199,10 @@
   function render(){
     for(const b of document.querySelectorAll('[data-panel]'))b.setAttribute('aria-pressed',String(b.dataset.panel===panel));
     el('case-filters').hidden=panel!=='cases';
+    el('segmentFilter').hidden=panel!=='tuning';
+    model.closest('label').hidden=panel==='tuning';
     const contents=document.createElement('template');
-    contents.innerHTML=panel==='methods'?methods():panel==='timing'?timing():cases();
+    contents.innerHTML=panel==='methods'?methods():panel==='tuning'?tuning():panel==='timing'?timing():cases();
     const sections=document.createDocumentFragment();
     let section;
     for (const item of Array.from(contents.content.children)) {
@@ -171,7 +215,7 @@
     }
     result.replaceChildren(sections);
   }
-  for(const b of document.querySelectorAll('[data-panel]'))b.onclick=()=>{panel=b.dataset.panel;render()};
+  for(const b of document.querySelectorAll('[data-panel]'))b.onclick=()=>{panel=b.dataset.panel;sync('panel')};
   for(const filter of document.querySelectorAll('#filters select,#filters input'))filter.onchange=()=>sync(filter.id);
   sync('stage');
 })();

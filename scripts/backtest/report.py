@@ -41,6 +41,10 @@ def table(head, rows):
 
 def publish(out, rows, as_of, signature, days):
     from selection import summarize
+    import tuning
+    import study
+    parameters = tuning.report(rows, as_of)
+    parameters['testBatch'] = study.test_batch(signature)
     import intervals
     intervals.annotate(rows)
     temporal = intervals.timing(rows)
@@ -94,10 +98,10 @@ def publish(out, rows, as_of, signature, days):
         table_rows = []
         for r in sums:
             if r[0] != STAGE[stage] or r[4] != '全部': continue
-            if stage != 'steady' and r[1] not in {'D1 +1h','D1 +3h','D1 09:59','D1 11:59','D1 收盘','D3 收盘','D7 收盘','D14 收盘'}: continue
+            if stage != 'steady' and r[1] not in {'D1 +1h','D1 +3h','D1 +6h','D1 09:59','D1 11:59','D1 17:59','D1 收盘','D3 收盘','D7 收盘','D14 收盘'}: continue
             table_rows.append([r[1], r[2], r[3], *r[6:11], *(f'{v:.1f}%' if v is not None else None for v in r[11:])])
         def order(r):
-            seq = ['D1 +1h','D1 +3h','D1 09:59','D1 11:59','D1 收盘','D3 收盘','D7 收盘','D14 收盘','起始日','周一滚动']
+            seq = ['D1 +1h','D1 +3h','D1 +6h','D1 09:59','D1 11:59','D1 17:59','D1 收盘','D3 收盘','D7 收盘','D14 收盘','起始日','周一滚动']
             return (seq.index(r[0]) if r[0] in seq else len(seq),r[1],list(METRIC.values()).index(r[2]))
         sections += [f'<h2>{STAGE[stage]}</h2>', table(['时点','方法','指标','评分车型','评分数','未出数','缺实绩','MAE（单）','WAPE','有向偏差'],sorted(table_rows,key=order))]
     def pick(stage, method, metric):
@@ -146,9 +150,11 @@ def publish(out, rows, as_of, signature, days):
     steady_pairs = summarize([r for r in rows if r['stage']=='steady' and r['method'] in ('最近完整周','近四周日均')])
     if summary:
         csv_file(out / '方法对比.csv', list(summary[0]), ([item.get(k) for k in summary[0]] for item in summary))
-    content = {'archived':archived, 'timing':temporal, 'rows':rows, 'steadyPairs':steady_pairs, 'summary':summary, 'stages':STAGE, 'metrics':METRIC}
+    content = {'tuning':parameters, 'archived':archived, 'timing':temporal, 'rows':rows, 'steadyPairs':steady_pairs, 'summary':summary, 'stages':STAGE, 'metrics':METRIC}
     payload = json.dumps(content, ensure_ascii=False, allow_nan=False, separators=(',', ':')).replace('<', r'\u003c')
     meta = f"数据判定日 {escape(as_of)}　·　现有汇总回算　·　收盘日序 {escape(days)}　·　平销按锁单验真，不代表交付"
+    if parameters['testBatch']:
+        meta += '　·　测试数据'
     appendix = f"""<details><summary>口径与样本</summary>
     <p>活动日程按当前配置重建，历史补录、人工改参和延期版本不可恢复。开订时刻缺失时，+1h、+3h 从首笔正数所在小时起算。未收官不作为已结算样本。</p>
     <p>出数覆盖按有实绩的记录计算。共同样本要求各方法同时有数，配对只要求该方法和基准有数。MAE 为平均绝对偏差，WAPE 为绝对偏差总和除以实绩总和，净偏差为预测减实绩之和。实绩总和为零时不报百分比。</p>
@@ -172,12 +178,12 @@ def render_view(meta, appendix, payload):
     <section id="filters">
       <label>阶段<select id="stage"></select></label><label>目标<select id="metric"></select></label>
       <label>时点<select id="point"></select></label><label>方法<select id="method"></select></label>
-      <label>车型或活动<select id="model"></select></label><div id="case-filters" hidden><label>偏差方向<select id="direction"><option value="">全部</option><option>高估</option><option>低估</option><option>准确</option><option value="正常">正常（±10% 内）</option><option>未出数</option><option>待结算</option></select></label>
+      <label>车型或活动<select id="model"></select></label><label id="segmentFilter" hidden>发布场景<select id="segment"></select></label><div id="case-filters" hidden><label>偏差方向<select id="direction"><option value="">全部</option><option>高估</option><option>低估</option><option>准确</option><option value="正常">正常（±10% 内）</option><option>未出数</option><option>待结算</option></select></label>
       <label>绝对偏差下限（台）<input type="number" id="minimum" min="0" placeholder="不限"></label>
       <label>对照基准<select id="relative"><option value="">全部</option><option value="-1">误差更小</option><option value="0">相同</option><option value="1">误差更大</option></select></label>
       <label>记录来源<select id="source"><option value="">全部来源</option><option>当日留档</option><option>现有汇总回算</option></select></label></div>
     </section>
-    <nav><button data-panel="methods">方法对比</button><button data-panel="timing">分时与收盘结果</button><button data-panel="cases">逐活动明细</button><p class="report-meta">{meta}</p></nav>
+    <nav><button data-panel="methods">方法对比</button><button data-panel="tuning">参数寻优</button><button data-panel="timing">分时与收盘结果</button><button data-panel="cases">逐活动明细</button><p class="report-meta">{meta}</p></nav>
     <main id="results"></main><dialog id="detail"></dialog>
     {appendix}
     {DATA_TAG}{payload}</script>

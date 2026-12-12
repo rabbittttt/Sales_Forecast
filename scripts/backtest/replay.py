@@ -232,11 +232,11 @@ def checkpoints(edition, days, stages, models, *, include_open=False):
             if stage == 'small':
                 if has_reservation(record) is False:
                     continue
-                for count in (1, 3):
+                for count in (1, 3, 6):
                     hour, basis, reason = edition.small_hour(model, start, count)
                     yield case(model, stage, f'D1 +{count}h', 1, start, start, hours=count, hourEnd=hour, hourBasis=basis, skip=reason)
                 points = edition.hourly.get((model, start), {})
-                for hour in (9, 11):
+                for hour in (9, 11, 17):
                     available = quantity(points.get(hour)) and any(quantity(v) and v > 0 for h, v in points.items() if type(h) is int and h <= hour)
                     yield case(model, stage, f'D1 {hour:02d}:59', 1, start, start, hourEnd=hour,
                                hourBasis='固定钟点', skip='' if available else '截至该钟点缺少有效订单分时')

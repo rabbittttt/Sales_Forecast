@@ -23,7 +23,7 @@ def engine_version():
     source = ROOT / 'scripts' / 'generate_html'
     # Report decoration is not a model input. The workspace, replay and all
     # executable scoring templates, including defaults, define one method set.
-    return digest([*HERE.glob('*.cjs'), HERE / 'replay.py', HERE / 'run.py',
+    return digest([*HERE.glob('*.cjs'), *HERE.glob('tune_*.js'), HERE / 'replay.py', HERE / 'run.py',
                    *(p for p in source.glob('core/*.py') if p.name not in {'live_server.py','live_versions.py'}),
                    *source.glob('modules/*.py'),
                    *(p for p in source.glob('templates/*.js') if p.name not in {'forecast-research.js'}),
@@ -31,7 +31,7 @@ def engine_version():
 
 
 def version():
-    return digest([HERE / 'selection.py', HERE / 'study.py'])[:12] + '-' + engine_version()[:12]
+    return digest([HERE / 'selection.py', HERE / 'tune_validation.py', HERE / 'tuning.py', HERE / 'study.py'])[:12] + '-' + engine_version()[:12]
 
 
 def json_text(value):
@@ -62,12 +62,17 @@ def method_file(folder, row):
 def remember(rows, signature, params):
     # One immutable set of alternatives per point, even across partial CLI runs.
     folder = training_dir(signature, params)
+    if os.getenv('FORECAST_BACKTEST_TEST_DATA') == '1':
+        atomic(folder.parent / 'test-data.json', {'test': True})
+    from tuning import original, clean
     for row in rows:
-        if row['method'] == '择优规则' or row['actual'] is None:
+        if row['method'] == '择优规则' or (row['actual'] is None and not row.get('variants')):
             continue
         data = {key: row.get(key) for key in ('model','activity','stage','label','metric','cutoff','hourEnd',
             'day','method','baseline','basePrediction','settled','periodStart','periodEnd',
             'prediction','actual','error','status')}
+        if original(row):
+            data.update(clean(row))
         path = method_file(folder, row)
         if not path.exists():
             atomic(path, data)
@@ -78,6 +83,23 @@ def previous(signature, params, stage, cutoff, label):
     folder = folder / hashlib.sha256(label.encode()).hexdigest()[:16]
     for path in folder.glob('*.json'):
         row = json.loads(path.read_text(encoding='utf-8'))
-        if (row['label'] == label and row['settled'] and row['settled'] < cutoff
+        if (row['actual'] is not None and row['label'] == label and row['settled'] and row['settled'] < cutoff
                 and row['cutoff'] < cutoff):
             yield row
+
+
+def parameter_point(signature, params, point):
+    # Same replay as the candidates in the report. A new batch or a changed
+    # engine cannot silently inherit yesterday's variants.
+    path = method_file(training_dir(signature, params), point)
+    if not path.is_file():
+        return None
+    row = json.loads(path.read_text(encoding='utf-8'))
+    if row_key(row) != row_key(point):
+        return None
+    return {k: row[k] for k in ('stage','label','metric','method','activity','cutoff',
+                                'prediction','segments','variants') if k in row}
+
+
+def test_batch(signature):
+    return (training_dir(signature, 'any').parent / 'test-data.json').is_file()
