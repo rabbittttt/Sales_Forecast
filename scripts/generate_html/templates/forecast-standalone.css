@@ -1006,3 +1006,55 @@ body.forecast-app .forecast-workspace.forecast-studio .forecast-decision-grid[da
 .forecast-studio .forecast-score-detail:has(> .empty-image) .forecast-score-section-head {
   margin-bottom:4px;
 }
+
+/* Dynamic forecast and historical workspaces share one persistent navigation. */
+.forecast-main-nav {
+  flex:none; display:flex; align-items:stretch; gap:6px; min-height:48px;
+  padding:0 var(--navigation-gutter,24px); background:#fff; border-bottom:1px solid var(--line);
+}
+.forecast-main-nav button {
+  display:inline-flex; align-items:center; justify-content:center; gap:8px; position:relative;
+  min-width:0; min-height:44px; padding:0 16px; border:0; border-radius:0;
+  color:#48566b; background:transparent; font-size:15px; font-weight:600; white-space:nowrap;
+}
+.forecast-main-nav :is(svg,img) {width:18px; height:18px; flex:none}
+.forecast-main-nav svg {stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; fill:none}
+.forecast-main-nav img.brand-mark {width:24px; height:24px; border:0; border-radius:8px; box-shadow:none}
+.forecast-main-nav button:hover {color:var(--primary-strong); background:#f4f7ff; transform:none; box-shadow:none}
+.forecast-main-nav button:focus-visible {outline:2px solid var(--primary); outline-offset:-4px}
+.forecast-main-nav button[aria-current] {color:var(--primary-strong); background:var(--primary-soft)}
+.forecast-main-nav button[aria-current]::after {
+  content:""; position:absolute; inset:auto 0 -1px; height:3px; background:var(--primary);
+}
+body.forecast-app .forecast-main-nav ~ .topbar:has(> #forecastNavParameters) > .brand,
+body.forecast-app.forecast-study-open > :is(.topbar,.app-shell,.skip-link,.toast,.page-loading) {display:none !important}
+body.forecast-app .forecast-main-nav ~ .topbar:has(> #forecastNavParameters) .topbar-main {margin:0; flex:1}
+body.forecast-app .forecast-main-nav ~ .topbar:has(> #forecastNavParameters) .filters {justify-content:start}
+body.forecast-app .forecast-main-nav ~ .topbar #subjectSelect {width:100%}
+body.forecast-app .forecast-main-nav ~ .topbar:has(> #forecastNavParameters) .filters label:first-child {flex:1}
+@media (min-width:1280px) {
+  body.forecast-app .forecast-main-nav ~ .topbar:has(> #forecastNavParameters) .topbar-main {flex:0 0 17%}
+  body.forecast-app .forecast-main-nav ~ .topbar #forecastNavParameters {flex:1; min-width:0}
+  body.forecast-app .forecast-main-nav ~ .topbar #forecastNavParameters .forecast-target-form {
+    grid-template-columns:repeat(3,minmax(0,1.4fr)) repeat(2,minmax(144px,1.7fr) minmax(76px,1fr) minmax(72px,1fr)) !important;
+  }
+  body.forecast-app .forecast-main-nav ~ .topbar #forecastNavParameters .forecast-target-form select {
+    min-width:0; width:100%;
+  }
+}
+@media (max-width:1150px) {
+  .planhub-embedded .forecast-main-nav ~ .app-shell .forecast-header-menu .forecast-target-sources {
+    top:calc(var(--toolbar-height) + var(--navigation-height) + 49px);
+  }
+}
+.forecast-study-panel:not([hidden]) {
+  position:relative; display:flex; flex:1 1 auto; min-height:0; background:#fff;
+}
+.forecast-study-panel iframe {flex:1; width:100%; height:100%; min-width:0; border:0; display:block}
+.forecast-study-panel [role=status] {position:absolute; inset:0; padding:28px; color:var(--muted); background:#fff}
+@media (max-width:700px) {
+  .forecast-main-nav {gap:0; padding:0; display:grid; grid-template-columns:1fr 1.36fr 1fr 1fr; min-height:44px}
+  .forecast-main-nav:has(button:last-child:nth-child(2)) {grid-template-columns:1fr 1fr}
+  .forecast-main-nav button {padding:0 2px; font-size:clamp(12px,3.6vw,14px)}
+  .forecast-main-nav :is(svg,img.brand-mark) {display:none}
+}

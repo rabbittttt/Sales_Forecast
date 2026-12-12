@@ -228,6 +228,7 @@
   const normalizeForecastView=id=>id==='params'?'evidence':id;
   const state = {subject:null,module:"overview",forecastStage:null,forecastStageAuto:true,forecastView:"result",forecastCampaign:null,grain:"week",period:null};
 /* @include forecast-sandbox.js */
+/* @include forecast-research.js */
   const forecastDrafts=new Map();
   const forecastDraftSelector='[data-forecast-target],[data-forecast-input],[data-forecast-allocation],[data-forecast-ref],[data-forecast-ref-weight],[data-forecast-chart-ref],[data-small-ref],[data-small-weight],[data-small-input],[data-steady-ref],[data-steady-weight],[data-bridge-control],[data-lifecycle-ref],[data-lifecycle-weight],[data-lifecycle-chart-ref]';
   const forecastImportScopes=new Map();
@@ -783,7 +784,7 @@
     };
     $("#grainSelect").onclick=async event=>{const button=event.target.closest("button");if(!button||button.disabled)return;state.grain=button.dataset.grain;const board=await getDashboard();const view=board?.views?.[state.grain];state.period=view?.default_period||null;await renderAll();syncUrl("push")};
     $("#periodSelect").onchange=async event=>{if(state.module==="sales_forecast"){captureForecastDraft();state.forecastCampaign=event.target.value;await renderAll()}else{state.period=event.target.value;await renderPage()}syncUrl("push")};
-    window.addEventListener("popstate",()=>restoreLocationState());
+    window.addEventListener("popstate",()=>{if(!syncResearchView())restoreLocationState()});
     window.addEventListener("resize",syncTopbarQuickLayout,{passive:true});
     document.addEventListener('click',event=>document.querySelectorAll('.forecast-chart-picker[open]').forEach(picker=>{if(!picker.contains(event.target))picker.open=false}));
     document.addEventListener('keydown',event=>{if(event.key==='Escape'){const picker=document.querySelector('.forecast-chart-picker[open]');if(picker){event.preventDefault();picker.open=false;picker.querySelector('summary').focus({preventScroll:true});}}});

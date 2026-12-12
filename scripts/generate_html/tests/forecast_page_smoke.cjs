@@ -25,6 +25,45 @@ async function openPortal(browser, origin, errors) {
   return {context, page, frame};
 }
 
+async function checkResearchNav({page,frame},origin) {
+  // Keep the browser test isolated from the developer's actual report and history.
+  await page.route(origin + '/forecast/backtest/', route => route.fulfill({
+    contentType:'text/html; charset=utf-8', body:'<main>方法对比</main>'
+  }));
+  await page.route(origin + '/forecast/?*', route => {
+    const query = new URL(route.request().url()).searchParams;
+    if (!query.has('study')) return route.continue();
+    return route.fulfill({contentType:'text/html',body:'<main>' + query.get('study') + '</main>'});
+  });
+  const tab = mode => frame.locator('[data-workspace-view="' + mode + '"]');
+  const embedded = frame.frameLocator('#forecastStudyFrame');
+  const before = await frame.locator('#subjectSelect').inputValue();
+  for (const width of [390,1440]) {
+    await page.setViewportSize({width,height:900});
+    for (const [view,text] of [['backtest','方法对比'],['blind','blind'],['trial','trial']]) {
+      const control = tab(view);
+      const bounds = await control.boundingBox();
+      assert(bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.height >= 44);
+      await control.click();
+      await embedded.locator('main').filter({hasText:text}).waitFor();
+      assert.equal(await control.getAttribute('aria-current'), 'page');
+      assert.equal(await frame.locator('.topbar').isVisible(), false);
+      assert.equal(await frame.locator('.app-shell').isVisible(), false);
+      const url = new URL(await frame.locator('#forecastStudyFrame').getAttribute('src'));
+      if (view !== 'backtest') {
+        assert.equal(url.searchParams.get('sandbox'), '1');
+        assert.equal(url.searchParams.get('stage'), 'launch');
+      }
+    }
+    if (width === 390) await frame.evaluate(() => history.back());
+    else await tab('forecast').click();
+    await frame.locator('.topbar').waitFor();
+    assert.equal(await frame.locator('#forecastStudyFrame').count(),0);
+    assert.equal(await frame.locator('#subjectSelect').inputValue(),before);
+    assert.equal(await tab('forecast').getAttribute('aria-current'),'page');
+  }
+}
+
 async function checkLayout(page, frame, {singleCampaign}) {
   const model = frame.getByRole('combobox', {name: '预测车型', exact: true});
   const parameterMenu = frame.locator('#forecastNavParameters');
@@ -615,6 +654,7 @@ async function checkSharedImport(writer, reader) {
     try {
       const errors = [];
       const writer = await openPortal(browser, server.origin, errors);
+      await checkResearchNav(writer, server.origin);
       await checkLayout(writer.page, writer.frame, {singleCampaign:true});
       await checkDiagnostic(writer);
       const reader = await openPortal(browser, server.origin, errors);

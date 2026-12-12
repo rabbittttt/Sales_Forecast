@@ -10,12 +10,13 @@ import logging
 import os
 from pathlib import Path
 import re
+from shutil import copyfileobj
 import sqlite3
 import stat
 import threading
 import time
 from typing import Callable
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from core.release import calculation_revision
 from core.live_versions import previous_published_page
@@ -31,6 +32,9 @@ from core.renderer import FORECAST_PAGE_NAME, FORECAST_PAGE_TITLE, _write_text_a
 
 LOGGER = logging.getLogger(__name__)
 CLIENT_PATH = Path(__file__).resolve().parents[1] / "templates" / "forecast-live.js"
+REPORT_CSV = re.compile(
+    r"(?:批次/[0-9]{8}-[0-9]{6}-[a-f0-9]{8}/)?(?:方法对比|回测明细|分时点汇总)\.csv"
+)
 
 
 @dataclass(frozen=True)
@@ -426,15 +430,55 @@ class ForecastHandler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
-    def _send(self, content: bytes, content_type: str, status=200, head=False):
+    def _headers(self, length: int, content_type: str, status=200, download=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(content)))
+        self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        if download:
+            self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(download))
         self.end_headers()
+
+    def _send(self, content: bytes, content_type: str, status=200, head=False):
+        self._headers(len(content), content_type, status)
         if not head:
             self.wfile.write(content)
+
+    def _backtest(self, relative: str, head: bool):
+        # Serve only the published report and its immutable CSV links. Never
+        # expose arbitrary analysis outputs, links or browser replay caches.
+        if relative and not REPORT_CSV.fullmatch(relative):
+            self.send_error(404)
+            return
+        path = PROJECT_ROOT / "analysis_outputs" / "预测回测" / (relative or "回测报告.html")
+        try:
+            if path.resolve(strict=True) != path or not path.is_file():
+                self.send_error(404)
+                return
+            stream = path.open("rb")
+        except FileNotFoundError:
+            if relative:
+                self.send_error(404)
+                return
+            missing = ('<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
+                       '<meta name="viewport" content="width=device-width,initial-scale=1">'
+                       '<title>历史预测回测</title><body style="font:16px/1.6 system-ui;margin:2rem">'
+                       '<p role="status">暂无历史预测回测报告</p>'
+                       '<a href="../" target="_top">返回销量预测</a></body></html>')
+            self._send(missing.encode("utf-8"), "text/html; charset=utf-8", 404, head)
+            return
+        except (OSError, RuntimeError):
+            self.send_error(404)
+            return
+        # A full report may exceed 40 MB. Pair the size with the opened file
+        # so a concurrent report publication cannot change it during transfer.
+        with stream:
+            mime = "text/csv" if relative else "text/html"
+            self._headers(os.fstat(stream.fileno()).st_size, mime + "; charset=utf-8",
+                          download=path.name if relative else None)
+            if not head:
+                copyfileobj(stream, self.wfile, length=128 * 1024)
 
     def _respond(self, head=False):
         path = unquote(urlsplit(self.path).path)
@@ -449,7 +493,15 @@ class ForecastHandler(BaseHTTPRequestHandler):
             return
         if prefix != "/" and path.startswith(prefix):
             path = "/" + path[len(prefix):]
-        if path in ("/healthz", "/readyz"):
+        if path == "/backtest":
+            query = urlsplit(self.path).query
+            self.send_response(308)
+            self.send_header("Location", "backtest/" + ("?" + query if query else ""))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        elif path.startswith("/backtest/"):
+            self._backtest(path[len("/backtest/"):], head)
+        elif path in ("/healthz", "/readyz"):
             state = self.server.monitor.status()
             ready = bool(state["revision"])
             healthy = ready and state["state"] not in {"error", "awaiting_publication"}

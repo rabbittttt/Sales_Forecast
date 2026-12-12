@@ -38,7 +38,8 @@ if __name__ == '__main__':
         root = Path(temporary)
         output = root / 'fixture.html'
         render_dashboard(fixture(), Path(__file__).resolve().parents[1] / 'templates', output)
-        monitor = LiveMonitor(lambda: None, lambda: None, service_version='fixture-v1', page_version='template-v1')
+        monitor = LiveMonitor(lambda: None, lambda: None, service_version='fixture-v1', page_version='template-v1',
+                              slices_dir=root / 'slices')
         monitor.seed(output.read_bytes())
         with ForecastServer(('127.0.0.1', 0), monitor, public_prefix='/forecast/',
                             import_db=root / 'shared.sqlite3') as server:

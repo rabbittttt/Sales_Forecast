@@ -117,7 +117,7 @@
 
   let checking = false;
   async function checkForUpdate() {
-    if (checking || document.hidden || !frameInView) return;
+    if (checking || document.hidden || !frameInView || document.body?.classList?.contains('forecast-study-open')) return;
     if (frame && (frame.getClientRects().length === 0 || frame.checkVisibility?.({visibilityProperty:true}) === false)) return;
     checking = true;
     try {

@@ -16,7 +16,7 @@
   };
   const main=document.querySelector('main');
   const exit=new URL(location.href);
-  for(const key of ['study','model','stage','day','owner'])exit.searchParams.delete(key);
+  for(const key of ['study','model','stage','day','owner','checkpoint','metric'])exit.searchParams.delete(key);
   $('exit').href=exit.href;
   let catalog,current,metric,trial,root,serial=0;
   function choices(id,values,value,formatter=v=>name[v]||v){
@@ -60,12 +60,17 @@
   const blind=query.get('study')==='blind';
   const switchLink=document.createElement('a');
   switchLink.textContent=blind?'方法试算':'历史盲测';
+  switchLink.id='studySwitch';
   $('exit').before(switchLink);
+  if (window.frameElement?.id==='forecastStudyFrame') {
+    switchLink.hidden=true;
+    $('exit').hidden=true;
+  }
   const ledgerKey='forecast-blind-v1:'+location.pathname;
   let rounds=[],locked=null,done=false;
   function updateLink(){
     const u=new URL(location.href);
-    Object.entries({study:blind?'trial':'blind',model:current.model,stage:current.stage,day:current.cutoff})
+    Object.entries({study:blind?'trial':'blind',model:current.model,stage:current.stage,day:current.cutoff,checkpoint:current.key,metric})
       .forEach(([k,v])=>u.searchParams.set(k,v));
     switchLink.href=u.href;
   }
@@ -158,9 +163,9 @@
     rows=rows.filter(c=>c.stage===stage);
     const model=choices('model',rows.map(c=>c.model),wanted);
     rows=rows.filter(c=>c.model===model).sort((a,b)=>a.cutoff.localeCompare(b.cutoff)||(a.hourEnd??24)-(b.hourEnd??24));
-    metric=choices('metric',catalog.targets[stage],$('metric').value);
+    metric=choices('metric',catalog.targets[stage],initial?query.get('metric'):$('metric').value);
     const day=initial?query.get('day'):current?.cutoff;
-    const prefer=rows.find(c=>c.cutoff===day&&c.hourEnd==null)||rows.find(c=>c.day===3&&c.hourEnd==null)||rows[0];
+    const prefer=(initial&&rows.find(c=>c.key===query.get('checkpoint')))||rows.find(c=>c.cutoff===day&&c.hourEnd==null)||rows.find(c=>c.day===3&&c.hourEnd==null)||rows[0];
     const key=choices('day',rows.map(c=>c.key),['metric','day'].includes(changed)?$('day').value:prefer.key,
       k=>{const c=rows.find(v=>v.key===k);return c.cutoff+' · '+c.label});
     const previous=current;
