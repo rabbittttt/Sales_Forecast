@@ -38,11 +38,19 @@ class DateCellIsolationTests(TestCase):
                 self.addCleanup(helper.doCleanups)
                 book = helper.build(daily=daily, hourly=hourly,
                     dates=[datetime(2026, 9, 1, 20), datetime(2026, 9, 2, 20), 0])
-                for row in table_records(book, DAILY_SHEET):
-                    date.fromisoformat(iso_day(row['日期']))
+                rows = {date.fromisoformat(iso_day(row['日期'])): row
+                        for row in table_records(book, DAILY_SHEET)}
+                last = rows[date(2026, 9, 3)]
+                self.assertIsNone(last['小转大'])
+                self.assertIsNone(last['直接大定'])
                 master = table_records(book, MASTER_SHEET)[0]
-                self.assertIsNone(master['总小转大'])
-                self.assertIsNone(master['总直接大定'])
+                # D1 and D2 are reported only in the daily fixture. Isolated
+                # hourly snapshots cannot establish either day's quantity.
+                self.assertEqual(master['总小转大'], 30 if daily else None)
+                self.assertEqual(master['总直接大定'], 70 if daily else None)
+                for title in ('小转大累计完成度', '直接大定累计完成度'):
+                    curve = table_records(book, title)[0]
+                    self.assertEqual([curve['D1'], curve['D2'], curve['D3']], [None] * 3)
 
 
 class HourlyReferenceProofTests(TestCase):

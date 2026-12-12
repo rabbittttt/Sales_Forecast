@@ -104,11 +104,13 @@ const good={model:'good',days:10,total_complete:true,daily_orders:Array(10).fill
 const bad={...good,model:'bad',daily_orders:[100,80,60,40,20,null,null,null,null,null]};
 const history=[bad,good],select={value:'',options:history.map(item=>({value:item.model,dataset:{model:item.model}}))};
 const groups={daily:{selects:[select]}};
-const initializeLine=source.split('\n').find(line=>line.includes('const initializeReferences=()=>{const target=targetState();Object.entries(groups)'));
-const initialize=new Function('targetState','groups','ranked','referenceDailyShape','stageEligible',
- 'rebasedForecastCompletionCurve','sameModel','lifecycleUnavailable','history','itemKey',initializeLine+';return initializeReferences;')(
+const start=source.indexOf('const itemKey=',source.indexOf('function bindSmallOrderForecast('));
+const end=source.indexOf('const selectedRefs=',start);
+require('assert')(start>=0&&end>start);
+const initialize=new Function('targetState','groups','ranked','referenceDailyShape',
+ 'sameModel','lifecycleUnavailable','history','matchesBlind',source.slice(start,end)+';return initializeReferences;')(
  ()=>({name:'target',smallDays:10}),groups,()=>history.map(item=>({item,eligible:true})),shape,
- ()=>true,()=>[1],(a,b)=>a===b,()=>false,history,item=>item.model);
+ (a,b)=>a===b,()=>false,history,()=>true);
 initialize();
 console.log(JSON.stringify({selected:select.value}));
 ''')

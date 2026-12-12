@@ -42,8 +42,14 @@ async function checkLayout(page, frame, {singleCampaign}) {
     const period = frame.locator('#periodSelect');
     if (singleCampaign) assert(await period.isDisabled());
     assert.equal(await period.isVisible(), !await period.isDisabled());
-    const layout = await frame.evaluate(() => {
+    const layout = await frame.evaluate(async () => {
+      // The resize handler reveals the active stage on the next animation frame.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const rect = selector => document.querySelector(selector).getBoundingClientRect();
+      const stages = document.querySelector('#moduleNav');
+      const strip = stages.getBoundingClientRect();
+      const active = rect('#moduleNav [aria-current="page"]');
+      const views = document.querySelector('.forecast-target-tabs');
       return {
         viewport: innerWidth, scroll: document.documentElement.scrollWidth,
         subjectRight: rect('#subjectSelect').right, paramsLeft: rect('#forecastNavParameters').left,
@@ -51,13 +57,9 @@ async function checkLayout(page, frame, {singleCampaign}) {
         actionsAligned:rect('#forecastSandboxActions').left >= rect('[data-forecast-reset]').right &&
           rect('#forecastSandboxActions').top < rect('[data-forecast-reset]').bottom,
         stagesTop: rect('#moduleNav').top,
-        navFits: ['#moduleNav','.forecast-target-tabs'].every(selector => {
-          const nav = document.querySelector(selector);
-          if (selector === '#moduleNav' && innerWidth <= 600) {
-            return nav.clientWidth >= nav.querySelector('button').offsetWidth && getComputedStyle(nav).overflowX === 'auto';
-          }
-          return nav.scrollWidth <= nav.clientWidth + 1;
-        }),
+        navFits: views.scrollWidth <= views.clientWidth + 1 &&
+          active.width > 0 && active.left >= strip.left - 1 && active.right <= strip.right + 1 &&
+          (stages.scrollWidth <= stages.clientWidth + 1 || getComputedStyle(stages).overflowX === 'auto'),
         navOffset: Math.abs(rect('#moduleNav').y + rect('#moduleNav').height/2 -
           rect('.forecast-target-tabs').y - rect('.forecast-target-tabs').height/2), modelBottom: rect('#subjectSelect').bottom,
       };
@@ -206,13 +208,17 @@ async function checkLayout(page, frame, {singleCampaign}) {
       if (view === 'score') {
         const scores = stagePane.locator('.forecast-score-page:visible');
         await scores.first().waitFor();
-        const outerFrames = await scores.evaluateAll(pages => pages.flatMap(page =>
+        const invalidFrames = await scores.evaluateAll(pages => pages.flatMap(page =>
           [page, ...page.querySelectorAll('.forecast-score-detail')].filter(element => {
             const style = getComputedStyle(element);
+            if (element.matches('.forecast-score-detail:has(> .empty-image)')) {
+              return style.backgroundColor === 'rgba(0, 0, 0, 0)' || style.borderWidth !== '1px' ||
+                style.borderStyle !== 'solid' || style.borderRadius !== '10px' || style.padding !== '10px 14px';
+            }
             return style.backgroundColor !== 'rgba(0, 0, 0, 0)' || style.backgroundImage !== 'none' ||
               style.borderWidth !== '0px' || style.boxShadow !== 'none' || style.padding !== '0px';
           }).map(element => element.className)));
-        assert.deepEqual(outerFrames, [], stage + ' score page and task rankings have no outer frame');
+        assert.deepEqual(invalidFrames, [], stage + ' only empty rankings use the compact bordered panel');
         for (const score of await scores.all()) {
           assert.equal(await score.locator('.forecast-score-summary,.forecast-score-hero').count(), 0);
           assert(await score.locator(':scope > :first-child').evaluate(el =>
@@ -265,10 +271,13 @@ async function checkLayout(page, frame, {singleCampaign}) {
               const style = getComputedStyle(header);
               const rule = header.getBoundingClientRect();
               const bounds = section.getBoundingClientRect();
+              const panel = getComputedStyle(section);
+              const left = bounds.left + parseFloat(panel.borderLeftWidth) + parseFloat(panel.paddingLeft);
+              const right = bounds.right - parseFloat(panel.borderRightWidth) - parseFloat(panel.paddingRight);
               return {
                 title:title.textContent, sameLine:style.borderBottom === reference.borderBottom &&
                   style.borderBottomWidth === '1px' && style.borderBottomStyle === 'solid',
-                fullWidth:Math.abs(rule.left - bounds.left) <= 1 && Math.abs(rule.right - bounds.right) <= 1,
+                fullWidth:Math.abs(rule.left - left) <= 1 && Math.abs(rule.right - right) <= 1,
                 belowTitle:rule.bottom > title.getBoundingClientRect().bottom,
                 inlinePurpose:!section.querySelector(':scope > p') && (!purpose || (
                   firstText.left >= titleBox.right && firstText.top < titleBox.bottom &&

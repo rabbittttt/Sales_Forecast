@@ -26,11 +26,11 @@ const section=(start,end)=>{const i=source.indexOf(start);assert(i>=0,start);con
         return self.run_js(r"""
 const block=section("      }else if(stage.key==='ended'){",'      }else{');
 const body=block.slice(block.indexOf('{')+1);
-const run=new Function('window','current','actualRows','target','actualTotal',
+const run=new Function('window','current','actualRows','target','actualTotal','extended',
  'let total=0,d1=NaN,completion=NaN,confidence="",message="";'+body+';return {d1:Number.isFinite(d1)?d1:null,total,message};');
 console.log(JSON.stringify(run({ForecastMath:require('./templates/forecast-math.js')},
  {daily_orders:INPUT.daily,reported_total:100,daily_actual:!INPUT.derived},INPUT.actual,
- {smallStartDate:'2026-09-01'},0)));
+ {smallStartDate:'2026-09-01'},0,false)));
 """.replace('INPUT', json.dumps({'daily': daily, 'actual': actual, 'derived': derived})))
 
     def test_ended_d1_prefers_resolved_actual_over_history(self):
@@ -58,16 +58,20 @@ console.log(JSON.stringify(run({ForecastMath:require('./templates/forecast-math.
 
     def rates(self):
         return self.run_js(r"""
-const declaration=section('      const lockRate=rawRate', '\n');
-const run=new Function('rawRate','root','forecastDraftControlKey',declaration+';return validRate?Math.round(100*lockRate):null;');
-const root={_forecastTouched:new Set(),querySelector:()=>({value:'0'})};
-console.log(JSON.stringify(['0','50','100','','   ',undefined,'invalid','-1','101'].map(value=>run(value,root,()=> 'lock'))));
+const declaration=section('rate=id=>window.ForecastMath.observedRate(', ',target=targetState()');
+const run=new Function('window','root','const '+declaration+';return rate("lock");');
+const math=require('./templates/forecast-math.js');
+const values=['0','50','100','','   ',undefined,'invalid','-1','101'];
+console.log(JSON.stringify(values.map(value=>{
+  const rate=run({ForecastMath:math},{querySelector:()=>({value})});
+  return Number.isFinite(rate)?Math.round(100*rate):null;
+})));
 """)
 
-    def test_automatic_zero_lock_rate_converts_imported_orders_to_zero(self):
+    def test_launch_lock_rate_preserves_zero_and_valid_percentages(self):
         self.assertEqual(self.rates()[:3], [0, 50, 100])
 
-    def test_missing_or_invalid_import_lock_rates_stay_unknown(self):
+    def test_missing_or_invalid_launch_lock_rates_stay_unknown(self):
         self.assertEqual(self.rates()[3:], [None] * 6)
 
     def table(self, values, kind):

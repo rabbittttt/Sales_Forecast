@@ -400,8 +400,17 @@ class MissingSourceMatrixTests(TestCase):
                     book = self.build_case(frozenset({'launch'}), STAGES[-1], hourly_only=True,
                         extra_sources=lambda folder:self.full_hour_source(folder, defect))
                     master = table_records(book,MASTER_SHEET)[0]
-                    self.assertIsNone(master['总小转大'])
-                    self.assertIsNone(master['总大定'])
-                    self.assertEqual(master['总直接大定'], 90 if defect == 'unknown_component' else None)
+                    first = next(row for row in table_records(book, DAILY_SHEET)
+                                 if iso_day(row['日期']) == '2026-09-01')
+                    self.assertIsNone(first['小转大'])
+                    self.assertIsNone(first['大定'])
+                    self.assertEqual(first['直接大定'], 40 if defect == 'unknown_component' else None)
+                    # The two complete days still contribute to the reported sums.
+                    self.assertEqual(master['总小转大'], 20 + 10)
+                    self.assertEqual(master['总大定'], 50 + 30)
+                    self.assertEqual(master['总直接大定'], 90 if defect == 'unknown_component' else 50)
+                    for title in ('小转大累计完成度', '大定累计完成度'):
+                        curve = table_records(book, title)[0]
+                        self.assertEqual([curve['D1'], curve['D2'], curve['D3']], [None] * 3)
                 finally:
                     self.doCleanups()

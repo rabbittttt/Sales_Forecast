@@ -37,7 +37,10 @@ class RetiredG9TraceTests(TestCase):
         with self.assertLogs(level="INFO") as logs:
             _, book = self.fixture(add_sources=edit)
         self.assert_no_trace(logs)
-        self.assertIsNone(table_records(book, MASTER_SHEET)[0]["总小转大"])
+        self.assertEqual(table_records(book, MASTER_SHEET)[0]["总小转大"], 30)
+        self.assertIsNone(table_records(book, "小转大当日数量")[0]["D3"])
+        curve = table_records(book, "小转大累计完成度")[0]
+        self.assertEqual([curve["D1"], curve["D2"], curve["D3"]], [None] * 3)
         self.assertEqual(table_records(book, D12_SHEET)[0]["D1小转大"], 10)
         self.assertTrue(any("[预测历史参考缺项]" in record.getMessage() for record in logs.records))
 
