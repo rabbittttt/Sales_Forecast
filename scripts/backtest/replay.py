@@ -17,6 +17,12 @@ from modules.sales_forecast import SalesForecastModule
 
 DAY = timedelta(days=1)
 METRICS = {'small_orders': '总小订', 'gross': '总大定', 'small_to_big': '总小转大', 'direct': '总直接大定'}
+LAUNCH_OUTCOMES = {
+    '总小转大', '小订转化率', '总大定', '总直接大定', '直接大定占比', '小订及首销期退订总数',
+    '小订及首销期退订率', '首销期留存大定', '留存大定率', '首销期锁单', '留存大定到锁单率',
+    '大定到锁单率', '总退订', '退订率', '首销阶段',
+}
+SMALL_TABLES = {'小订当日数量', '小订累计完成度', '小订期退订当日数量', '小订期累计退订率'}
 
 
 def as_date(value):
@@ -81,24 +87,50 @@ class Edition:
         entries[key] = value if key not in entries and quantity(value) else None
 
     def censored_book(self, cutoff, hour_end=None):
+        # Intraday never makes that entire day's terminal or end-of-day
+        # reference curves visible, even when it is the scheduled closing day.
+        closed = cutoff if hour_end is None else cutoff - DAY
+        settled = {'小订': set(), '首销': set()}
+        master = self.book[MASTER_SHEET]
+        masked = []
+        for row in master.rows:
+            record = dict(zip(master.header, row))
+            name = stage_name(record)
+            for prefix in ('小订', '首销'):
+                start = as_date(record.get(prefix + '开始'))
+                end = as_date(record.get(prefix + '结束'))
+                if start and end and start <= end <= closed:
+                    settled[prefix].add(name)
+                elif prefix == '小订':
+                    record.update(总小订=None, 小订参考总量有效=False)
+                else:
+                    record.update(dict.fromkeys(LAUNCH_OUTCOMES))
+                    record.update(字段完整度=0, 首销参考终值有效=False)
+                source = str(record.get(prefix + '开始小时来源') or '')
+                hour = record.get(prefix + '开始小时')
+                if source.startswith('D1首个正数') and (not start or start > cutoff or
+                        (start == cutoff and hour_end is not None and quantity(hour) and hour > hour_end)):
+                    for suffix in ('开始小时', '开始小时来源', '发布时段'):
+                        record[prefix + suffix] = None
+            masked.append(tuple(record.get(key) for key in master.header))
         sheets = []
         for sheet in self.book.worksheets:
             if sheet.title == MASTER_SHEET:
-                masked = []
-                for row in sheet.rows:
-                    values = list(row)
-                    for prefix in ('小订', '首销'):
-                        start = as_date(row[sheet.header.index(prefix + '开始')])
-                        source = str(row[sheet.header.index(prefix + '开始小时来源')] or '')
-                        pos = sheet.header.index(prefix + '开始小时')
-                        if source.startswith('D1首个正数') and (not start or start > cutoff or
-                                (start == cutoff and hour_end is not None and quantity(row[pos]) and row[pos] > hour_end)):
-                            values[pos] = values[sheet.header.index(prefix + '发布时段')] = None
-                    masked.append(tuple(values))
                 sheets.append(Sheet(sheet.title, sheet.header, masked))
                 continue
             if sheet.title not in {DAILY_SHEET, SMALL_HOURLY_SHEET, LAUNCH_HOURLY_SHEET, WEEKLY_SHEET}:
-                sheets.append(sheet)
+                # D1/D2 features, quality and even D1 cumulative completion can
+                # encode the final result. Preserve sheet identities (the page
+                # needs them to create targets), but withhold derived features.
+                if '代际名' not in sheet.header:
+                    sheets.append(sheet)
+                    continue
+                known = settled['小订' if sheet.title in SMALL_TABLES else '首销']
+                identity = {'代际名', '二级代际名', '历史传播名', '传播名'}
+                rows = [row if stage_name(dict(zip(sheet.header, row))) in known
+                        else tuple(v if k in identity else None for k, v in zip(sheet.header, row))
+                        for row in sheet.rows]
+                sheets.append(Sheet(sheet.title, sheet.header, rows))
                 continue
             index = sheet.header.index('统计结束' if sheet.title == WEEKLY_SHEET else '日期')
             hour = sheet.header.index('小时') if sheet.title in {SMALL_HOURLY_SHEET, LAUNCH_HOURLY_SHEET} else None
@@ -180,9 +212,11 @@ def steady_periods(origin):
     return dict(zip(('W1', 'W2', 'W3', 'W4', '4W'), [*periods, (origin, periods[-1][1])]))
 
 
-def checkpoints(edition, days, stages, models):
+def checkpoints(edition, days, stages, models, *, include_open=False):
     def case(model, stage, label, day, as_of, cutoff, **fields):
-        return dict(model=model, stage=stage, label=label, day=day, asOf=as_of.isoformat(), cutoff=cutoff.isoformat(), **fields)
+        return dict(model=model, stage=stage, label=label, day=day, asOf=as_of.isoformat(), cutoff=cutoff.isoformat(),
+                    start=start.isoformat(), end=end.isoformat() if stage != 'steady' else '',
+                    activity='|'.join((stage, model, start.isoformat())), **fields)
 
     steady_starts = defaultdict(list)
     for model, record in edition.masters.items():
@@ -192,7 +226,8 @@ def checkpoints(edition, days, stages, models):
             continue
         for stage, prefix in [('small', '小订'), ('launch', '首销')]:
             start, end = (as_date(record.get(prefix + key)) for key in ('开始', '结束'))
-            if stage not in stages or not start or not end or end >= edition.as_of or end < start:
+            if (stage not in stages or not start or not end or end < start or start >= edition.as_of
+                    or (not include_open and end >= edition.as_of)):
                 continue
             if stage == 'small':
                 if has_reservation(record) is False:
@@ -206,7 +241,7 @@ def checkpoints(edition, days, stages, models):
                     yield case(model, stage, f'D1 {hour:02d}:59', 1, start, start, hourEnd=hour,
                                hourBasis='固定钟点', skip='' if available else '截至该钟点缺少有效订单分时')
             # At midnight after the terminal day the dashboard would simply return the actual.
-            for dn in range(1, (end - start).days + 1):
+            for dn in range(1, (min(end, edition.as_of) - start).days + 1):
                 if days is None or dn in days:
                     cutoff = start + (dn - 1) * DAY
                     yield case(model, stage, f'D{dn} 收盘', dn, cutoff + DAY, cutoff)

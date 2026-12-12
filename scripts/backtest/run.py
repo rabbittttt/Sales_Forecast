@@ -20,8 +20,9 @@ sys.path.insert(0, str(ROOT / 'scripts' / 'generate_html'))
 
 from core.data_paths import forecast_database_path, forecast_summary_path
 from core.summary_sqlite import open_workbook
-from replay import Edition, as_date, checkpoints, quantity, steady_periods
+from replay import DAY, Edition, as_date, checkpoints, quantity, steady_periods
 from report import publish
+import study
 
 
 def expected(case, edition):
@@ -56,14 +57,11 @@ def score(case, truth, predictions):
                'status': status, 'reason': reason}
 
 
-def cache_directory(summary):
+def cache_directory(summary, edition_signature=''):
     # Each result belongs to the exact data edition and production/replay code.
     digest = hashlib.sha256(summary.read_bytes())
-    paths = [*HERE.glob('*.cjs'), HERE / 'run.py', HERE / 'replay.py', *sorted((ROOT / 'scripts' / 'generate_html').glob('core/*.py')),
-             *sorted((ROOT / 'scripts' / 'generate_html').glob('modules/*.py')), *sorted((ROOT / 'scripts' / 'generate_html' / 'templates').glob('*'))]
-    for path in sorted(paths):
-        if path.is_file():
-            digest.update(path.name.encode()); digest.update(path.read_bytes())
+    digest.update(str(edition_signature).encode())
+    digest.update(study.engine_version().encode())
     folder = ROOT / '.cache' / 'forecast-backtest' / digest.hexdigest()
     folder.mkdir(parents=True, exist_ok=True)
     return folder
@@ -76,10 +74,17 @@ def cache_path(folder, case):
 
 def evaluate(edition, summary, cases, workers=1):
     grouped, rows = defaultdict(list), []
-    cache = cache_directory(summary)
+    cache = cache_directory(summary, getattr(edition, 'signature', ''))
     for case in cases:
         truth = expected(case, edition)
-        if case.get('skip') or all(value[0] is None for value in truth.values()):
+        # The production steady page refuses to bridge any missing elapsed
+        # day, even if a weekly total is available. Check only the visible prefix.
+        if case['stage'] == 'steady' and case['day'] > 1:
+            locks = edition.daily.get(case['model'], {})
+            cutoff = as_date(case['cutoff'])
+            if any(not quantity(locks.get(cutoff - i * DAY)) for i in range(case['day'] - 1)):
+                case = dict(case, skip='平销开始以来已结束日交车锁单缺失')
+        if case.get('skip'):
             rows.extend(score(case, truth, []))
         elif (saved := cache_path(cache, case)).is_file():
             rows.extend(score(case, truth, json.loads(saved.read_text(encoding='utf-8'))))
@@ -147,10 +152,22 @@ def main():
     summary = forecast_summary_path()
     with open_workbook(forecast_database_path(), source_path=summary) as workbook:
         edition, signature = Edition(workbook), workbook.signature
-    cases = list(checkpoints(edition, days, args.stage or ('small', 'launch', 'steady'), args.model))
+    edition.signature = signature
+    cases = list(checkpoints(edition, days, args.stage or ('small', 'launch', 'steady'), args.model, include_open=True))
     if not cases:
         parser.error('指定条件未找到可回测的历史活动')
-    rows = evaluate(edition, summary, cases, args.workers)
+    params = study.version()
+    raw = evaluate(edition, summary, cases, args.workers)
+    # Reject an edition change between loading, browser evaluation and publication.
+    with open_workbook(forecast_database_path(), source_path=summary, signature=signature):
+        pass
+    if params != study.version():
+        raise RuntimeError('回放期间算法或参数版本已变化，请重新运行')
+    from selection import enrich
+    rows = enrich(edition, raw)
+    for row in rows:
+        row.update(batch=signature, params=params, source='现有汇总回算')
+    study.remember(rows, signature, params)
     destination.mkdir(parents=True, exist_ok=True)
     batches = destination / '批次'
     batches.mkdir(exist_ok=True)
@@ -161,7 +178,7 @@ def main():
         stage.rename(batches / name)
     # A single rename exposes the matching HTML and both immutable CSVs together.
     index = (batches / name / '回测报告.html').read_text(encoding='utf-8')
-    for filename in ('回测明细.csv', '分时点汇总.csv'):
+    for filename in ('回测明细.csv', '分时点汇总.csv', '方法对比.csv'):
         index = index.replace(f'href="{filename}"', f'href="批次/{name}/{filename}"')
     with tempfile.NamedTemporaryFile(dir=destination, mode='w', encoding='utf-8', delete=False) as handle:
         handle.write(index)

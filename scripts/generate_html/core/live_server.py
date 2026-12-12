@@ -306,6 +306,11 @@ class LiveMonitor:
             day = date.fromisoformat(current.day).isoformat()
             self.slices_dir.mkdir(parents=True, exist_ok=True)
             _write_text_atomic(self.slices_dir / (day + ".html"), content.decode("utf-8"))
+            if getattr(self, "keep_inputs", None):
+                try:
+                    self.keep_inputs(day, content)
+                except (OSError, RuntimeError, ValueError):
+                    LOGGER.exception("留存回测输入失败，保留原动态发布结果")
         if self.output_file is not None:
             _write_text_atomic(self.output_file, content.decode("utf-8"))
             self._save_checkpoint(current, content, published_at)
@@ -454,6 +459,25 @@ class ForecastHandler(BaseHTTPRequestHandler):
                        status=200 if path == "/healthz" or healthy else 503, head=head)
         elif path == "/api/imports" and self.server.imports:
             self._import_api(head)
+        elif (path == "/api/research" or
+              (path in ("/", "/" + FORECAST_PAGE_NAME) and
+               parse_qs(urlsplit(self.path).query).get("sandbox") == ["1"] and
+               "study" in parse_qs(urlsplit(self.path).query))):
+            reader = getattr(self.server, "research", None)
+            if not reader:
+                self.send_error(404)
+                return
+            query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
+            try:
+                content, mime = reader(query, path == "/api/research")
+            except (ValueError, KeyError, IndexError, OverflowError):
+                self.send_error(400, "Invalid forecast checkpoint")
+                return
+            except (OSError, RuntimeError):
+                LOGGER.exception("历史回放批次不可用")
+                self.send_error(503, "Forecast edition unavailable")
+                return
+            self._send(content, mime + "; charset=utf-8", head=head)
         elif path == "/api/slices" and self.server.monitor.slices_dir is not None:
             folder = self.server.monitor.slices_dir
             days = sorted((p.stem for p in folder.glob("????-??-??.html")

@@ -8,18 +8,21 @@ async function readLaunch(root, {hasSmall}) {
     .map(control => control.value).filter(Boolean).join(' / ');
   for (const [key, method] of Object.entries(scenarioNames)) {
     const scenario = root._forecastComparison.scenarios[key];
+    const predictedParts = Object.fromEntries(Object.entries(fields).map(([metric, field]) => [
+      metric, (hasSmall || field !== 'small') && scenario.available && !scenario.bridgeError
+        && Number.isFinite(scenario[field]) ? scenario[field] : null,
+    ]));
     const reason = scenario.bridgeError || root.querySelector('[data-forecast-method-status="' + key + '"]')?.textContent?.trim();
     for (const [metric, field] of Object.entries(fields)) {
       const applicable = hasSmall || field !== 'small';
-      const prediction = applicable && scenario.available && !scenario.bridgeError && Number.isFinite(scenario[field])
-        ? scenario[field] : null;
+      const prediction = predictedParts[metric];
       let missing = '';
       if (prediction === null) {
         if (!applicable) missing = '无小订阶段，小转大不适用';
         else if (!scenario.available || scenario.bridgeError) missing = reason || method + '未取得有效预测输入';
         else missing = method + '未返回有效的分项数量';
       }
-      results.push({method, metric, prediction, reason: missing});
+      results.push({method, metric, prediction, predictedParts, reason: missing});
     }
   }
   const base = root._forecastComparison.scenarios.parameter;

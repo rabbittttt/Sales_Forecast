@@ -126,6 +126,17 @@ def main() -> int:
             return 1
         LOGGER.exception("无法启动服务，请检查地址或端口 %s", args.port)
         return 1
+    backtest = ROOT.parent / "backtest"
+    if (backtest / "sandbox.py").is_file():
+        sys.path.insert(0, str(backtest))
+        from sandbox import Research
+        server.research = Research(monitor)
+        from records import preserve
+        def keep_inputs(day, content):
+            from core.summary_sqlite import open_workbook
+            with open_workbook(forecast_database_path(), source_path=forecast_summary_path()) as book:
+                preserve(monitor.slices_dir, day, content, book.signature, page_version)
+        monitor.keep_inputs = keep_inputs
     with server, pin_version(live_dir):
         LOGGER.info("订单输入=%s；参考整理表目录=%s；车型资料目录=%s", input_dir,
                     forecast_reference_directory(PROJECT_ROOT), model_information_directory(PROJECT_ROOT))

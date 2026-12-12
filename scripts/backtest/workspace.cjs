@@ -7,7 +7,50 @@ const templates = path.join(__dirname, '../generate_html/templates');
 const read = name => fs.readFileSync(path.join(templates, name), 'utf8');
 const bundle = read('dashboard.js').replace(/^\/\* @include ([\w-]+\.js) \*\/\r?$/gm,
   (_, name) => read(name));
-const scripts = [read('forecast-import.js'), read('forecast-math.js'), bundle].join('\n');
+// Observe exact inputs before the UI rounds percentages for display. This hook
+// is loaded only by the isolated replay document. It never changes arguments,
+// return values or the published dashboard.
+function observeInputs() {
+  window.replayInputs = {};
+  for (const name of ['launchProgressTerminal', 'launchParameterTerminal']) {
+    const evaluate = window.ForecastMath[name];
+    window.ForecastMath[name] = input => {
+      window.replayInputs[name] = {...input};
+      return evaluate(input);
+    };
+  }
+}
+const scripts = [read('forecast-import.js'), read('forecast-math.js'), '(' + observeInputs + ')();', bundle].join('\n');
+
+function readSignals(root, stage) {
+  const refs = {};
+  const cards = stage === 'launch' ? '[data-forecast-task]' : '[data-lifecycle-reference^="' + stage + '-"]';
+  for (const card of root.querySelectorAll(cards)) {
+    const task = card.dataset.forecastTask || card.dataset.lifecycleReference;
+    const weights = [...card.querySelectorAll('[data-forecast-ref-weight],[data-lifecycle-weight]')];
+    const selected = [...card.querySelectorAll('[data-forecast-ref],[data-lifecycle-ref]')];
+    refs[task] = selected.flatMap((control, index) => {
+      const option = control.selectedOptions[0];
+      if (!control.value || option?.disabled) return [];
+      return [{model: option?.dataset.model || control.value, weight: weights[index]?.valueAsNumber ?? null}];
+    });
+  }
+  if (stage !== 'launch') return {refs};
+  const {launchProgressTerminal: p, launchParameterTerminal: q} = window.replayInputs;
+  if (!p || !q) throw new Error('未能读取首销公式输入');
+  const valid = p.historyComplete && !p.rawDataError && p.effectiveDays > 0;
+  return {
+    refs, smallTotal: q.hasSmall ? q.small : null,
+    observedParts: {
+      gross: valid ? p.actualGross : null,
+      small_to_big: valid && p.componentsReady && p.hasSmall ? p.actualSmall : null,
+      direct: valid && p.componentsReady ? p.actualDirect : null,
+    },
+    progress: {small_to_big: p.hasSmall ? p.smallCompletion : null, direct: p.directCompletion},
+    conversion: q.hasSmall ? q.baseConversion : null,
+    direct_share: q.hasSmall ? q.baseShare : null,
+  };
+}
 const shell = read('dashboard.html').replace('<script>__DASHBOARD_JS__</script>', '<script src="/app.js"></script>')
   .replace('__DASHBOARD_CSS__', '').replaceAll('__DASHBOARD_TITLE__', '销量预测回测')
   .replaceAll(/__(?:FAVICON|BRAND_LOGO)__/g, 'data:,');
@@ -37,7 +80,12 @@ function replayPage({data, target, checkpoint}) {
   };
   // Always select the campaign through linkedForecastData(). The generic landing
   // target's terminal fallback fields are not information about this historical subject.
-  const workspace = {kind: 'forecast_workspace', title: '销量预测', data: {...data, target: {}}};
+  // Keep this campaign's own observations for its D1 calculation. Other
+  // ongoing reservations cannot supply a settled comparison curve.
+  const small_order_history = (data.small_order_history || []).filter(item =>
+    (item.model === target.name || item.generation === target.name) ||
+    (item.small_end_date && item.small_end_date < checkpoint.asOf && item.total_complete));
+  const workspace = {kind: 'forecast_workspace', title: '销量预测', data: {...data, small_order_history, target: {}}};
   const view = {periods: ['预测'], default_period: '预测', pages: {'预测': {layout: 'workspace', workspace}}};
   const blocks = {'replay|sales_forecast': packed({views: {week: view}})};
   return shell.replace('__DASHBOARD_DATA__', packed(main)).replace('__DASHBOARD_BLOCKS__', JSON.stringify(blocks));
@@ -90,7 +138,10 @@ async function visit(input, reader, args) {
       const root = page.locator('.forecast-workspace.forecast-v2');
       const mounted = await root.evaluate(el => el._forecastComparison?.name);
       if (mounted !== target.name) throw new Error('回测车型选择不一致 ' + mounted + ' / ' + target.name);
-      return root.evaluate(reader, args);
+      // Capture the untouched baseline before sensitivity scenarios edit inputs.
+      const signals = await root.evaluate(readSignals, checkpoint.stage);
+      const result = await root.evaluate(reader, args);
+      return Array.isArray(result) ? result.map(row => ({...signals, ...row})) : {...signals, ...result};
     };
     return await Promise.race([ready(), failed]);
   } finally {

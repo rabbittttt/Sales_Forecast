@@ -1,4 +1,5 @@
 """Publish reproducible error metrics, paired method comparisons, and unscored cases."""
+from pathlib import Path
 from collections import Counter, defaultdict
 import csv
 from html import escape
@@ -37,6 +38,16 @@ def table(head, rows):
 
 
 def publish(out, rows, as_of, signature, days):
+    from selection import summarize
+    import intervals
+    intervals.annotate(rows)
+    temporal = intervals.timing(rows)
+    import attribution
+    from records import archived_rows, assign_ids
+    archived = archived_rows(rows)
+    detail_rows = [*archived, *rows]
+    assign_ids(detail_rows)
+    attribution.annotate(detail_rows)
     rows.sort(key=lambda r: (r['stage'], r['model'], r['cutoff'], r.get('hourEnd') or 0, r['label'], r['method'], r['metric']))
     detail = {'stage':'阶段', 'model':'车型或活动', 'label':'判定时点', 'day':'阶段日序', 'asOf':'计算业务日期', 'cutoff':'观测截止日期',
               'hourEnd':'含截至小时', 'hourBasis':'分时口径', 'method':'预测方法', 'metric':'指标', 'periodStart':'验真开始',
@@ -45,18 +56,26 @@ def publish(out, rows, as_of, signature, days):
               'conversion':'小订转化率', 'path':'生效的平销趋势来源', 'ownWeight':'自身权重', 'weeklyRatio':'周倍率',
               'blind':'盲订标签', 'progressRefs':'小订进度参考', 'hourlyRefs':'小订分时参考', 'conversion_refs':'转化率参考',
               'direct_share_refs':'占比参考', 'references':'平销参考'}
+    detail.update(activity='活动标识', source='回放来源', batch='输入批次', params='参数版本', settled='结算日期',
+                  baseline='基准', basePrediction='基准预测', selected='择优方法', support='历史样本', decision='选择依据',
+                  observed='已知累计', ratio='典型完成率', ratioN='典型样本数', rate='日均锁单', pending='待结算')
+    detail.update(lower='80%下界',upper='80%上界',width='区间宽度',hit='留出命中',historyN='历史活动数',
+                  historyMAE='历史MAE',historyWAPE='历史WAPE',intervalReason='区间状态')
+    detail.update(id='记录ID',stamp='留档时间',steps='替换明细',unexplained='未解释差额',
+                  signals='可见信号',similar='相似记录ID',refs='参考及权重')
     def detail_value(r, key):
         value = r.get(key)
         if key == 'stage': return STAGE[value]
         if key == 'metric': return METRIC[value]
+        if isinstance(value, (dict,list)) and key in ('steps','refs'): return json.dumps(value, ensure_ascii=False)
         if isinstance(value, list): return ' / '.join(str(item) for item in value)
         return value
-    csv_file(out / '回测明细.csv', detail.values(), ([detail_value(r, k) for k in detail] for r in rows))
+    csv_file(out / '回测明细.csv', detail.values(), ([detail_value(r, k) for k in detail] for r in detail_rows))
 
     groups, paired = defaultdict(list), defaultdict(list)
     for r in rows:
         groups[(r['stage'], r['label'], r['method'], r['metric'], '全部')].append(r)
-        if r['stage'] == 'launch':
+        if r['stage'] == 'launch' and r['method'] in {'参数法','进度法'}:
             paired[r['model'], r['label'], r['cutoff'], r['metric']].append(r)
     for rs in paired.values():
         if len(rs) == 2 and all(r['status'] == '可评分' for r in rs):
@@ -77,7 +96,7 @@ def publish(out, rows, as_of, signature, days):
             table_rows.append([r[1], r[2], r[3], *r[6:11], *(f'{v:.1f}%' if v is not None else None for v in r[11:])])
         def order(r):
             seq = ['D1 +1h','D1 +3h','D1 09:59','D1 11:59','D1 收盘','D3 收盘','D7 收盘','D14 收盘','起始日','周一滚动']
-            return (seq.index(r[0]),r[1],list(METRIC.values()).index(r[2]))
+            return (seq.index(r[0]) if r[0] in seq else len(seq),r[1],list(METRIC.values()).index(r[2]))
         sections += [f'<h2>{STAGE[stage]}</h2>', table(['时点','方法','指标','评分车型','评分数','未出数','缺实绩','MAE（单）','WAPE','有向偏差'],sorted(table_rows,key=order))]
     def pick(stage, method, metric):
         return [r for r in rows if r['stage']==stage and r['method']==method and r['metric']==metric and r['status']=='可评分']
@@ -89,7 +108,7 @@ def publish(out, rows, as_of, signature, days):
         sections.append(f'<h2>直接大定占比敏感度</h2><p>在 {len(launch)} 个 D1 收盘可进行双向情景计算的活动中，占比下调和上调 5 个百分点后，总大定相对各自基准的变动中位数分别为 {delta[0]:+.1f}% 和 {delta[1]:+.1f}%。两个场景使用相同的已观测下限。该范围是参数情景。</p>')
     steady_origins = defaultdict(list)
     for row in rows:
-        if row['stage'] == 'steady':
+        if row['stage'] == 'steady' and row['method']=='滚动平销':
             steady_origins[row['model'], row['asOf']].append(row)
     if steady_origins:
         verified, paths, blocked = 0, Counter(), Counter()
@@ -99,7 +118,7 @@ def publish(out, rows, as_of, signature, days):
             verified += 1
             scored = next((r for r in origin_rows if r['status'] == '可评分'), None)
             if scored is not None:
-                paths[scored['path']] += 1
+                paths[scored.get('path')] += 1
                 continue
             reasons = []
             for r in origin_rows:
@@ -121,9 +140,33 @@ def publish(out, rows, as_of, signature, days):
         if not paths['launch_fallback']:
             sections.append('<p>本批次缺少首销趋势回退生效且有对应实绩的预测，无法比较逐周减弱该趋势前后的误差。</p>')
     metadata = json.dumps(signature, ensure_ascii=False, default=str) if not isinstance(signature,str) else signature
-    html = '''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>销量预测回测</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:16px/1.6 "Microsoft YaHei",sans-serif;color:#172d40;margin:2rem auto;padding:0 1.2rem;max-width:1120px}h1,h2{color:#124968}h2{margin-top:2rem}table{border-collapse:collapse;font-size:.86rem;display:block;overflow:auto}th,td{padding:.35rem .6rem;border-bottom:1px solid #dae1e7;white-space:nowrap;text-align:right}th{background:#eaf0f4}td:first-child,th:first-child{text-align:left}a{color:#165879}</style><h1>销量预测历史回测</h1>'''
-    html += f'<p>汇总判定日 {escape(as_of)}。本次完整日序 {escape(days)}。<a href="分时点汇总.csv">全部时点与两法同样本对比</a> · <a href="回测明细.csv">各车型预测、实绩及缺测原因</a></p>'
-    html += '<p>按当时可见的订单重新运行当前正式页面默认配置。收盘只使用该日及更早的实绩，分时只使用截至该小时的数据。开订时刻未维护时，+1h、+3h 从首笔正数所在小时起算。未计入收官回填。活动日程按当前汇总重建，历史补录和人工改参无法还原。平销验真使用同区间完整自然周锁单或完整逐日锁单。不同判定日可能来自同一车型。</p>'
-    html += '<p>MAE 为平均每次差多少单。WAPE 为绝对误差之和除以实际总量。有向偏差为预测减实际之和除以实际总量，正值偏高。分母为零留空。仅对同时有预测和实绩的记录计算。两种首销方法比较请使用汇总中的“两法共同可评分”。</p>'
-    html += ''.join(sections) + f'<details><summary>汇总批次标识</summary><code>{escape(metadata)}</code></details></html>'
+    summary = summarize(rows)
+    steady_pairs = summarize([r for r in rows if r['stage']=='steady' and r['method'] in ('最近完整周','近四周日均')])
+    if summary:
+        csv_file(out / '方法对比.csv', list(summary[0]), ([item.get(k) for k in summary[0]] for item in summary))
+    content = {'archived':archived, 'timing':temporal, 'rows':rows, 'steadyPairs':steady_pairs, 'summary':summary, 'stages':STAGE, 'metrics':METRIC}
+    payload = json.dumps(content, ensure_ascii=False, allow_nan=False, separators=(',', ':')).replace('<', r'\u003c')
+    source = Path(__file__).parent
+    html = f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>历史预测回测</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1"><style>{(source/'report.css').read_text(encoding='utf-8')}</style></head>
+    <body><h1>历史预测回测</h1>
+    <p class="muted">数据判定日 {escape(as_of)}　·　现有汇总回算　·　收盘日序 {escape(days)}　·　平销按锁单验真，不代表交付</p>
+    <nav><button data-panel="methods">方法对比</button><button data-panel="timing">分时与收盘结果</button><button data-panel="cases">逐活动明细</button></nav>
+    <section id="filters">
+      <label>阶段<select id="stage"></select></label><label>目标<select id="metric"></select></label>
+      <label>时点<select id="point"></select></label><label>方法<select id="method"></select></label>
+      <label>逐活动明细<select id="model"></select></label><div id="case-filters" hidden><label>偏差方向<select id="direction"><option value="">全部</option><option>高估</option><option>低估</option><option>准确</option><option value="正常">正常（±10% 内）</option><option>未出数</option><option>待结算</option></select></label>
+      <label>绝对偏差下限（台）<input type="number" id="minimum" min="0" placeholder="不限"></label>
+      <label>对照基准<select id="relative"><option value="">全部</option><option value="-1">误差更小</option><option value="0">相同</option><option value="1">误差更大</option></select></label>
+      <label>记录来源<select id="source"><option value="">全部来源</option><option>当日留档</option><option>现有汇总回算</option></select></label></div>
+    </section><main id="results"></main><dialog id="detail"></dialog>
+    <details><summary>口径与样本</summary>
+    <p>活动日程按当前配置重建，历史补录、人工改参和延期版本不可恢复。开订时刻缺失时，+1h、+3h 从首笔正数所在小时起算。未收官不作为已结算样本。</p>
+    <p>出数覆盖按有实绩的记录计算。共同样本要求各方法同时有数，配对只要求该方法和基准有数。MAE 为平均绝对偏差，WAPE 为绝对偏差总和除以实绩总和，净偏差为预测减实绩之和。实绩总和为零时不报百分比。</p>
+    <p>留档按发布时的默认状态复现，同日发布时刻可能早于收盘。留档单独列入逐活动明细，不混入回算指标。各阶段采用小订预测、进度法、滚动平销为基准。只在更早结算的活动中训练和留出，各至少 3 个活动，两段 WAPE 均下降至少 2 个百分点且过半活动改善才切换。手工参数未参与。</p>
+    <code>{escape(metadata)} · {escape(str(rows[0].get('params','')) if rows else '')}</code></details>
+    <details><summary>原分时点汇总与敏感度</summary>{''.join(sections)}</details>
+    <p><a href="方法对比.csv">方法对比</a>　<a href="分时点汇总.csv">分时点汇总</a>　<a href="回测明细.csv">回测明细</a></p>
+    <script type="application/json" id="study-data">{payload}</script>
+    <script>{(source/'report.js').read_text(encoding='utf-8')}</script></body></html>"""
     (out / '回测报告.html').write_text(html, encoding='utf-8')

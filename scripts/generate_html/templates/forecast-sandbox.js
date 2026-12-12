@@ -60,6 +60,12 @@
       button.type='button';button.textContent='沙盒设置';button.setAttribute('aria-haspopup','dialog');
       button.onclick=openForecastSandbox;
       host.prepend(button);
+      if(document.querySelector('meta[name="forecast-slices"]')){
+        const study=document.createElement('button');
+        study.type='button';study.textContent='方法试算';
+        study.onclick=()=>openResearch(false);
+        host.prepend(study);
+      }
       const scrollBody=document.querySelector('.forecast-scroll-body');
       if(scrollBody&&!scrollBody.querySelector('.forecast-sandbox-banner')){
         const banner=document.createElement('div');
@@ -75,6 +81,18 @@
         scrollBody.prepend(banner);
       }
     }
+  }
+
+  function openResearch(blind){
+    const url=new URL(location.href);
+    url.searchParams.set('study',blind?'blind':'trial');
+    const current=document.querySelector('.forecast-workspace')?._forecastComparison?.name;
+    url.searchParams.set('model',current||state.forecastCampaign||subject()?.name||'');
+    url.searchParams.set('stage',state.forecastStage||'launch');
+    url.searchParams.set('owner',sandboxWeightKey());
+    if(sandboxSlice)url.searchParams.set('day',sandboxSlice);
+    url.searchParams.delete('slice');url.searchParams.delete('replay');
+    location.assign(url.href);
   }
 
   function openForecastSandbox() {

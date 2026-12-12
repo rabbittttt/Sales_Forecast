@@ -59,7 +59,7 @@ async function run({data, target, checkpoint}) {
       path: prediction === null ? null : snapshot.path,
       reason: prediction === null ? snapshot.reason : '',
       ownWeight: snapshot.ownWeight, weeklyRatio: snapshot.weeklyRatio,
-      references: snapshot.references,
+      references: snapshot.references, refs: snapshot.refs,
     };
   });
 }

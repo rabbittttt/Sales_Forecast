@@ -62,7 +62,7 @@ test('100% is excluded and an observed zero remains a scoreable prediction', asy
   assert.equal(gross.gross_plus_5pp, null);
   assert.equal(gross.gross_minus_5pp, 1000);
   assert.deepEqual(applied, [.9]);
-  assert.deepEqual(rows[0], {method: '进度法', metric: 'small_to_big', prediction: 0, reason: ''});
+  assert.deepEqual(rows[0], {method: '进度法', metric: 'small_to_big', prediction: 0, predictedParts: {small_to_big: 0, direct: 7, gross: 7}, reason: ''});
 });
 
 test('no reservation stage has no conversion forecast or share stress', async () => {

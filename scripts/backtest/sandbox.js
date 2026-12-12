@@ -1,0 +1,304 @@
+'use strict';
+(() => {
+  const $=id=>document.getElementById(id);
+  const query=new URL(location.href).searchParams;
+  const name={small:'小订',launch:'首销',steady:'平销',small_orders:'总小订',gross:'总大定',small_to_big:'小转大',direct:'直接大定',W1:'第 1 周锁单',W2:'第 2 周锁单',W3:'第 3 周锁单',W4:'第 4 周锁单','4W':'四周锁单'};
+  const num=n=>Number.isFinite(n)?n.toLocaleString('zh-CN',{maximumFractionDigits:1}):'—';
+  const signed=n=>Number.isFinite(n)?(n>0?'+':'')+num(n):'—';
+  const table=(headers,rows)=>{
+    const scroll=document.createElement('div'),node=document.createElement('table');
+    scroll.className='scroll';scroll.append(node);
+    for(const [i,row] of [headers,...rows].entries()){
+      const tr=node.insertRow();
+      for(const x of row){const cell=document.createElement(i?'td':'th');cell.textContent=x??'—';tr.append(cell)}
+    }
+    return scroll;
+  };
+  const main=document.querySelector('main');
+  const exit=new URL(location.href);
+  for(const key of ['study','model','stage','day','owner'])exit.searchParams.delete(key);
+  $('exit').href=exit.href;
+  let catalog,current,metric,trial,root,serial=0;
+  function choices(id,values,value,formatter=v=>name[v]||v){
+    const target=$(id);
+    target.replaceChildren(...[...new Set(values)].map(v=>new Option(formatter(v),v)));
+    if(values.includes(value))target.value=value;
+    return target.value;
+  }
+  function endpoint(action,params={}){
+    const url=new URL('api/research',location.href);
+    url.search=new URLSearchParams({action,edition:catalog?.edition||'',key:current?.key||'',metric:metric||'',...params});
+    return url.href;
+  }
+  async function get(action,params){
+    const response=await fetch(endpoint(action,params),{cache:'no-store'});
+    if(!response.ok)throw Error('批次或截点不可用，请刷新后重试');
+    return response.json();
+  }
+  function fail(e){$('error').textContent=e.message||'当前截点不可用'}
+  const reuse=document.createElement('button');
+  reuse.textContent='沿用沙盒权重';
+  $('calculate').after(reuse);
+  function savedWeights(){
+    const k=query.get('owner')||'';
+    if(!k.startsWith('forecast-sandbox-weights:'+location.pathname+':')||current.model!==query.get('model'))return '';
+    try{return localStorage.getItem(k)||''}catch{return ''}
+  }
+  reuse.onclick=async()=>{
+    const token=serial;
+    reuse.disabled=true;
+    try{
+      const frame=await mounts(endpoint('frame',{subject:'replay',forecastStage:current.stage,forecastCampaign:current.model,sandbox:1}),token,savedWeights());
+      if(token!==serial||locked||!frame)return;
+      root=frame;
+      const values=read(root);
+      const n=$('method').value==='参数法'?values.second:values.primary;
+      tune();$('amount').value=Number.isFinite(n)?Math.round(n):'';
+      $('error').textContent=Number.isFinite(n)?'本次试算 · 沙盒权重':'沙盒权重下未出数';
+    }catch(e){fail(e)}finally{if(token===serial&&!locked)reuse.disabled=false}
+  };
+  const blind=query.get('study')==='blind';
+  const switchLink=document.createElement('a');
+  switchLink.textContent=blind?'方法试算':'历史盲测';
+  $('exit').before(switchLink);
+  const ledgerKey='forecast-blind-v1:'+location.pathname;
+  let rounds=[],locked=null,done=false;
+  function updateLink(){
+    const u=new URL(location.href);
+    Object.entries({study:blind?'trial':'blind',model:current.model,stage:current.stage,day:current.cutoff})
+      .forEach(([k,v])=>u.searchParams.set(k,v));
+    switchLink.href=u.href;
+  }
+  function attemptKey(c){
+    return ledgerKey+':'+JSON.stringify([catalog.source,c.activity,c.cutoff,c.label,metric]);
+  }
+  function resetRound(){
+    locked=null;done=false;
+    $('title').textContent=blind?'历史盲测':'方法试算';
+    for(const el of document.querySelectorAll('#actions button'))el.remove();
+    $('amount').disabled=$('method').disabled=false;
+    if(!blind)return;
+    const button=(text,id,run)=>{
+      const b=document.createElement('button');
+      b.id=id;b.textContent=text;b.onclick=()=>Promise.resolve().then(run).catch(fail);
+      $('actions').append(b);return b;
+    };
+    const lock=button('锁定报数','lock',commit);
+    lock.className='main';
+    const next=button('下一时点','next',advance);
+    const show=button('统一揭晓','reveal',reveal);
+    const again=button('再次盲测','repeat',()=>{rounds=[];return start()});
+    const past=button('已锁定记录','past',history);
+    next.disabled=show.disabled=again.disabled=true;
+    const key=attemptKey(current);
+    function saved(){return JSON.parse(localStorage.getItem(key)||'[]')}
+    function history(){
+      const rows=saved();
+      $('outcome').replaceChildren(table(['尝试','来源','截止日','试算方法','锁定（台）'],rows.map(r=>[r.when,r.source,r.cutoff,r.method,num(r.amount)])));
+    }
+    function commit(){
+      if(locked||!$('amount').reportValidity())return;
+      const record={key:current.key,source:'用户本次试算',edition:catalog.edition,
+        activity:current.activity,model:current.model,stage:current.stage,metric,label:current.label,cutoff:current.cutoff,
+        periodStart:current.periodStart,periodEnd:current.periodEnd,amount:$('amount').valueAsNumber,method:$('method').value,when:new Date().toISOString(),
+        params:Object.fromEntries([...$('tuning').querySelectorAll('input')].map(i=>[i.id,i.value])),
+        methods:trial.rows.map(r=>({method:r.method,prediction:r.prediction})),observed:trial.observed};
+      try{localStorage.setItem(key,JSON.stringify([...saved(),record]))}
+      catch{$('error').textContent='浏览器存储不可用，本轮仅保存在本页'}
+      locked=record;rounds.push(record);reuse.disabled=true;
+      for(const el of document.querySelectorAll('#amount,#method,#calculate,#tuning input,#lock'))el.disabled=true;
+      next.disabled=$('day').selectedIndex+1>=$('day').options.length;
+      show.disabled=again.disabled=false;
+      $('outcome').textContent=rounds.map(r=>r.label+'　'+num(r.amount)+' 台').join('　·　');
+    }
+    function advance(){
+      if(!locked||done||next.disabled)return;
+      $('day').selectedIndex++;select('day');
+    }
+    async function reveal(){
+      if(!locked||done)return;
+      const token=serial;
+      show.disabled=next.disabled=true;
+      const comparison=[];
+      for(const r of rounds.slice()){
+        const answer=await get('reveal',{key:r.key,metric:r.metric,locked:r.amount});
+        if(token!==serial)return;
+        const actual=answer.actual,entry=(source,m,n)=>{
+          const error=Number.isFinite(n)&&Number.isFinite(actual)?n-actual:null;
+          comparison.push([r.label,source,m,num(n),num(actual),error==null?answer.reason||'未出数':
+            (error===0?'准确':(error>0?'高估 ':'低估 ')+num(Math.abs(error))),num(Math.abs(error??NaN))]);
+        };
+        entry(r.source,r.method,r.amount);
+        for(const m of r.methods)entry('现有汇总回算',m.method,m.prediction);
+        if(answer.hasArchive&&Number.isFinite(actual)){
+          try{
+            const doc=await mounts(endpoint('archive',{key:r.key,metric:r.metric,locked:r.amount,
+              subject:current.primary,forecastCampaign:r.model,forecastStage:r.stage,sandbox:'1'}),token);
+            if(token!==serial)return;
+            if(doc?._forecastComparison?.name!==r.model)throw Error();
+            const values=read(doc,r);
+            const source='当日留档重放 · 发布时默认值';
+            entry(source,r.methods[0].method,values.primary);
+            if(r.stage==='launch')entry(source,'参数法',values.second);
+          }catch{entry('当日留档 · 无可还原结果','—',null)}
+        }
+      }
+      if(token!==serial)return;
+      done=true;
+      $('outcome').replaceChildren(table(['时点','来源','方法','报数（台）','实绩（台）','偏差方向','绝对误差（台）'],comparison));
+    }
+  }
+  function select(changed){
+    const initial=!changed;
+    let rows=catalog.cases;
+    const wanted=initial?query.get('model'):$('model').value;
+    const group=choices('primary',rows.map(c=>c.primary),initial?rows.find(c=>c.model===wanted)?.primary:$('primary').value);
+    rows=rows.filter(c=>c.primary===group);
+    const stage=choices('stage',rows.map(c=>c.stage),initial?query.get('stage')||'launch':$('stage').value);
+    rows=rows.filter(c=>c.stage===stage);
+    const model=choices('model',rows.map(c=>c.model),wanted);
+    rows=rows.filter(c=>c.model===model).sort((a,b)=>a.cutoff.localeCompare(b.cutoff)||(a.hourEnd??24)-(b.hourEnd??24));
+    metric=choices('metric',catalog.targets[stage],$('metric').value);
+    const day=initial?query.get('day'):current?.cutoff;
+    const prefer=rows.find(c=>c.cutoff===day&&c.hourEnd==null)||rows.find(c=>c.day===3&&c.hourEnd==null)||rows[0];
+    const key=choices('day',rows.map(c=>c.key),['metric','day'].includes(changed)?$('day').value:prefer.key,
+      k=>{const c=rows.find(v=>v.key===k);return c.cutoff+' · '+c.label});
+    const previous=current;
+    current=rows.find(c=>c.key===key);
+    if(current.periods)[current.periodStart,current.periodEnd]=current.periods[metric];
+    if(previous&&(previous.activity!==current.activity||changed==='metric'||done||
+        (changed==='day'&&$('day').selectedIndex<=rows.indexOf(previous))))rounds=[];
+    updateLink();
+    start().catch(fail);
+  }
+  function mounts(url,token,customWeights){
+    return new Promise((resolve,reject)=>{
+      const iframe=document.createElement('iframe');
+      iframe.id='engine';iframe.hidden=true;iframe.title='隔离计算';
+      $('engine').replaceWith(iframe);
+      const expires=Date.now()+30000;
+      iframe.onload=()=>{
+        const check=()=>{
+          if(token!==serial)return resolve(null);
+          const doc=iframe.contentDocument;
+          const node=doc?.querySelector('.forecast-workspace');
+          if(doc?.body.hasAttribute('data-empty')||node?._forecastComparison)return resolve(node);
+          if(Date.now()>expires)return reject(Error('历史工作区未就绪'));
+          setTimeout(check,60);
+        };
+        check();
+      };
+      if(customWeights)iframe.dataset.weights=customWeights;
+      iframe.src=url;
+    });
+  }
+  function read(node,checkpoint=current){
+    if(!node)return {};
+    if(current.stage==='small'){
+      const v=node._smallForecastResult;
+      return {primary:v&&!v.error&&v.stage!=='ended'?v.total:null};
+    }
+    if(current.stage==='launch'){
+      const scenarios=node._forecastComparison.scenarios;
+      const field=({small_to_big:'small',direct:'direct',gross:'gross'})[metric];
+      const take=v=>v?.available&&!v.bridgeError&&Number.isFinite(v[field])?v[field]:null;
+      return {primary:take(scenarios.progress),second:take(scenarios.parameter)};
+    }
+    const rows=node.querySelector('[data-steady-workspace]')?._steadyDaily||[];
+    const map=new Map();
+    for(const r of rows)map.set(r.date,map.has(r.date)?null:r.lock);
+    let total=0;
+    for(let t=Date.parse(checkpoint.periodStart);t<=Date.parse(checkpoint.periodEnd);t+=86400000){
+      const n=map.get(new Date(t).toISOString().slice(0,10));
+      if(!Number.isFinite(n)||n<0)return {};
+      total+=n;
+    }
+    return {primary:checkpoint.periodStart?total:null};
+  }
+  function refs(node){
+    if(!node)return [];
+    const selector=current.stage==='launch'?'[data-forecast-task="small_progress"],[data-forecast-task="direct_progress"],[data-forecast-task="conversion"],[data-forecast-task="direct_share"]':
+      current.stage==='small'?'[data-lifecycle-reference="small-progress"],[data-lifecycle-reference="small-hourly"]':'[data-lifecycle-reference="steady-weekly"]';
+    const list=[];
+    for(const card of node.querySelectorAll(selector)){
+      const w=card.querySelectorAll('[data-forecast-ref-weight],[data-lifecycle-weight]');
+      [...card.querySelectorAll('[data-forecast-ref],[data-lifecycle-ref]')].forEach((v,i)=>{
+        const opt=v.selectedOptions[0];
+        if(v.value&&opt&&!opt.disabled&&w[i]?.valueAsNumber>0)list.push((opt.dataset.model||opt.textContent)+' '+w[i].value+'%');
+      });
+    }
+    return [...new Set(list)];
+  }
+  async function start(){
+    const token=++serial;
+    $('error').textContent='正在计算…';main.hidden=true;
+    $('amount').value='';$('outcome').replaceChildren();
+    const mounted=await mounts(endpoint('frame',{subject:'replay',forecastStage:current.stage,forecastCampaign:current.model}),token);
+    if(token!==serial)return;
+    root=mounted;
+    if(root&&root._forecastComparison.name!==current.model)throw Error('活动与回放工作区不匹配');
+    const estimates=read(root);
+    const snapshot=await get('trial',{primary:estimates.primary??'',second:estimates.second??''});
+    if(token!==serial)return;
+    trial=snapshot;
+    $('source').textContent=(current.hasArchive?'当日有留档，发布时点可能早于收盘 · ':'当前截点无留档 · ')+'现有汇总按截止日重算 · 当时的配置版本、补录及历史手调值不可恢复';
+    const amount=document.createElement('b');amount.className='amount';amount.textContent=num(trial.observed)+' 台';
+    $('observed').replaceChildren(current.stage==='steady'?'已知累计锁单':'已知累计',amount);
+    $('refs').textContent='有效参考　'+(refs(root).join('　')||'暂无有效参考');
+    const a=trial.rows.find(r=>r.method===trial.baseline)?.prediction;
+    const b=trial.rows.find(r=>r.method===trial.selected)?.prediction;
+    const suggestion=document.createElement('p');
+    suggestion.textContent='建议沿用 '+trial.selected+'　较基准 '+signed([a,b].every(Number.isFinite)?b-a:null)+' 台　·　历史样本 '+trial.support+'　·　'+trial.decision;
+    if(trial.selected!==trial.baseline)suggestion.textContent=suggestion.textContent.replace('沿用','切换至');
+    if(!Number.isFinite(b))suggestion.textContent='暂无推荐 · 基准未出数　'+trial.decision;
+    $('alternatives').replaceChildren(table(['方法','预测（台）','较基准（台）','可见依据'],trial.rows.map(r=>[
+      r.method,num(r.prediction),signed([a,r.prediction].every(Number.isFinite)?r.prediction-a:null),
+      r.ratio!=null?'历史进度 '+num(r.ratio*100)+'% · '+r.ratioN+' 个活动':r.rate!=null?'日均 '+num(r.rate):r.prediction==null?'有效输入不足':'原方法'
+    ])),suggestion);
+    choices('method',trial.rows.map(r=>r.method),trial.selected);
+    resetRound();tune();
+    $('error').textContent='';main.hidden=false;
+  }
+  function input(label,id,value,max){
+    const wrap=document.createElement('label'),el=document.createElement('input');
+    el.type='number';el.id=id;el.step='any';el.min='0';el.max=max;
+    el.value=String(value);el.required=true;
+    wrap.append(label,el);$('tuning').append(wrap);
+  }
+  const sourceControl=key=>root?.querySelector('[data-forecast-input="'+key+'"]');
+  function tune(){
+    const row=trial.rows.find(r=>r.method===$('method').value);
+    $('tuning').replaceChildren();
+    $('amount').value=row.prediction==null?'':Math.round(row.prediction);
+    if(row.method==='参数法'&&row.prediction!=null&&sourceControl('conversion')){
+      input('小订转化率（%）','conversion',sourceControl('conversion').value,100);
+      input('直接大定占比（%）','direct',sourceControl('direct').value,99.99999);
+    }else if(row.ratio>0)input('累计进度（%）','progress',row.ratio*100,100);
+    else input('相对调整（%）','multiplier',100,1000);
+    reuse.hidden=!savedWeights()||![trial.baseline,'参数法'].includes(row.method);
+    reuse.disabled=false;
+    $('calculate').disabled=row.prediction==null;
+  }
+  $('method').onchange=tune;
+  $('calculate').onclick=async()=>{
+    for(const el of $('tuning').querySelectorAll('input'))if(!el.reportValidity())return;
+    const token=serial,method=$('method').value;
+    const row=trial.rows.find(r=>r.method===method);
+    let n;
+    if($('conversion')){
+      const before=root._forecastComparison;
+      for(const k of ['conversion','direct']){
+        const item=sourceControl(k);
+        item.value=$(k).value;item.dispatchEvent(new item.ownerDocument.defaultView.Event('input',{bubbles:true}));
+      }
+      for(let i=0;i<60&&root._forecastComparison===before;i++)await new Promise(resolve=>setTimeout(resolve,50));
+      if(token!==serial||method!==$('method').value)return;
+      n=root._forecastComparison!==before?read(root).second:null;
+    }else if($('progress'))n=trial.observed*100/$('progress').valueAsNumber;
+    else n=row.prediction*$('multiplier').valueAsNumber/100;
+    $('amount').value=Number.isFinite(n)?Math.round(n):'';
+    $('error').textContent=Number.isFinite(n)?'':'当前参数无法出数';
+  };
+  for(const control of document.querySelectorAll('#filters select'))control.onchange=()=>select(control.id);
+  get('catalog').then(value=>{catalog=value;if(!value.cases.length)throw Error('当前无可用历史截点');select()}).catch(fail);
+})();
