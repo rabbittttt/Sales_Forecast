@@ -43,8 +43,18 @@ const {scoreSummary:score,scoredForTask,rankedForTask}=new Function(
 for (const date of ['2026-11-09', '2026-11-12']) {
   asOf=date;
   const beforeShare=score(reference,'direct_share',target);
-  assert.equal(Math.round(beforeShare.configuredWeight*100),48);
-  assert.equal(Math.round(beforeShare.effectiveWeight*100),42);
+  // Pre-launch: exclude the unobserved slope, unavailable price and post-launch metrics.
+  assert.equal(Math.round(beforeShare.configuredWeight*100),52);
+  assert.equal(Math.round(beforeShare.effectiveWeight*100),48);
+  assert(!beforeShare.parts.some(part=>part.key==='price'));
+  const pricedTarget={...target,price_yuan:400000};
+  const near=score({...reference,model:'智界 RX 2026款',price_yuan:380000},'direct_share',pricedTarget);
+  const other=score({...reference,model:'智界 R7 2026款',price_yuan:380000},'direct_share',pricedTarget);
+  const far=score({...reference,model:'智界 R7 2026款',price_yuan:220000},'direct_share',pricedTarget);
+  assert(near.score>other.score && other.score>far.score);
+  assert.equal(near.parts.find(part=>part.key==='price').value,.95);
+  assert.equal(near.parts.find(part=>part.key==='series').value,1);
+  assert.equal(Math.round(near.configuredWeight*100),65);
   assert(beforeShare.parts.some(part=>part.key==='size'&&part.label.includes('小订预测')));
   assert.deepEqual(rankedForTask('direct_share',target).map(row=>row.item.model),[reference.model]);
   for(const task of ['small_progress','direct_progress']){
@@ -60,7 +70,7 @@ assert(conversion.parts.some(part=>part.key==='size'&&part.label.includes('小�
 assert(rankedForTask('conversion',{...target,small:NaN,smallEstimated:false}).length>0);
 
 asOf='2026-11-13';
-assert.equal(Math.round(score(reference,'direct_share',target).configuredWeight*100),48);
+assert.equal(Math.round(score(reference,'direct_share',target).configuredWeight*100),52);
 assert(rankedForTask('direct_share',{...target,small:NaN}).length>0);
 assert(rankedForTask('small_progress',target).some(row=>row.item===reference));
 asOf='2026-11-14';
@@ -78,7 +88,8 @@ console.log('PASS: stage-aware launch ranking, predicted-small scoring, brand cl
 
 // Size affects ranking but absence during an unfinished small-order phase does not veto references.
 assert(score(reference,'direct_share',target).score>score({...reference,small:180000},'direct_share',target).score);
-assert.equal(score(reference,'direct_share',target).parts.find(p=>p.key==='size').weight,.16);
+const sizeWeight=score(reference,'direct_share',target).parts.find(p=>p.key==='size').weight;
+assert(Math.abs(sizeWeight - .16 * .4 / .6) < 1e-10); // D1 has no daily slope yet.
 assert(!score(reference,'direct_share',target).parts.some(p=>p.key==='final'));
 assert(!score(reference,'direct_share',{...target,tier:'未知',node:'—'}).parts.some(p=>['tier','node'].includes(p.key)));
 for(const rate of [0,.5,1,null,'',-1,1.2])assert(!ForecastMath.steadyReferenceScore({lock_rate:rate},{},{lock_rate:rate}).parts.some(p=>p.key==='lock'));

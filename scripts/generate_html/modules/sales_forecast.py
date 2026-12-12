@@ -19,6 +19,7 @@ from core.forecast_headers import launch_end_value
 from core.campaign_source import campaign_sheet_names, daily_date_header, is_edition, preferred_source, source_available
 from core.data_paths import forecast_summary_path, forecast_reference_directory, model_information_directory
 from core.model_identity import model_key, model_alias_keys, aggregate_generation_name, usable_attribute, stage_records, stage_name, parent_generation, stage_label, resolve_stage_identity, generation_records, has_reservation, FORECAST_SOURCE_PATH
+from core.model_identity import LAUNCH_PRICE, PRESALE_PRICE, vehicle_prices
 from core.excel import cell_source_text, join_source_texts, covered_date_source_text, _source_date_ranges, display_period, grain_from_sheet, is_aggregate_generation, parse_metric_sheet, sheet_subject, subject_type, compact_diagnostic_ranges
 from core.models import Dashboard, SourceRef, Subject
 from core.forecast_summary import ACTIVE_SUMMARY, CANCEL_RATE, CANCEL_TOTAL, SUMMARY_NAME, D12_SHEET, LEGACY_D12_SHEET, LAUNCH_CANCEL_SHEET, input_path, open_input, summary_scope, table_records
@@ -2668,6 +2669,35 @@ def _profile_hard_errors(target, profile, today=None) -> list[str]:
 
 
 
+def _attach_reference_attributes(targets, references, master, today, replay):
+    """Use one price snapshot per campaign across the three reference selectors."""
+    prices = {}
+    children = {}
+    for item in [*targets, *references]:
+        name = item.get("name") or item.get("model")
+        attrs = _master_record(master, name, item.get("generation")) or {}
+        primary = attrs.get("primary_generation") or item.get("primary_generation") or item.get("generation") or name
+        item["primary_generation"] = primary
+        key = _model_key(name)
+        if name in children:
+            family = children[name]
+            prices[key] = min(family) if all(family) else None
+        elif key not in prices:
+            maintained = vehicle_prices(attrs)
+            if replay:
+                # At midnight just before launch, the published price is still unknown.
+                launch = _as_date(item.get("launch_date") or attrs.get("首销开始") or attrs.get("开始大定日期"))
+                small = _as_date(item.get("small_start_date") or attrs.get("小订开始") or attrs.get("小订开始日期"))
+                if not launch or launch >= today:
+                    maintained.pop(LAUNCH_PRICE, None)
+                if not small or small > today:
+                    maintained.pop(PRESALE_PRICE, None)
+            prices[key] = maintained.get(LAUNCH_PRICE) or maintained.get(PRESALE_PRICE)
+        item["price_yuan"] = prices[key]
+        if item.get("name") and item.get("secondary_generation"):
+            children.setdefault(primary, []).append(item["price_yuan"])
+
+
 def _combined_steady_inputs(targets, profiles, history):
     """One parent flat-sales baseline; campaign observations are never duplicated."""
     grouped = {}
@@ -2899,9 +2929,14 @@ class SalesForecastModule:
         default_option = _default_target_option(targets)
         if default_option is None:
             return None
+        steady_targets, steady_actuals, steady_launch_history = _combined_steady_inputs(targets, profiles, history)
+        references = [*history, *small_history, *steady_history, *steady_targets, *steady_launch_history]
+        _attach_reference_attributes(targets, references, model_master, self.as_of_date or date.today(), self.sandbox_replay)
         default_reference = _history_record(history, default_option["name"])
         target = {
             "name": default_option["name"],
+            "primary_generation": default_option["primary_generation"],
+            "price_yuan": default_option["price_yuan"],
             "history_model": default_option["history_model"],
             "tier": default_option["tier"] or "未维护",
             "energy": default_option["energy"] or "未维护",
@@ -2945,7 +2980,6 @@ class SalesForecastModule:
         workspace_source = SourceRef(
             default_profile["day_source"]["file"], default_profile["day_source"]["sheet"], default_profile.get("selected_source_label", "当前阶段优先数据源")
         ) if default_profile and default_profile.get("day_source") else history_source
-        steady_targets, steady_actuals, steady_launch_history = _combined_steady_inputs(targets, profiles, history)
         data = {
             "steady_targets": steady_targets, "steady_actuals": steady_actuals, "steady_launch_history": steady_launch_history,
             "target": target,

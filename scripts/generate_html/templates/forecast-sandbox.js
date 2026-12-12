@@ -18,14 +18,15 @@
     }
     sandboxGroups.set(group,{defaults,labels});
     let weights = sandboxOverrides[group];
-    if (weights && typeof weights==='object' && 'recentDailySlope' in defaults && !('recentDailySlope' in weights)) {
-      // Keep the relative mix saved before daily slope was added to launch scoring.
-      const priorKeys=Object.keys(defaults).filter(key=>key!=='recentDailySlope');
-      const priorTotal=priorKeys.reduce((sum,key)=>sum+weights[key],0);
-      if (priorTotal>0 && priorKeys.every(key=>Number.isFinite(weights[key]) && weights[key]>=0)) {
-        const slope=defaults.recentDailySlope;
-        weights=Object.fromEntries(priorKeys.map(key=>[key,(1-slope)*weights[key]/priorTotal]));
-        weights.recentDailySlope=slope;
+    if (weights && typeof weights==='object') {
+      // Older drafts predate one or more metrics. Preserve their relative mix.
+      const keys=Object.keys(defaults);
+      const added=keys.filter(key=>!(key in weights));
+      const prior=keys.filter(key=>key in weights);
+      const total=prior.reduce((sum,key)=>sum+weights[key],0);
+      if (added.length && total>0 && added.every(key=>['recentDailySlope','series','price'].includes(key))) {
+        const remaining=1-added.reduce((sum,key)=>sum+defaults[key],0);
+        weights=Object.fromEntries(keys.map(key=>[key,key in weights ? remaining*weights[key]/total : defaults[key]]));
       }
     }
     if (!weights || !Object.keys(defaults).every(k=>Number.isFinite(weights[k]) && weights[k]>=0)) return defaults;

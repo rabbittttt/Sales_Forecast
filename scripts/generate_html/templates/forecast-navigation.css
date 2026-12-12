@@ -1337,6 +1337,20 @@
   font-family:var(--ui-font, "Microsoft YaHei", sans-serif); font-size:13px;
 }
 .forecast-sandbox-dialog::backdrop {background:rgba(15,23,42,.42); backdrop-filter:blur(2px)}
+.forecast-vehicle-prices {
+  display:block; margin:0 0 8px auto; padding:6px 14px; min-height:34px;
+  background:var(--card); border:1px solid var(--control-line); border-radius:8px;
+  color:var(--primary-strong); font:600 13px/1.4 var(--ui-font, sans-serif); cursor:pointer;
+}
+.forecast-vehicle-prices:hover {background:var(--surface-muted); border-color:var(--primary)}
+.forecast-vehicle-prices:focus-visible {outline:2px solid var(--primary); outline-offset:2px}
+.forecast-sandbox-dialog.vehicle-price-dialog {width:min(30rem,94vw)}
+.vehicle-price-list {display:grid; gap:6px; max-height:52dvh; overflow:auto; padding:4px 8px 4px 4px; margin-bottom:12px}
+.vehicle-price-dialog .vehicle-price-list input[type=number] {width:7em; flex-basis:7em}
+.vehicle-price-list label:first-child {font-weight:700; color:var(--primary-strong)}
+@media (pointer:coarse) {
+  .forecast-vehicle-prices, .vehicle-price-dialog :is(input,button) {min-height:44px}
+}
 .forecast-sandbox-dialog :is(header,footer,[data-dates]:not(:empty)) {
   display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;
 }

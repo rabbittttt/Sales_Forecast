@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -78,6 +79,39 @@ def usable_attribute(value: Any, default: str = "未维护") -> str:
 def stage_name(record: dict) -> str:
     """Identity of a reservation/launch campaign; the parent is never its alias."""
     return str(record.get("二级代际名") or record.get("代际名") or record.get("车型") or record.get("历史传播名") or "").strip()
+
+
+LAUNCH_PRICE = "起售价（元）"
+PRESALE_PRICE = "预售起售价（元）"
+
+
+def vehicle_prices(record: dict) -> dict[str, int]:
+    """Normalize maintained whole-vehicle prices. Never infer units from magnitude."""
+    prices = {}
+    for header, raw in record.items():
+        if raw is None or "价" not in str(header):
+            continue
+        label = re.sub(r"[\s()（）/]", "", str(header))
+        column = re.fullmatch(r"(预售起售价|预售价|小订起售价|官方起售价|整车起售价|起售价|官方指导价|厂商指导价|指导价)(万?元|万)?", label)
+        if not column:
+            continue
+        value = re.fullmatch(r"(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\s*(万?元|万)?", str(raw).strip().replace("，", ","))
+        if not value:
+            continue
+        unit = value[3] or column[2]
+        if not unit or (value[3] and column[2] and value[3][0] != column[2][0]):
+            continue
+        amount = Decimal(value[1].replace(",", "") + (value[2] or "")) * (10_000 if unit.startswith("万") else 1)
+        if 0 < amount <= 2**53 - 1 and amount == int(amount):
+            prices[column[1]] = int(amount)
+    result = {}
+    for field, names in ((LAUNCH_PRICE, ("起售价", "官方起售价", "整车起售价", "官方指导价", "厂商指导价", "指导价")),
+                         (PRESALE_PRICE, ("预售起售价", "小订起售价", "预售价"))):
+        for name in names:
+            if name in prices:
+                result[field] = prices[name]
+                break
+    return result
 
 
 def has_reservation(record: dict, *, modern=True) -> bool | None:

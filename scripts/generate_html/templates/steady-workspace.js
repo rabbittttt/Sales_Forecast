@@ -11,6 +11,7 @@
     const targetLaunch=target=>launchHistory.find(item=>sameModel(item.generation||item.model,target.name)||sameModel(item.model,target.name));
     const minimumEvidence=3;
     const steadyScoreRules=[
+      ...window.ForecastMath.vehicleScoreRules,
       {key:'tier',label:'产品档位',rule:'完全一致100%；其他已维护档位50%。'},
       {key:'energy',label:'能源类型',rule:'完全一致100%；不一致55%。'},
       {key:'node',label:'发布类型',rule:'完全一致100%；不一致62%。'},
@@ -54,7 +55,18 @@
     };
     const selects=[...workspace.querySelectorAll('[data-steady-ref]')],weights=[...workspace.querySelectorAll('[data-steady-weight]')];
     const itemKey=item=>item.event_id||item.model;
-    const initializeReferences=()=>{const target=targetState(),rows=ranked().filter(row=>row.eligible);selects.forEach((select,index)=>{[...select.options].forEach(option=>option.disabled=!!option.value&&sameModel(option.dataset.model||option.textContent,target.name));if(!select.value)select.value=rows[index]?itemKey(rows[index].item):''})};
+    const initializeReferences=()=>{
+      const target=targetState(),rows=ranked().filter(row=>row.eligible);
+      selects.forEach((select,index)=>{
+        for (const option of select.options) {
+          option.disabled=!!option.value&&sameModel(option.dataset.model||option.textContent,target.name);
+        }
+        if(!select.value)select.value=rows[index]?itemKey(rows[index].item):'';
+      });
+      if (weights.length === 2) {
+        syncReferenceWeights(root, target, selects[0].closest('.forecast-ref-card'), rows, itemKey);
+      }
+    };
     const refs=()=>selects.map((select,index)=>({item:history.find(candidate=>itemKey(candidate)===select.value),weight:Math.max(Number(weights[index]?.value||0),0)})).filter(row=>row.item&&row.weight>0);
     const weighted=(getter,fallback=NaN)=>window.ForecastMath.weightedObserved(refs().map(row=>({value:getter(row.item),weight:row.weight})),fallback);
     const lockValues=item=>(item?.weeks||[]).map(row=>Number(row.lock)).filter(value=>Number.isFinite(value)&&value>=0);

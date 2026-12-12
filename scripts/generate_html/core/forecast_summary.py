@@ -13,7 +13,7 @@ from openpyxl import load_workbook
 
 from core.campaign_source import is_edition, open_source, preferred_source
 from core.excel import WorkbookItem, WorkbookStore, join_source_texts, source_files_text
-from core.model_identity import has_reservation
+from core.model_identity import LAUNCH_PRICE, PRESALE_PRICE, has_reservation, vehicle_prices
 
 SUMMARY_NAME = "鸿蒙智行销量数据汇总.xlsx"
 GUIDE_SHEET = "说明与来源"
@@ -251,6 +251,10 @@ def public_forecast_tables(book, data, emit, weekly_rows=(), as_of_date=None, ra
         if canonical not in references and legacy in references:
             references[canonical] = references[legacy]
     master = table_records(book, MASTER_SHEET)
+    for row in master:
+        prices = vehicle_prices(row)
+        for field in (LAUNCH_PRICE, PRESALE_PRICE):
+            row[field] = prices.get(field)
     baseline = table_records(book, "预测基准总表")
     aliases = {"传播名": "历史传播名", "代际名": "订单分析代际名", "发布日": "首销开始", "首销截止": "首销结束"}
     for record in baseline:
@@ -281,7 +285,7 @@ def public_forecast_tables(book, data, emit, weekly_rows=(), as_of_date=None, ra
             row = {"历史传播名": target.get("history_model"), "订单分析代际名": target["name"]}
             master.append(row)
         elif any(row.get(k) is not None and iso_day(row[k]) != iso_day(v) for k, v in dates.items()):
-            row = {k: row.get(k) for k in ("订单分析代际名", "品牌", "产品档位", "能源类型", "发布类型", "小订发布时段", "首销发布时段")}
+            row = {k: row.get(k) for k in ("订单分析代际名", "品牌", "产品档位", "能源类型", "发布类型", "小订发布时段", "首销发布时段", LAUNCH_PRICE, PRESALE_PRICE)}
             master.append(row)
         row.update({k: date_cell(v) for k, v in dates.items()})
         if not row.get("历史传播名"):
@@ -302,7 +306,8 @@ def public_forecast_tables(book, data, emit, weekly_rows=(), as_of_date=None, ra
         files = [history_file if filename and filename.endswith(".refreshing.xlsx") else filename for filename in files]
         row["订单来源文件"] = "、".join(dict.fromkeys(
             history_label if f == history_file else f for f in files if f)) or history_label
-    master_headers = ["历史传播名", "订单分析代际名", "原始表简称/别名", "品牌", "产品档位", "能源类型",
+    price_headers = [field for field in (LAUNCH_PRICE, PRESALE_PRICE) if any(r.get(field) for r in master)]
+    master_headers = ["历史传播名", "订单分析代际名", "原始表简称/别名", "品牌", "产品档位", *price_headers, "能源类型",
         "发布类型", "小订发布时段", "首销发布时段", "有小订", "小订开始", "小订结束", "首销开始", "首销结束", "小订天数", "首销天数",
         "总小订", "总小转大", "小订转化率", "总大定", "总直接大定", "直接大定占比",
         CANCEL_TOTAL, CANCEL_RATE, "首销期留存大定", "留存大定率", "首销期锁单", "留存大定到锁单率", "大定到锁单率", "字段完整度", "订单来源文件"]

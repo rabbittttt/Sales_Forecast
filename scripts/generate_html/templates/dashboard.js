@@ -615,7 +615,7 @@
     if(sameForecastModel(option.name,original.name))return {...data,target:{...original,...option,name:option.name,launch_days:option.days??original.launch_days,total_small:Number(option.small??0)}};
     const reference=(data.history||[]).find(item=>sameForecastModel(item.model,option.history_model||option.name));
     return {...data,target:{
-      name:option.name,primary_generation:option.primary_generation||option.name,secondary_generation:option.secondary_generation||"",has_small:option.has_small,blind_order:option.blind_order,history_model:option.history_model||reference?.model||"",
+      name:option.name,price_yuan:option.price_yuan,primary_generation:option.primary_generation||option.name,secondary_generation:option.secondary_generation||"",has_small:option.has_small,blind_order:option.blind_order,history_model:option.history_model||reference?.model||"",
       tier:option.tier||reference?.tier||"未维护",energy:option.energy||reference?.energy||"未维护",
       launch_node:option.node||reference?.node||"未维护",launch_date:option.launch_date??reference?.launch_date??"",
       end_date:option.end_date??reference?.end_date??"",stage:option.stage||"unknown",stage_label:option.stage_label||"时间缺失",calendar_day:Number(option.calendar_day||0),date_source_label:option.date_source_label||"日期数据缺失",
@@ -1246,7 +1246,7 @@
     const metrics = rules.map(rule => ({
       key:rule.key,
       label:rule.label,
-      weight:weighted ? Math.round(rule.weight * 100) + '%' : '等权',
+      weight:weighted ? Math.round(rule.weight * 10000) / 100 + '%' : '等权',
     }));
     const configuredWeight = weighted ? rules.reduce((sum,rule)=>sum+rule.weight,0) : null;
     const candidates = rows.slice(0, scoreCandidateLimit).map(row => {

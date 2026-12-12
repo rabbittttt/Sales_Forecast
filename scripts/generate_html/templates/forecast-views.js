@@ -1,3 +1,86 @@
+  function bindVehiclePrices(root, data) {
+    const storageKey = forecastStorageKey + ':vehicle-prices';
+    const records = [data.target, ...data.targets || [], ...data.steady_targets || [],
+      ...data.history || [], ...data.small_order_history || [], ...data.steady_history || []].filter(Boolean);
+    const vehicleName = row => row.generation || row.name || row.model;
+    const prices = new Map();
+    const keyFor = name => forecastModelKey(name, data.model_aliases || {});
+    let saved = {};
+    try {
+      const raw = JSON.parse(localStorage.getItem(storageKey));
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) saved = raw;
+    } catch { /* Local storage can be unavailable in private browsing. */ }
+
+    // These objects belong to the mounted workspace, not to the shared payload.
+    for (const row of records) {
+      const name = vehicleName(row);
+      if (!name) continue;
+      const key = keyFor(name);
+      if (!prices.has(key)) prices.set(key, {name, rows:[]});
+      const entry = prices.get(key);
+      entry.rows.push(row);
+      if (Number.isFinite(row.price_yuan) && row.price_yuan > 0) entry.source ??= row.price_yuan;
+    }
+    function applyPrices() {
+      for (const [key, entry] of prices) {
+        const custom = Number.isSafeInteger(saved[key]) && saved[key] > 0 ? saved[key] : null;
+        for (const row of entry.rows) row.price_yuan = custom ?? entry.source ?? null;
+      }
+    }
+    applyPrices();
+    function openPrices() {
+      const dialog = document.createElement('dialog');
+      dialog.className = 'forecast-sandbox-dialog vehicle-price-dialog';
+      dialog.setAttribute('aria-label', '车型起售价');
+      dialog.innerHTML = '<form><header><strong>车型起售价（万元）</strong><button type="button" class="forecast-sandbox-close">关闭</button></header><div class="vehicle-price-list"></div><footer><button type="button" class="forecast-sandbox-secondary">恢复数据源价格</button><button type="submit" class="forecast-sandbox-primary">应用价格</button></footer></form>';
+      const list = dialog.querySelector('.vehicle-price-list');
+      const inputs = new Map();
+      for (const [key, entry] of prices) {
+        const label = document.createElement('label');
+        label.textContent = entry.name;
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.inputMode = 'decimal';
+        input.min = input.step = '0.0001';
+        input.max = String(Number.MAX_SAFE_INTEGER / 10000);
+        input.placeholder = entry.source ? String(entry.source / 10000) : '未维护';
+        if (Number.isSafeInteger(saved[key]) && saved[key] > 0) input.value = String(saved[key] / 10000);
+        label.append(input);
+        list.append(label);
+        inputs.set(key, input);
+      }
+      dialog.querySelector('.forecast-sandbox-close').onclick = () => dialog.close();
+      dialog.querySelector('.forecast-sandbox-secondary').onclick = () => {
+        for (const input of inputs.values()) input.value = '';
+      };
+      dialog.querySelector('form').onsubmit = event => {
+        event.preventDefault();
+        const changed = {};
+        for (const [key, input] of inputs) {
+          if (input.value) changed[key] = Math.round(input.valueAsNumber * 10000);
+        }
+        saved = changed;
+        try { localStorage.setItem(storageKey, JSON.stringify(saved)); }
+        catch { showToast('价格仅在本页生效'); }
+        applyPrices();
+        dialog.close();
+        root._refreshVehiclePrices();
+      };
+      dialog.onclose = () => dialog.remove();
+      document.body.append(dialog);
+      dialog.showModal();
+    }
+    for (const pane of root.querySelectorAll('[data-small-score],[data-steady-score],[data-forecast-score-dashboard]')) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'forecast-vehicle-prices';
+      button.textContent = '车型起售价';
+      button.setAttribute('aria-haspopup', 'dialog');
+      button.onclick = openPrices;
+      pane.before(button);
+    }
+  }
+
   function forecastReferenceOptions(data,selected){
     return `<option value="">证据不足时请人工选择</option>`+(data.history||[]).map(item=>`<option value="${esc(item.model)}"${item.model===selected?" selected":""}>${esc(item.model)}${item.mapped===false?' · 未映射':''}</option>`).join("");
   }
@@ -12,6 +95,23 @@
     return inferred||(!['','界','其他','未维护','待维护','未知'].includes(declared)?declared:'其他');
   };
   const lifecycleUnavailable=(task,item)=>task==='hourly'&&!((item.small_hourly_curve||[]).some(value=>Number.isFinite(value)&&value>0));
+  function syncReferenceWeights(root, target, card, ranked = [], itemKey = item => item.model) {
+    const weights = [...card.querySelectorAll('[data-forecast-ref-weight],[data-lifecycle-weight]')];
+    if (weights.length !== 2) return;
+    const touched = control => root._forecastTouched?.has(forecastDraftControlKey(control));
+    // Manual weights belong to the pair, including a single edited slot or zero.
+    if (weights.some(touched)) return;
+    const selects = [...card.querySelectorAll('[data-forecast-ref],[data-lifecycle-ref]')];
+    const automatic = selects.length === 2 && selects.every(select =>
+      select.value && !select.selectedOptions?.[0]?.disabled && !touched(select));
+    const [main, auxiliary] = automatic ? selects.map(select =>
+      ranked.find(row => itemKey(row.item) === select.value)?.item) : [];
+    const boost = main && auxiliary && main !== auxiliary
+      && window.ForecastMath.vehicleMatch(target, main).sameSeriesYear
+      && !window.ForecastMath.vehicleMatch(target, auxiliary).sameSeriesYear;
+    weights[0].value = boost ? '80' : '70';
+    weights[1].value = boost ? '20' : '30';
+  }
   function renderLifecycleReferenceCard(stage,task,title,purpose,history,refAttr,weightAttr,chartAttr){
     const id=stage+'-'+task,options=lifecycleReferenceOptions(history),brands=[...new Set(history.map(referenceBrand))];
     return `<article class="forecast-ref-card" data-lifecycle-reference="${id}"><div class="forecast-ref-card-head"><div><span>${esc(title)}</span><small>${esc(purpose)}</small></div><i aria-hidden="true"></i></div><div class="forecast-ref-selects">${['主参考','辅助参考'].map((label,index)=>`<label>${label}<select ${refAttr}="${index}" data-lifecycle-ref="${id}" data-ref-slot="${index}">${options}</select></label>`).join('')}<div class="forecast-ref-weights">${['主','辅'].map((label,index)=>`${index?'<b>＋</b>':''}<label>${label}<input type="number" min="0" max="100" step="1" value="${index?30:70}" ${weightAttr}="${index}" data-lifecycle-weight="${id}" data-ref-slot="${index}"><small>%</small></label>`).join('')}<em data-lifecycle-weight-total>合计100%</em></div></div><details class="forecast-ref-score-details"><summary>查看评分对比表</summary><div class="forecast-ref-comparison" data-lifecycle-ref-reason></div></details><div class="forecast-ref-actions"><button type="button" data-lifecycle-score-jump>查看评分明细</button><details class="forecast-chart-picker"><summary>图表对比车型 <b data-lifecycle-picker-count>0项</b></summary><div class="forecast-chart-picker-panel"><div class="forecast-chart-quick">${[['primary','主辅'],['all','全选'],['none','清空']].map(([mode,label])=>`<button type="button" data-lifecycle-ref-quick="${mode}">${label}</button>`).join('')}${brands.map(brand=>`<button type="button" data-lifecycle-ref-quick="brand" data-brand="${esc(brand)}">${esc(brand)}</button>`).join('')}</div><small>额外勾选仅用于图表比较，不参与预测加权。同名后的开始日期用于区分不同传播事件。</small><div class="forecast-chart-options">${brands.map(brand=>`<fieldset><legend>${esc(brand)}</legend>${history.filter(item=>referenceBrand(item)===brand).map(item=>`<label><input type="checkbox" data-lifecycle-chart-ref="${id}" data-brand="${esc(brand)}" value="${esc(item.event_id||item.model)}"${lifecycleUnavailable(task,item)?' disabled title="该车型没有D1分时数据"':''}><span>${esc(item.model)}${lifecycleUnavailable(task,item)?' · 无D1分时数据':''}${history.filter(other=>other.model===item.model).length>1?`（${esc(item.small_start_date||item.steady_start_date||'日期未维护')}开始）`:''}</span></label>`).join('')}</fieldset>`).join('')}</div></div></details></div><div class="forecast-task-chart" ${chartAttr}></div></article>`;
@@ -22,7 +122,7 @@
     return [...card.querySelectorAll('[data-lifecycle-chart-ref]:checked:not(:disabled)')].map((input,index)=>{const item=history.find(item=>(item.event_id||item.model)===input.value),slot=selected.findIndex(row=>(row.item.event_id||row.item.model)===input.value),weight=slot>=0?selected[slot].weight:0;return item?{item,weight,label:`${slot>=0?(slot?'辅助':'主参考')+weight+'%':'对比'} · ${item.model}`,color:slot===0?'#FF8A00':slot===1?'#7C3AED':palette[index%palette.length]}:null}).filter(Boolean);
   }
   function renderLifecycleReferenceScores(rows,scoreFor,currentName='当前预测对象'){
-    const labels={tier:'产品档位',energy:'能源类型',node:'发布类型',days:'小订窗口天数',d1:'D1 小订量',size:'同期累计小订量',slope:'近期小订日环比',release_hour:'发布时间',hour_slope:'小时增量斜率',hour_progress:'前几小时累计占比',lock:'首销期大定到锁单率',launch_shape:'全首销直接大定曲线',steady_shape:'平销实际趋势'};
+    const labels={series:'车系与年款',price:'价格相似度',tier:'产品档位',energy:'能源类型',node:'发布类型',days:'小订窗口天数',d1:'D1 小订量',size:'同期累计小订量',slope:'全程小订日环比',release_hour:'发布时间',hour_slope:'小时增量斜率',hour_progress:'前几小时累计占比',lock:'首销期大定到锁单率',launch_shape:'全首销直接大定曲线',steady_shape:'平销实际趋势'};
     const scored=rows.map(row=>({...row,result:scoreFor(row.item)})),main=scored[0],aux=scored[1],partOf=(result,key)=>result?.parts?.find(part=>part.key===key),display=part=>{const evidence=String(part?.evidence||'数据不足'),pieces=evidence.split('↔');return pieces.length>1?{current:pieces.shift().trim()||'数据不足',reference:pieces.join('↔').trim()||'数据不足'}:{current:'当前数据',reference:evidence}};
     const parts=[...new Map(scored.flatMap(row=>row.result?.parts||[]).map(part=>[part.key,part])).values()],score=(part)=>part&&Number.isFinite(Number(part.value))?`${Math.round(Number(part.value)*100)}分`:'—',name=(item,fallback)=>item?.model||fallback,total=(row,prefix,kind)=>`<span class="${kind}">${prefix} ${row&&Number.isFinite(Number(row.result?.score))&&row.result.score>=0?`${Math.round(row.result.score*100)}分`:'—'}</span>`;
     const body=parts.map(part=>{const mainPart=partOf(main?.result,part.key),auxPart=partOf(aux?.result,part.key),mainView=display(mainPart),auxView=display(auxPart),currentView=display(mainPart||auxPart);return `<tr><td><b>${esc(labels[part.key]||part.label||part.key)}</b></td><td>${esc(currentView.current)}</td><td>${esc(mainView.reference)}</td><td>${esc(auxView.reference)}</td><td><div class="forecast-ref-row-scores"><span class="primary">主 ${score(mainPart)}</span><span class="auxiliary">辅 ${score(auxPart)}</span></div></td></tr>`}).join('');

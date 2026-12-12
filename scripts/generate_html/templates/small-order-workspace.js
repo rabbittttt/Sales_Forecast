@@ -9,7 +9,8 @@
     const smallScoreRules=[
       {key:'d1',label:'D1 小订量',rule:'D1 当天对齐发布后已结束的小时，首日结束后比较双方 D1 全天小订量。',missing:'缺少对应时段的实绩时，此项不计分。'},
       {key:'size',label:'同期累计小订量',rule:'按当前完整天数比较累计量。异长窗口保留历史 D1、D2 及末两天日占比，中段按目标天数伸缩。',missing:'未满两个完整日或缺少同期实绩时，此项不计分。'},
-      {key:'slope',label:'近期小订日环比',rule:'剔除日历影响，比较最近三组真实日量倍率，取倍率相似度中位数。末两天按距截止日对齐。',missing:'跳过 D2/D1、前日为零及缺失；不足两组不计分。'},
+      {key:'slope',label:'全程小订日环比',rule:'各自剔除日历影响，从 D2/D1 起比较全部有效相邻日。最近三组权重加倍，末两天按距截止日对齐。',missing:'前日为零或缺失不计算，至少需要一组有效环比。'},
+      ...window.ForecastMath.vehicleScoreRules.map(rule=>({...rule})),
       {key:'tier',label:'产品档位',rule:'完全一致100%；同为SUV、MPV或轿车85%；其他已维护档位45%。'},
       {key:'node',label:'发布类型',rule:'完全一致100%；不一致62%。'},
       {key:'energy',label:'能源类型',rule:'完全一致100%；不一致55%。'},
@@ -21,6 +22,7 @@
       : defaults;
     for (const rule of smallScoreRules) rule.weight=scoreWeights[rule.key];
     const hourlyRules=[{key:'release_hour',label:'发布时间',rule:'起始小时差越小越相似，差12小时为0分。'},{key:'hour_slope',label:'小时增量斜率',rule:'已发生小时新增占比的差异越小越相似；不比较D1绝对量。'},{key:'hour_progress',label:'前几小时累计占比',rule:'各小时累计占已发生总量的比例，与历史同期归一化曲线比较。'}];
+    hourlyRules.push(...window.ForecastMath.vehicleScoreRules.map(rule=>({...rule})));
     const hourlyDefaults=window.ForecastMath.smallHourlyScoreWeights;
     const hourlyWeights=typeof sandboxWeights==='function'
       ? sandboxWeights('small.hourly',hourlyDefaults,Object.fromEntries(hourlyRules.map(rule=>[rule.key,rule.label])))
@@ -36,7 +38,7 @@
     };
     const scoreResult=(item,target,current)=>smallReferenceScore(item,target,current,minimumEvidence,scoreWeights);
     const smallHourlyBucket=(actual,date)=>window.ForecastMath.asOfHourlyBucket((actual?.small_hourly_days||[]).find(row=>row.date===date),'orders',context.generatedAt);
-    const hourlyContext=()=>{const target=targetState(),bucket=smallHourlyBucket(findActual(target.name),target.smallStartDate),hours=bucket?.hourly_valid===false?[]:bucket?.hours||[],startHour=window.ForecastMath.releaseHourForTarget(target,'small',hours);return {hours,startHour};};
+    const hourlyContext=()=>{const target=targetState(),bucket=smallHourlyBucket(findActual(target.name),target.smallStartDate),hours=bucket?.hourly_valid===false?[]:bucket?.hours||[],startHour=window.ForecastMath.releaseHourForTarget(target,'small',hours);return {hours,startHour,target};};
     const blindControl=workspace.querySelector('[data-small-input="blind"]');
     const classControls=[...workspace.querySelectorAll('[data-small-input="referenceBlind"]')];
     const referenceClasses=new Map(classControls.map(control=>[control.dataset.smallEvent,control]));
@@ -62,7 +64,12 @@
         if(!select.value){
           const available=rows.filter(row=>!group.selects.some(other=>other!==select&&other.value===itemKey(row.item)));
           select.value=available.length?itemKey(available[0].item):'';
-        }});});};
+        }});
+        if (group.weights?.length === 2) {
+          syncReferenceWeights(root, target, group.selects[0].closest('.forecast-ref-card'), rows, itemKey);
+        }
+      });
+    };
     const selectedRefs=(task='progress')=>{const group=groups[task]?.selects.length?groups[task]:groups.progress;return group.selects.map((select,index)=>({item:history.find(candidate=>itemKey(candidate)===select.value),weight:Math.max(Number(group.weights[index]?.value||0),0)})).filter(row=>row.item&&window.ForecastMath.smallReferenceAvailable(row.item,task)&&(task!=='daily'||matchesBlind(row.item))&&row.weight>0);};
     const weightedValue=(getter,fallback=NaN,task='progress')=>window.ForecastMath.weightedObserved(selectedRefs(task).map(row=>({value:getter(row.item),weight:row.weight})),fallback);
     const stageFor=target=>window.ForecastMath.smallStage(target,today());

@@ -266,7 +266,48 @@
     };
   }
 
-  const smallScoreWeights = Object.freeze({slope:.40, d1:.25, size:.20, tier:.06, node:.04, energy:.02, days:.03});
+  // A series is deliberately less specific than the identity used to exclude
+  // the target itself. Keep the brand and model suffixes (e.g. S9 vs S9T).
+  function vehicleIdentity(record) {
+    const name = String(record.primary_generation || record.generation || record.name || record.model || '').trim();
+    const normalized = name.normalize('NFKC').replace(/\s+/g, '').toUpperCase();
+    const year = normalized.match(/(20\d{2})年?款/);
+    const series = normalized.replace(/20\d{2}年?款/, '');
+    return {name, year:year?.[1], series:isKnownAttribute(series) ? series : ''};
+  }
+
+  function vehicleMatch(target, item) {
+    const left = vehicleIdentity(target), right = vehicleIdentity(item);
+    const sameSeries = Boolean(left.series && left.series === right.series);
+    const sameSeriesYear = Boolean(sameSeries && left.year && right.year && left.year !== right.year);
+    const parts = [];
+    if (left.series && right.series) {
+      const value = sameSeriesYear ? 1 : sameSeries ? .65 : 0;
+      parts.push({key:'series', value, current:left.name, reference:right.name, evidence:left.name + ' ↔ ' + right.name});
+    }
+    const a = target.price_yuan, b = item.price_yuan;
+    if (Number.isFinite(a) && a > 0 && Number.isFinite(b) && b > 0) {
+      const current = a / 10000 + ' 万元', reference = b / 10000 + ' 万元';
+      parts.push({key:'price', value:closeness(a,b), current, reference, evidence:current + ' ↔ ' + reference});
+    }
+    return {sameSeriesYear, parts};
+  }
+
+  const vehicleScoreRules = Object.freeze([
+    {key:'series', label:'车系与年款', weight:.12, rule:'同车系不同年款 100%，同车系其他版本 65%，不同车系 0%。'},
+    {key:'price', label:'价格相似度', weight:.08, rule:'两车起售价取低价除以高价。', missing:'任一方缺价时不计分。'},
+  ]);
+
+  function addVehicleEvidence(parts, target, item, weights) {
+    for (const part of vehicleMatch(target, item).parts) {
+      const weight = weights[part.key];
+      if (weight > 0) parts.push({...part, weight});
+    }
+  }
+
+  const smallScoreWeights = Object.freeze({
+    slope:.40, d1:.17, size:.13, tier:.04, node:.025, energy:.015, days:.02, series:.12, price:.08,
+  });
 
   function smallScoreObservation(target, today, actual, history, generatedAt) {
     const stamp = String(generatedAt || '').match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}):/);
@@ -354,9 +395,9 @@
 
   // Inputs are age-indexed actual quantities (D1 at index 0), already cut off at
   // each event's last closed day. Gaps end the usable prefix; zero is observed.
-  function recentDailySlopeEvidence({current, reference, currentDays, referenceDays, currentFactor, referenceFactor}) {
+  function dailySlopePairs({current, reference, currentDays, referenceDays, currentFactor, referenceFactor}, fullWindow) {
     const targetDays=positiveDays(currentDays), sourceDays=positiveDays(referenceDays);
-    if (!targetDays || !sourceDays) return null;
+    if (!targetDays || !sourceDays) return [];
 
     function completeDays(values, horizon) {
       const end=Math.min(values.length,horizon);
@@ -366,7 +407,7 @@
       return end;
     }
     const n=completeDays(current,targetDays), m=completeDays(reference,sourceDays);
-    if (n<4 || m<4) return null;
+    if (n<2 || m<2) return [];
 
     function ratio(values, i, factor) {
       const previousFactor=factor(i-1), dayFactor=factor(i);
@@ -374,30 +415,57 @@
       return observedRatio(values[i]/dayFactor, values[i-1]/previousFactor);
     }
     const pairs=[];
-    // The D2/D1 change depends on release time. Compare the last two days by
-    // distance to closing and earlier days by age since release.
-    for (let i=Math.max(2,n-3); i<n; i++) {
-      const closing=i>=targetDays-2, j=closing?sourceDays-(targetDays-i):i;
-      if (j<2 || j>=m || (!closing && j>=sourceDays-2)) continue;
+    // The opening D2/D1 pair always matches by age, even for a short campaign.
+    // Later pairs align the final two days by distance to closing.
+    const first = fullWindow ? 1 : Math.max(2, n - 3);
+    for (let i=first; i<n; i++) {
+      const closing = i > 1 && i >= targetDays - 2;
+      const j = closing ? sourceDays - (targetDays - i) : i;
+      if (j >= m) continue;
+      if (i > 1 && (j < 2 || (!closing && j >= sourceDays - 2))) continue;
       const left=ratio(current,i,currentFactor), right=ratio(reference,j,referenceFactor);
       if (!Number.isFinite(left) || !Number.isFinite(right)) continue;
       pairs.push({i,j,left,right,similarity:left===right?1:Math.min(left,right)/Math.max(left,right)});
     }
+    return pairs;
+  }
+
+  function slopeLabel(value, day) {
+    return `D${day+1} ${((value-1)*100).toFixed(1)}%`;
+  }
+
+  function recentDailySlopeEvidence(input) {
+    const pairs = dailySlopePairs(input, false);
     if (pairs.length<2) return null;
     const scores=pairs.map(row=>row.similarity).sort((a,b)=>a-b);
     const middle=Math.floor(scores.length/2);
-    const format=(value,day)=>`D${day+1} ${((value-1)*100).toFixed(1)}%`;
-    const left=pairs.map(p=>format(p.left,p.i)).join('、');
-    const right=pairs.map(p=>format(p.right,p.j)).join('、');
+    const left=pairs.map(p=>slopeLabel(p.left,p.i)).join('、');
+    const right=pairs.map(p=>slopeLabel(p.right,p.j)).join('、');
     return {
       value:scores.length%2?scores[middle]:(scores[middle-1]+scores[middle])/2,
       current:left, reference:right, evidence:`${left} ↔ ${right}`,
     };
   }
 
+  function smallDailySlopeEvidence(input) {
+    const pairs = dailySlopePairs(input, true);
+    if (!pairs.length) return null;
+    // Each valid pair contributes once. Count the latest three twice, so an
+    // early difference still matters when the most recent trajectories agree.
+    const recent = pairs.slice(-3);
+    const sum = rows => rows.reduce((total, row) => total + row.similarity, 0);
+    const value = (sum(pairs) + sum(recent)) / (pairs.length + recent.length);
+    const display = pairs.length > 4 ? [pairs[0], null, ...recent] : pairs;
+    const left = display.map(p => p ? slopeLabel(p.left, p.i) : '…').join('、');
+    const right = display.map(p => p ? slopeLabel(p.right, p.j) : '…').join('、');
+    const evidence = `D1起共${pairs.length}组 · ${left} ↔ ${right}`;
+    return {value, evidence};
+  }
+
   function smallReferenceScore(item = {}, target = {}, current = {}, minimumEvidence = 3, weights = smallScoreWeights) {
     current = current || {};
     const parts = [];
+    addVehicleEvidence(parts, target, item, weights);
     const add = (key, value, evidence) => parts.push({ key, value, evidence, weight:weights[key] ?? smallScoreWeights[key] });
     const itemTier = String(item.tier || '');
     const targetTier = String(target.tier || '');
@@ -435,7 +503,7 @@
       const equivalent=alignedSmallCumulative(reference,itemDays,targetDays,n,item.total_complete!==false);
       quantities.push(['size','D1–D'+n+' 累计',sum(completed),equivalent]);
       if (datedReference && typeof current.factor==='function' && Number.isFinite(dateNumber(target.smallStartDate))) {
-        const slope=recentDailySlopeEvidence({
+        const slope=smallDailySlopeEvidence({
           current:completed, reference, currentDays:targetDays, referenceDays:itemDays,
           currentFactor:i=>current.factor(target.smallStartDate,i),
           referenceFactor:i=>current.factor(referenceStart,i),
@@ -505,7 +573,7 @@
     });
   }
 
-  const smallHourlyScoreWeights=Object.freeze({release_hour:.2,hour_slope:.5,hour_progress:.3});
+  const smallHourlyScoreWeights=Object.freeze({release_hour:.16,hour_slope:.4,hour_progress:.24,series:.12,price:.08});
 
   function smallHourlyReferenceScore(item = {}, current = {}, minimumEvidence = 1, weights = smallHourlyScoreWeights) {
     const hours = (current.hours || []).filter(row => Number.isInteger(row.hour) && Number.isFinite(row.orders) && row.orders >= 0);
@@ -526,6 +594,8 @@
       parts.push({key:'hour_slope',value:Math.max(0,1-slopeGap/2),weight:weights.hour_slope,evidence:`发布后${last-start+1}小时新增量归一化比较`});
       parts.push({key:'hour_progress',value:Math.max(0,1-cumulativeGap/(last-start+1)),weight:weights.hour_progress,evidence:`截至${last}时的各小时累计占比比较`});
     }
+    // A vehicle match alone cannot replace missing hourly observations.
+    if (parts.length && current.target) addVehicleEvidence(parts, current.target, item, weights);
     const result=scoredEvidence(parts,minimumEvidence),weight=parts.reduce((sum,part)=>sum+part.weight,0);
     result.score=weight?parts.reduce((sum,part)=>sum+part.value*part.weight,0)/weight:0;
     result.eligible=result.eligible && weight>0;
@@ -734,7 +804,7 @@
     return {weeks:pairs.map(row=>row.week),current:pairs.map(row=>row.level),reference:pairs.map(row=>lookup.get(row.week))};
   }
 
-  const steadyScoreWeights = Object.freeze({tier:.05,energy:.05,node:.05,launch_shape:.60,steady_shape:.25});
+  const steadyScoreWeights = Object.freeze({tier:.04,energy:.04,node:.04,launch_shape:.48,steady_shape:.20,series:.12,price:.08});
 
   function steadyReferenceStart(today) {
     const date = new Date(today+'T00:00:00Z');
@@ -778,6 +848,7 @@
 
   function steadyReferenceScore(item = {}, target = {}, current = {}, minimumEvidence = 3, weights = steadyScoreWeights) {
     const parts = [];
+    addVehicleEvidence(parts, target, item, weights);
     const add = (key, value, evidence) => parts.push({ key, value, evidence });
     add('tier', isKnownAttribute(target.tier) && isKnownAttribute(item.tier)
       ? (target.tier === item.tier ? 1 : 0.5) : NaN,
@@ -1248,6 +1319,8 @@
     genericDailyShape,
     genericHourlyCompletion,
     isKnownAttribute,
+    vehicleMatch,
+    vehicleScoreRules,
     closeness,
     adaptSmallDailyOrders,
     smallReferenceScore,

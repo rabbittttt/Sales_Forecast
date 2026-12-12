@@ -12,6 +12,7 @@
     rails.forEach(rail=>forecastRailObserver.observe(rail));
     if(scroller)forecastRailObserver.observe(scroller);
     const data=JSON.parse(root.dataset.forecastConfig||'{}'),historyList=data.history||[],history=new Map(historyList.map(item=>[item.model,item])),targetList=[...data.targets||[],...data.steady_targets||[]],actualList=[...data.steady_actuals||[],...data.actuals||[]],modelAliases=data.model_aliases||{};
+    bindVehiclePrices(root, data);
     root._forecastSubjectId=state.subject+(data.target?.secondary_generation?'|'+forecastModelKey(data.target.name):'');root._forecastTouched=new Set();
     const modelKey=value=>forecastModelKey(value,modelAliases),sameModel=(a,b)=>sameForecastModel(a,b,modelAliases),findTarget=name=>targetList.find(item=>sameModel(item.name,name)),findActual=name=>actualList.find(item=>sameModel(item.model,name));
     const findStageActual=(name,stage)=>{const base=findActual(name),variant=base?.stage_profiles?.[stage];return variant?{...base,...variant}:base};
@@ -41,7 +42,8 @@
     const windowInputErrors=()=>Object.fromEntries([['days','launch','首销天数'],['smallDays','small','小订天数']].flatMap(([key,stage,label])=>{const control=targetSettings.querySelector(`[data-forecast-target="${key}"]`);return control&&!control.disabled&&control.validity?.valid===false?[[stage,`${label}须为${control.min}～${control.max}的整数，请修正参数。`]]:[]}));
     const targetState=()=>{const name=data.target?.name||'',configured=findTarget(name),launchDate=targetSettings.querySelector('[data-forecast-target="launchDate"]')?.value||'',windowConfig={...data.target,...configured},windows=window.ForecastMath.forecastWindows(windowConfig,{launchDate,days:targetDayValue('days'),smallStartDate:targetSettings.querySelector('[data-forecast-target="smallStartDate"]')?.value,smallDays:targetDayValue('smallDays')}),launchDay=launchDate?new Date(`${launchDate}T00:00:00`):null,weekday=launchDay&&!Number.isNaN(launchDay.getTime())?['周日','周一','周二','周三','周四','周五','周六'][launchDay.getDay()]:(configured?.launch_weekday||data.target?.launch_weekday||'未维护');
       const small = scoringSmall(name, windowConfig, windows.smallEndDate);
-      return {name,windowInputErrors:windowInputErrors(),releaseDefaults:windowConfig,hasSmall:windowConfig.has_small,tier:targetSettings.querySelector('[data-forecast-target="tier"]')?.value||'',energy:targetSettings.querySelector('[data-forecast-target="energy"]')?.value||'',node:targetSettings.querySelector('[data-forecast-target="node"]')?.value||'',weekday,smallPeriod:targetSettings.querySelector('[data-forecast-target="smallPeriod"]')?.value||'未维护',period:targetSettings.querySelector('[data-forecast-target="period"]')?.value||'未维护',launchDate,days:windows.days,small:small.value,smallEstimated:small.estimated,endDate:windows.endDate,configuredLaunchDate:configured?.launch_date||'',smallStartDate:windows.smallStartDate,smallEndDate:windows.smallEndDate,smallDays:windows.smallDays,steadyStartDate:windows.steadyStartDate,windowChanged:windows.launchChanged,smallDateSourceLabel:configured?.small_date_source_label||data.target?.small_date_source_label||'',steadyDateSourceLabel:configured?.steady_date_source_label||data.target?.steady_date_source_label||'',dateSourceLabel:configured?.date_source_label||'日期数据缺失',selectedSource:configured?.selected_source||'missing',selectedSourceLabel:configured?.selected_source_label||'数据缺失',fieldSources:configured?.field_sources||{},missingFields:configured?.missing_fields||[],validationIssues:configured?.validation_issues,hardErrors:configured?.hard_errors||[],dataError:!!configured?.data_error,dataMissing:!!configured?.data_missing,sourceLatestDate:configured?.source_latest_date||''}};
+      return {name,primary_generation:windowConfig.primary_generation,price_yuan:windowConfig.price_yuan,
+        windowInputErrors:windowInputErrors(),releaseDefaults:windowConfig,hasSmall:windowConfig.has_small,tier:targetSettings.querySelector('[data-forecast-target="tier"]')?.value||'',energy:targetSettings.querySelector('[data-forecast-target="energy"]')?.value||'',node:targetSettings.querySelector('[data-forecast-target="node"]')?.value||'',weekday,smallPeriod:targetSettings.querySelector('[data-forecast-target="smallPeriod"]')?.value||'未维护',period:targetSettings.querySelector('[data-forecast-target="period"]')?.value||'未维护',launchDate,days:windows.days,small:small.value,smallEstimated:small.estimated,endDate:windows.endDate,configuredLaunchDate:configured?.launch_date||'',smallStartDate:windows.smallStartDate,smallEndDate:windows.smallEndDate,smallDays:windows.smallDays,steadyStartDate:windows.steadyStartDate,windowChanged:windows.launchChanged,smallDateSourceLabel:configured?.small_date_source_label||data.target?.small_date_source_label||'',steadyDateSourceLabel:configured?.steady_date_source_label||data.target?.steady_date_source_label||'',dateSourceLabel:configured?.date_source_label||'日期数据缺失',selectedSource:configured?.selected_source||'missing',selectedSourceLabel:configured?.selected_source_label||'数据缺失',fieldSources:configured?.field_sources||{},missingFields:configured?.missing_fields||[],validationIssues:configured?.validation_issues,hardErrors:configured?.hard_errors||[],dataError:!!configured?.data_error,dataMissing:!!configured?.data_missing,sourceLatestDate:configured?.source_latest_date||''}};
     const configuredAsOfDate=String(DATA.config?.forecast_as_of_date||'').trim(),todayIso=()=>/^\d{4}-\d{2}-\d{2}$/.test(configuredAsOfDate)?configuredAsOfDate:isoDate(new Date());
     const absoluteStage=target=>window.ForecastMath.launchStage(target,todayIso());
     const actualForTarget=target=>{const base=findActual(target.name),stage=absoluteStage(target).key,variant=base?.stage_profiles?.[stage];return variant?{...base,...variant}:base};
@@ -74,10 +76,13 @@
       direct_progress:['直接大定','direct','daily_direct'], direct_share:['直接大定','direct','daily_direct'],
       lock:['总大定','gross','daily_orders'], daily:['总大定','gross','daily_orders'],
     };
-    for(const [task,[label]] of Object.entries(slopeTasks)){
-      const specs=scoreSpecs[task];
-      for(const spec of specs)spec[2]=Number((spec[2]*.6).toFixed(4));
-      specs.push([label+'近期日环比','recentDailySlope',.4]);
+    const vehicleRules=window.ForecastMath.vehicleScoreRules;
+    for(const [task,specs] of Object.entries(scoreSpecs)){
+      const slope=slopeTasks[task];
+      const remaining=slope ? .4 : .8;
+      for(const spec of specs)spec[2]=Number((spec[2]*remaining).toFixed(4));
+      if(slope)specs.push([slope[0]+'近期日环比','recentDailySlope',.4]);
+      for(const {key,label,weight} of vehicleRules)specs.push([label,key,weight]);
     }
     const calendarByTarget=new WeakMap();
     function launchScoreCalendar(target){
@@ -133,6 +138,7 @@
       return specs;
     };
     const scoreRuleText={
+      ...Object.fromEntries(vehicleRules.map(rule=>[rule.key,rule.rule])),
       tier:'产品档位完全一致100%；同为SUV、MPV或轿车95%；档位关键词相近68%；其他40%。',
       energy:'历史车型能源字段包含当前能源类型100%；否则55%。',
       node:'发布类型完全一致100%；其他类型62%。',
@@ -162,8 +168,14 @@
         if(!(item.hourly_curve||[]).some(Number))return [];
         const hours=(actualForTarget(target)?.hourly_days||[]).find(row=>row.date===target.launchDate)?.hours||[];
         const start=window.ForecastMath.releaseHourForTarget(target,'launch',hours);
-        const result=window.ForecastMath.smallHourlyReferenceScore(window.ForecastMath.launchHourlyItem(item),{hours:hours.map(row=>({hour:row.hour,orders:row.gross})),startHour:start});
-        return result.parts.map(part=>({...part,weight:scoreSpecs.hourly.find(row=>row[1]===part.key)?.[2]??part.weight,label:scoreSpecs.hourly.find(row=>row[1]===part.key)?.[0]||part.key,current:'当前D1真实观测窗口',reference:part.evidence}));
+        const hourly={...item,...window.ForecastMath.launchHourlyItem(item)};
+        const observation={target,hours:hours.map(row=>({hour:row.hour,orders:row.gross})),startHour:start};
+        const result=window.ForecastMath.smallHourlyReferenceScore(hourly,observation);
+        return result.parts.map(part=>{
+          const spec=specs.find(row=>row[1]===part.key);
+          return {...part,weight:spec?.[2]??part.weight,label:spec?.[0]||part.key,
+            current:part.current||'当前D1真实观测窗口',reference:part.reference||part.evidence};
+        });
       }
       const signals=actualSignals(target),known=window.ForecastMath.isKnownAttribute,words=['旗舰','豪华','大型','中大型','中型','MPV','SUV','轿车'].filter(word=>String(target.tier||'').includes(word)),itemTier=String(item.tier||''),exactBody=['MPV','SUV','轿车'].some(word=>String(target.tier||'').includes(word)&&itemTier.includes(word));
       const values={tier:known(target.tier)&&known(itemTier)?(target.tier.replace(/\s/g,'')===itemTier.replace(/\s/g,'')?1:exactBody?.95:words.some(word=>itemTier.includes(word))?.68:.4):NaN,energy:known(target.energy)&&known(item.energy)?(String(item.energy||'').includes(target.energy)?1:.55):NaN,node:known(target.node)&&known(item.node)?(target.node===item.node?1:.62):NaN,days:Number(target.days)>0&&Number(item.days)>0?Math.max(0,1-Math.abs(Number(item.days)-target.days)/Math.max(target.days,35)):NaN,weekday:known(target.weekday)&&known(item.launch_weekday)?(target.weekday===item.launch_weekday?1:.45):NaN,period:known(target.period)&&known(item.launch_period)?(target.period===item.launch_period?1:.5):NaN,size:target.small>0&&Number(item.small)>0?Math.min(target.small,Number(item.small))/Math.max(target.small,Number(item.small)):NaN,holiday:NaN};
@@ -226,9 +238,26 @@
         earlyCancel:{current:evidenceList(percentValue('D1退订率',targetD1CancelRate),percentValue('D2退订率',targetD2CancelRate),percentValue('D1+D2退订率',targetD12CancelRate)),reference:evidenceList(percentValue('D1退订率',observed(item.d1_cancel_rate)),percentValue('D2退订率',observed(item.d2_cancel_rate)),percentValue('D1+D2退订率',observed(item.d12_cancel_rate)))},
         curve:{current:task==='hourly'?'当前D1分时进度':task==='daily'?`目标${target.days}天到天曲线`:`目标${target.days}天累计曲线`,reference:curveDetail},final:{current:'当前预测环节',reference:`历史最终值 ${(finalValue*100).toFixed(1)}%`},lock:{current:'留存大定率、大定到锁单率',reference:`${Math.round(lockData*2)}/2项可用`},
       };
+      for(const part of window.ForecastMath.vehicleMatch(target,item).parts){
+        values[part.key]=part.value;
+        comparison[part.key]=part;
+        evidence[part.key]=part.evidence;
+      }
       return specs.map(([label,key,weight])=>({label:key==='size'&&target.smallEstimated?label+'（小订预测）':label,key,weight,value:Number(values[key]),evidence:evidence[key],current:comparison[key]?.current||'数据不足',reference:comparison[key]?.reference||'数据不足'})).filter(part=>Number.isFinite(part.value));
     };
-    const scoreSummary=(item,task,target)=>{const specs=scoreSpecsForStage(task,['conversion','direct_share','lock'].includes(task)&&!actualSignals(target).d1?'before':absoluteStage(target).key,target),rawParts=scoreParts(item,task,target,specs),effectiveWeight=rawParts.reduce((sum,part)=>sum+part.weight,0),configuredWeight=specs.reduce((sum,part)=>sum+part[2],0),score=effectiveWeight?rawParts.reduce((sum,part)=>sum+part.value*part.weight,0)/effectiveWeight:-1,parts=rawParts.map(part=>({...part,contribution:effectiveWeight?part.value*part.weight/effectiveWeight*100:0})).sort((a,b)=>b.contribution-a.contribution);return {score,parts,effectiveWeight,configuredWeight,coverage:configuredWeight?effectiveWeight/configuredWeight:0,text:parts.slice(0,3).map(part=>`${part.label}：${part.evidence}（贡献${part.contribution.toFixed(1)}分）`).join('；')}};
+    const scoreSummary=(item,task,target)=>{
+      const stage=['conversion','direct_share','lock'].includes(task)&&!actualSignals(target).d1
+        ? 'before' : absoluteStage(target).key;
+      const specs=scoreSpecsForStage(task,stage,target);
+      const rawParts=scoreParts(item,task,target,specs);
+      const effectiveWeight=rawParts.reduce((sum,part)=>sum+part.weight,0);
+      // A missing vehicle price must not disqualify a previously usable reference.
+      const hasPrice=rawParts.some(part=>part.key==='price');
+      const configuredWeight=specs.reduce((sum,[,key,weight])=>sum+(key==='price'&&!hasPrice?0:weight),0);
+      const score=effectiveWeight?rawParts.reduce((sum,part)=>sum+part.value*part.weight,0)/effectiveWeight:-1;
+      const parts=rawParts.map(part=>({...part,contribution:effectiveWeight?part.value*part.weight/effectiveWeight*100:0})).sort((a,b)=>b.contribution-a.contribution);
+      return {score,parts,effectiveWeight,configuredWeight,coverage:configuredWeight?effectiveWeight/configuredWeight:0,text:parts.slice(0,3).map(part=>`${part.label}：${part.evidence}（贡献${part.contribution.toFixed(1)}分）`).join('；')};
+    };
     const updateWeightSummary=card=>{const values=[...card.querySelectorAll('[data-forecast-ref-weight]')].map(input=>Math.max(Number(input.value||0),0)),total=values.reduce((a,b)=>a+b,0),node=card.querySelector('[data-forecast-weight-total]');if(node){node.textContent=Math.abs(total-100)<.01?'合计100%':`合计${total.toFixed(0)}% · 自动归一`;node.classList.toggle('warn',Math.abs(total-100)>=.01)}};
     const updatePickerCount=card=>{const node=card.querySelector('[data-forecast-picker-count]');if(node)node.textContent=`${card.querySelectorAll('[data-forecast-chart-ref]:checked').length}项`};
     const setChartSelection=(card,mode,brand='')=>{const primaryCard=card,primary=new Set([...(primaryCard?.querySelectorAll('[data-forecast-ref]')||[])].map(select=>select.value));card.querySelectorAll('[data-forecast-chart-ref]').forEach(input=>{input.checked=input.disabled?false:mode==='all'?true:mode==='none'?false:mode==='brand'?input.dataset.brand===brand:primary.has(input.value)});updatePickerCount(card)};
@@ -259,7 +288,7 @@
         for(const [label,key,weight] of specs){
           const rule=scoreRuleFor(key,taskKey),id=JSON.stringify([key,label,rule]);
           if(!rules.has(id))rules.set(id,{label,rule,missing:scoreMissingRule(key),weights:[]});
-          rules.get(id).weights.push(`${task.label} ${Math.round(weight*100)}%`);
+          rules.get(id).weights.push(`${task.label} ${Math.round(weight*10000)/100}%`);
         }
         const candidates=scored.slice(0,scoreCandidateLimit).map(({item,summary})=>{
           const {eligible,unavailable}=scoreEligibility(taskKey,target,item,summary);
@@ -270,13 +299,13 @@
             quality:[unavailable && '不参与分配 · '+unavailable,quality].filter(Boolean).join('；'),
             parts:new Map(summary.parts.map(part=>[part.key,part]))};
         });
-        const metrics=specs.map(([label,key,weight])=>({label,key,weight:`${Math.round(weight*100)}%`}));
+        const metrics=specs.map(([label,key,weight])=>({label,key,weight:`${Math.round(weight*10000)/100}%`}));
         const ranking=renderForecastRankingTable({title:task.label,metrics,candidates,targetName:target.name,empty:'暂无可比较的候选车型'});
         const purpose=task.purpose ? `<small>${esc(task.purpose)}</small>` : '';
         sections.push(`<section class="forecast-score-detail" data-launch-score-task="${esc(taskKey)}" tabindex="-1"><div class="forecast-score-section-head"><div><h4>${esc(task.label)}</h4>${purpose}</div><span>TOP ${scoreCandidateLimit}</span></div>${ranking}</section>`);
       }
       const ruleRows=[...rules.values()].map(({label,weights,rule,missing})=>`<tr><td><b>${esc(label)}</b></td><td>${weights.map(esc).join(' · ')}</td><td>${esc(rule)}</td><td>${esc(missing)}</td></tr>`).join('');
-      node.innerHTML=`<div class="forecast-score-page">${sections.join('')}<section class="forecast-score-methodology"><div class="forecast-score-formula"><h3>评分规则与缺失处理</h3><span>Σ（单项打分 × 配置权重）</span><i>÷</i><span>有效权重之和</span><strong>= 有效总分</strong></div><p data-score-explanation>当前阶段 · <b>${esc(stage)}</b>。自动推荐要求有效权重达到 45%，D1 分时可先按发布时间的 20% 权重初选。结构、斜率和累计曲线只比较真实已发生部分；总小订量级可引用上一阶段小订预测，并明确标注。</p><div class="forecast-score-rule-box"><p class="forecast-score-similarity-formula">数值型相似度统一为：1 − |当前值 − 历史值| ÷ max（|当前值|，|历史值|，该指标最小阈值），结果限制在0–100%。</p><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>适用任务及配置权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div><p>候选车型有效总分 = Σ（单项相似度 × 配置权重）÷ Σ有效指标权重。某项不参与时，其权重从分母移除，不按0分处理；明确规定缺失分的曲线可用性指标除外。</p></div></section></div>`;
+      node.innerHTML=`<div class="forecast-score-page">${sections.join('')}<section class="forecast-score-methodology"><div class="forecast-score-formula"><h3>评分规则与缺失处理</h3><span>Σ（单项打分 × 配置权重）</span><i>÷</i><span>有效权重之和</span><strong>= 有效总分</strong></div><p data-score-explanation>当前阶段 · <b>${esc(stage)}</b>。自动推荐要求有效权重达到 45%，D1 分时按发布时间和已有小时曲线初选。结构、斜率和累计曲线只比较真实已发生部分；总小订量级可引用上一阶段小订预测，并明确标注。</p><div class="forecast-score-rule-box"><p class="forecast-score-similarity-formula">数值型相似度统一为：1 − |当前值 − 历史值| ÷ max（|当前值|，|历史值|，该指标最小阈值），结果限制在0–100%。</p><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>适用任务及配置权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div><p>候选车型有效总分 = Σ（单项相似度 × 配置权重）÷ Σ有效指标权重。某项不参与时，其权重从分母移除，不按0分处理；明确规定缺失分的曲线可用性指标除外。</p></div></section></div>`;
     };
     root._renderLaunchScoreDashboard=()=>renderScoreDashboard(targetState());
     const refreshCardExplanation=(card,target)=>{
@@ -293,7 +322,7 @@
         reason.insertAdjacentHTML('beforeend',`<div class="forecast-ref-comparison-empty" data-forecast-parameter-note>${esc([...used,...omitted,Number.isFinite(result.value)?`系统推荐终值 ${(result.value*100).toFixed(1)}%`:'无有效终值参考，请人工维护参数'].join('；'))}</div>`);
       }
     };
-    const refreshReferences=()=>{const target=targetState();root.querySelectorAll('[data-forecast-task]').forEach(card=>{const task=card.dataset.forecastTask,ranked=rankedForTask(task,target,3);card.querySelectorAll('[data-forecast-ref]').forEach((select,index)=>{[...select.options].forEach(option=>{const dailyReason=task==='daily'&&option.value?dailyUnavailable(history.get(option.value)||{},target.days):'';if(task==='daily'&&option.value){option.dataset.referenceLabel??=option.textContent;option.textContent=option.dataset.referenceLabel+(dailyReason?' · 不参与分配：'+dailyReason:'');option.title=dailyReason;}option.disabled=!!option.value&&(!!dailyReason||(sameModel(option.value,target.name)||(task==='hourly'&&!(history.get(option.value)?.hourly_curve||[]).some(Number))));if(task==='hourly'&&option.value){option.textContent=option.textContent.replace(/ · 无D1分时数据$/,'')+(!(history.get(option.value)?.hourly_curve||[]).some(Number)?' · 无D1分时数据':'')}});if(!root._forecastTouched?.has(forecastDraftControlKey(select))||select.selectedOptions[0]?.disabled)select.value=ranked[index]?.item.model||''});card.querySelectorAll('[data-forecast-chart-ref]').forEach(input=>{input.disabled=sameModel(input.value,target.name)||(task==='hourly'&&!(history.get(input.value)?.hourly_curve||[]).some(Number));if(task==='hourly'){const label=input.closest('label')?.querySelector('span');if(label)label.textContent=label.textContent.replace(/ · 无D1分时数据$/,'')+(!(history.get(input.value)?.hourly_curve||[]).some(Number)?' · 无D1分时数据':'')}input.closest('label')?.classList.toggle('disabled',input.disabled)});if(![...card.querySelectorAll('[data-forecast-chart-ref]')].some(control=>root._forecastTouched?.has(forecastDraftControlKey(control))))setChartSelection(card,'primary');updateWeightSummary(card);refreshCardExplanation(card,target)});renderForecastReferenceChartV2(root,data,history);renderScoreDashboard(target)};
+    const refreshReferences=()=>{const target=targetState();root.querySelectorAll('[data-forecast-task]').forEach(card=>{const task=card.dataset.forecastTask,ranked=rankedForTask(task,target,3);card.querySelectorAll('[data-forecast-ref]').forEach((select,index)=>{[...select.options].forEach(option=>{const dailyReason=task==='daily'&&option.value?dailyUnavailable(history.get(option.value)||{},target.days):'';if(task==='daily'&&option.value){option.dataset.referenceLabel??=option.textContent;option.textContent=option.dataset.referenceLabel+(dailyReason?' · 不参与分配：'+dailyReason:'');option.title=dailyReason;}option.disabled=!!option.value&&(!!dailyReason||(sameModel(option.value,target.name)||(task==='hourly'&&!(history.get(option.value)?.hourly_curve||[]).some(Number))));if(task==='hourly'&&option.value){option.textContent=option.textContent.replace(/ · 无D1分时数据$/,'')+(!(history.get(option.value)?.hourly_curve||[]).some(Number)?' · 无D1分时数据':'')}});if(!root._forecastTouched?.has(forecastDraftControlKey(select))||select.selectedOptions[0]?.disabled)select.value=ranked[index]?.item.model||''});card.querySelectorAll('[data-forecast-chart-ref]').forEach(input=>{input.disabled=sameModel(input.value,target.name)||(task==='hourly'&&!(history.get(input.value)?.hourly_curve||[]).some(Number));if(task==='hourly'){const label=input.closest('label')?.querySelector('span');if(label)label.textContent=label.textContent.replace(/ · 无D1分时数据$/,'')+(!(history.get(input.value)?.hourly_curve||[]).some(Number)?' · 无D1分时数据':'')}input.closest('label')?.classList.toggle('disabled',input.disabled)});if(![...card.querySelectorAll('[data-forecast-chart-ref]')].some(control=>root._forecastTouched?.has(forecastDraftControlKey(control))))setChartSelection(card,'primary');syncReferenceWeights(root,target,card,ranked);updateWeightSummary(card);refreshCardExplanation(card,target)});renderForecastReferenceChartV2(root,data,history);renderScoreDashboard(target)};
     const suggestions=()=>{const refs=chosen();return {conversion:parameterReference(refs.conversion,'conversion','conversion',data.target.conversion).value,direct:parameterReference(refs.direct_share,'direct_share','direct_share',data.target.direct_share).value,lock:parameterReference(refs.lock,'lock_rate','lock',data.target.lock_rate).value}};
     const setEstimate=createForecastEstimateLogger(root);
     let manualOverride=false,progressOverride={small:false,direct:false};
@@ -352,6 +381,7 @@
               if(input)input.checked=true;
             }
           });
+          syncReferenceWeights(root,target,card,ranked);
           updatePickerCount(card);refreshCardExplanation(card,target);
         });
         applySystemSuggestion();
@@ -649,6 +679,16 @@
     root.querySelectorAll('[data-forecast-ref-weight]').forEach(input=>input.oninput=()=>{const card=input.closest('[data-forecast-task]');updateWeightSummary(card);applySystemSuggestion();scheduleForecastUpdate()});
     root.querySelectorAll('[data-forecast-chart-ref]').forEach(input=>input.onchange=()=>{const card=input.closest('[data-forecast-task]');updatePickerCount(card);renderForecastReferenceChartV2(root,data,history,card)});
     root.querySelectorAll('[data-forecast-ref-quick]').forEach(button=>button.onclick=()=>{root.dataset.forecastDirty='true';const card=button.closest('[data-forecast-task]');setChartSelection(card,button.dataset.forecastRefQuick,button.dataset.brand||'');renderForecastReferenceChartV2(root,data,history,card)});
+    root._refreshVehiclePrices=()=>{
+      root._smallForecastRefreshReferences?.();
+      root._smallForecastUpdate?.();
+      refreshReferences();
+      applySystemSuggestion();
+      update();
+      root._steadyForecastRefreshReferences?.();
+      root._steadyForecastUpdate?.();
+      root._renderImportedForecast?.();
+    };
     targetSettings.querySelectorAll('[data-forecast-target]').forEach(control=>{
       let timer;
       const apply=()=>{refreshReferences();root._smallForecastRefreshReferences?.();root._steadyForecastRefreshReferences?.();applySystemSuggestion();root._smallForecastUpdate?.();update();root._steadyForecastUpdate?.();root._renderImportedForecast?.();};
@@ -689,7 +729,13 @@
     };input.onchange=()=>{clearTimeout(timer);apply()};input.oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>{if(root.isConnected)apply()},120)}});
     refreshReferences();applySystemSuggestion();update();activateForecastTab(state.forecastView||'result',false);bindForecastLifecycleNavigation(root);
     root._forecastDraftState=()=>({manualOverride,parameterOverrides:[...parameterOverrides],progressOverride:{...progressOverride}});
-    root._forecastRestoreDraft=(meta={})=>{parameterOverrides.clear();for(const field of (Array.isArray(meta.parameterOverrides)?meta.parameterOverrides:meta.manualOverride?['conversion','direct','lock']:[]))if(['conversion','direct','lock'].includes(field))parameterOverrides.add(field);manualOverride=parameterOverrides.size>0;progressOverride={small:!!meta.progressOverride?.small,direct:!!meta.progressOverride?.direct};refreshReferences();applySystemSuggestion();root._smallForecastUpdate?.();update();root._steadyForecastUpdate?.();root._syncParameterResets?.();activateForecastTab(state.forecastView||'result',false)};
+    root._forecastRestoreDraft=(meta={})=>{parameterOverrides.clear();for(const field of (Array.isArray(meta.parameterOverrides)?meta.parameterOverrides:meta.manualOverride?['conversion','direct','lock']:[]))if(['conversion','direct','lock'].includes(field))parameterOverrides.add(field);manualOverride=parameterOverrides.size>0;progressOverride={small:!!meta.progressOverride?.small,direct:!!meta.progressOverride?.direct};refreshReferences();
+      for (const card of root.querySelectorAll('[data-lifecycle-reference]')) {
+        const selectedByUser = [...card.querySelectorAll('[data-lifecycle-ref]')].some(control => root._forecastTouched.has(forecastDraftControlKey(control)));
+        if (selectedByUser) syncReferenceWeights(root, targetState(), card);
+        card._refreshLifecycleControls?.();
+      }
+      applySystemSuggestion();root._smallForecastUpdate?.();update();root._steadyForecastUpdate?.();root._syncParameterResets?.();activateForecastTab(state.forecastView||'result',false)};
     const referenceControls=[...root.querySelectorAll('[data-forecast-ref],[data-forecast-ref-weight],[data-lifecycle-ref],[data-lifecycle-weight]')];
     referenceControls.forEach((control,index)=>{
       const label=control.closest('label'),isSelect=control.tagName==='SELECT',slot=Number(control.dataset.refSlot||0);
@@ -699,12 +745,15 @@
       control.id=control.id||'forecast-reference-'+index;control.setAttribute('aria-label',name);label?.setAttribute('for',control.id);
       if (!isSelect) return;
       const button=document.createElement('button');button.type='button';button.className='forecast-reference-reset';button.textContent='恢复';
-      button.setAttribute('aria-label','恢复'+name+'的系统推荐值');button.title='仅恢复此项，其他参考及权重保留';wrapper.append(button);
+      button.setAttribute('aria-label','恢复'+name+'的系统推荐值');button.title='仅恢复此项，其他参考及手调权重保留';wrapper.append(button);
       button.onclick=event=>{
         event.preventDefault();event.stopPropagation();if(control.disabled)return;
         root._forecastTouched.delete(forecastDraftControlKey(control));
         // Reuse today's recommendation logic, but keep every unrelated manual control intact.
-        const others=forecastDraftControls(root).filter(item=>item!==control).map(item=>({item,value:item.value,checked:item.checked}));
+        const currentCard = control.closest('.forecast-ref-card');
+        const others=forecastDraftControls(root).filter(item=>item!==control &&
+          !(currentCard.contains(item) && item.matches('[data-forecast-ref-weight],[data-lifecycle-weight]')))
+          .map(item=>({item,value:item.value,checked:item.checked}));
         control.value='';
         if(control.dataset.forecastRef!==undefined)refreshReferences();
         else if(control.dataset.lifecycleRef.startsWith('small-'))root._smallForecastRefreshReferences?.();
@@ -806,6 +855,15 @@
       if(!event.target.matches(forecastDraftSelector))return;
       root._forecastTouched.add(forecastDraftControlKey(event.target));
       if(event.target.matches('[data-forecast-ref]'))event.target.closest('[data-forecast-task]')?.querySelectorAll('[data-forecast-ref],[data-forecast-chart-ref]').forEach(control=>root._forecastTouched.add(forecastDraftControlKey(control)));
+      if (event.target.matches('[data-forecast-ref],[data-lifecycle-ref]')) {
+        syncReferenceWeights(root,targetState(),event.target.closest('.forecast-ref-card'));
+      }
+      if (event.target.matches('[data-forecast-ref-weight],[data-lifecycle-weight]')) {
+        const card = event.target.closest('.forecast-ref-card');
+        for (const input of card.querySelectorAll('[data-forecast-ref-weight],[data-lifecycle-weight]')) {
+          root._forecastTouched.add(forecastDraftControlKey(input));
+        }
+      }
       root._syncParameterResets?.();
       root.dataset.forecastDirty='true';root.setAttribute('aria-busy','true');
       const feedback=(root._forecastToolbar || root).querySelector('[data-forecast-feedback]');if(feedback){feedback.dataset.state='loading';feedback.querySelector('span').textContent='正在应用参数…'}

@@ -14,10 +14,51 @@ from core.forecast_summary import (
     public_forecast_tables, read_public_forecast, visible_target_names, table_records,
 )
 from tools.refresh_sales_forecast_data import forecast_weekly_orders, write_rows
-from modules.sales_forecast import _history_item, _target_options
+from modules.sales_forecast import _attach_reference_attributes, _history_item, _target_options
 
 
 class PublicForecastTablesTests(TestCase):
+    def test_whole_vehicle_prices_keep_units_and_publication_dates(self):
+        from core.forecast_summary import summary_scope
+        from core.models import Subject
+        from modules.sales_forecast import SalesForecastModule
+
+        book = self.make_public(master_periods={
+            '厂商指导价（元）': 328000, '起售价（万元）': 31.98, '预售价': '33.98万元', '选配价（元）': 9000,
+        })
+        self.addCleanup(book.close)
+        record = table_records(book, MASTER_SHEET)[0]
+        self.assertEqual(record['起售价（元）'], 319800)
+        self.assertEqual(record['预售起售价（元）'], 339800)
+        module = SalesForecastModule()
+        with summary_scope(module.summary_path, book):
+            for day, expected in (('2025-12-31', None), ('2026-01-02', 339800), ('2026-01-03', 339800),
+                                  ('2026-01-04', 319800), ('2026-01-12', 319800)):
+                module.set_config({'forecast_as_of_date': day, 'sandbox_replay': True})
+                dashboard = module.build(None, Subject('all', '全部', 'group'))
+                data = dashboard.views['week']['pages']['预测方案']['workspace']['data']
+                for item in [data['target'], *data['targets'], *data['history'], *data['small_order_history']]:
+                    self.assertEqual(item['price_yuan'], expected, (day, item.get('model')))
+
+    def test_prices_do_not_guess_units_or_borrow_sibling_values(self):
+        from core.model_identity import model_key, vehicle_prices
+
+        self.assertEqual(vehicle_prices({'指导价(万元)': '29.98'}), {'起售价（元）': 299800})
+        self.assertEqual(vehicle_prices({'指导价': '320,000元'}), {'起售价（元）': 320000})
+        self.assertEqual(vehicle_prices({'指导价': 25, '起售价（元）': True, '预售价（万元）': -3, '选配金（元）': 6000}), {})
+        self.assertEqual(vehicle_prices({'起售价（万元）': '28元', '指导价（万元）': '28~35'}), {})
+        targets = [{'name': name, 'primary_generation': '车 2025款', 'secondary_generation': name}
+                   for name in ('车 A', '车 B')]
+        refs = [{'model': name} for name in ('车 A', '车 B', '车 2025款')]
+        master = {model_key(row['name']): {'primary_generation': '车 2025款'} for row in targets}
+        master[model_key('车 A')]['指导价（元）'] = 329000
+        _attach_reference_attributes(targets, refs, master, date(2026, 1, 4), False)
+        self.assertEqual([r['primary_generation'] for r in refs], ['车 2025款'] * 3)
+        self.assertEqual([r['price_yuan'] for r in refs], [329000, None, None])
+        master[model_key('车 B')]['指导价（元）'] = 297000
+        _attach_reference_attributes(targets, refs, master, date(2026, 1, 4), False)
+        self.assertEqual([r['price_yuan'] for r in refs], [329000, 297000, 297000])
+
     def test_summary_completes_exact_stage_hours_and_calendar_fields(self):
         def customize(data):
             profile = data['actuals'][0]
