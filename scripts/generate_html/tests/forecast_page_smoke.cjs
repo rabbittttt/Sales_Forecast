@@ -93,7 +93,7 @@ async function checkLayout(page, frame, {singleCampaign}) {
     assert.deepEqual(modelStyle, tierStyle);
     assert.equal(modelStyle[0], width <= 640 ? '44px' : '36px');
     assert.equal(modelStyle[1], '0px 12px');
-    assert.equal(modelStyle[2], '8px');
+    assert.equal(modelStyle[2], '12px');
     assert.equal(modelStyle[3], '14px');
     assert.equal(modelStyle[4], 'rgb(255, 255, 255)');
     assert.equal(modelStyle[6], 'rgb(40, 89, 245)');
