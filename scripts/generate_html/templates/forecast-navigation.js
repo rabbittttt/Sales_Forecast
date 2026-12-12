@@ -113,6 +113,19 @@
     if(FORECAST_APP)renderNav();
     if(writeHistory)syncUrl("push");
   }
+  // The active stage can move outside the scrolling strip when the workbench narrows.
+  function revealForecastStage(){
+    const stageNav = $('#moduleNav');
+    const current = stageNav?.querySelector('[aria-current="page"]');
+    if (!current || !current.offsetWidth) return;
+    const strip = stageNav.scrollWidth > stageNav.clientWidth ? stageNav : stageNav.parentElement;
+    if (strip.scrollWidth <= strip.clientWidth) return;
+    const bounds = strip.getBoundingClientRect(), tab = current.getBoundingClientRect();
+    if (tab.left < bounds.left || tab.right > bounds.right) {
+      current.scrollIntoView({block:'nearest', inline:'nearest'});
+    }
+  }
+  if (FORECAST_APP) window.addEventListener('resize',revealForecastStage,{passive:true});
   function renderNav(){
     const item=subject();
     if(FORECAST_APP){
@@ -125,11 +138,7 @@
         return `<button type="button" data-forecast-nav="${option.id}" aria-label="${option.label}" class="${active?'active':''}"${active?' aria-current="page"':''}><svg class="module-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${forecastNavIcons[option.id]}"/></svg>${option.label}</button>`;
       }).join('');
       const stageNav = $('#moduleNav');
-      const current = stageNav.querySelector('[aria-current="page"]');
-      const strip = stageNav.parentElement;
-      if (current && (stageNav.scrollWidth > stageNav.clientWidth || strip.scrollWidth > strip.clientWidth)) {
-        current.scrollIntoView({block:'nearest', inline:'nearest'});
-      }
+      requestAnimationFrame(revealForecastStage);
       stageNav.onclick=async event=>{
         const button=event.target.closest('[data-forecast-nav]'),id=button?.dataset.forecastNav;if(!forecastStages.some(stage=>stage.id===id))return;captureForecastDraft();
         if(state.module!=='sales_forecast'){state.module='sales_forecast';state.forecastStage=id;state.forecastStageAuto=false;if(await ensureState()===false)return;await renderAll();syncUrl('push');}

@@ -89,7 +89,7 @@ body.forecast-app .forecast-workspace.forecast-studio .forecast-scale-details>.f
 body.forecast-app .forecast-workspace.forecast-studio .forecast-scenarios {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 body.forecast-app .forecast-workspace.forecast-studio .forecast-scenario {border-radius:10px}
 body.forecast-app .forecast-workspace.forecast-studio .forecast-scenario-head {padding:10px 12px}
-body.forecast-app .forecast-workspace.forecast-studio .forecast-metric-strip {row-gap:10px;padding:12px 2px}
+body.forecast-app .forecast-workspace.forecast-studio .forecast-metric-strip {row-gap:10px;padding:12px}
 body.forecast-app .forecast-workspace.forecast-studio .forecast-metric.primary strong {font-size:28px}
 body.forecast-app .forecast-workspace.forecast-studio .forecast-decision-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
 body.forecast-app .forecast-workspace.forecast-studio .forecast-decision-card {padding:12px;border-radius:10px}
@@ -375,6 +375,7 @@ body.forecast-app .module-bar .module-nav :is(button, a) .module-icon { width: 1
 :root {
   --toolbar-height: 64px;
   --navigation-gutter: 24px;
+  --tab-gutter: 32px;
   --navigation-height: 56px;
   --dashboard-gap: 16px;
 }
@@ -398,10 +399,10 @@ body.forecast-app .topbar .topbar-end {
 body.forecast-app .topbar .filters { flex: 0 0 auto; flex-wrap: nowrap; }
 body.forecast-app .topbar .filters > * { flex-shrink: 0; }
 @media (max-width: 700px) {
-  :root { --navigation-gutter: 12px; }
+  :root { --navigation-gutter: 12px; --tab-gutter: 12px; }
 }
 body.forecast-app .topbar { width:100%; padding-inline:var(--navigation-gutter); }
-body.forecast-app .module-bar { width:100%; padding-inline:32px; }
+body.forecast-app .module-bar { width:100%; padding-inline:var(--tab-gutter); }
 body.forecast-app .module-bar {
   height: calc(var(--navigation-height) + 1px);
   padding-block: 0;
@@ -416,7 +417,7 @@ body.forecast-app .module-bar .module-nav {
   scrollbar-width: thin;
 }
 body.forecast-app .module-bar .module-nav button { flex: none; }
-body.forecast-app .workspace:has(#page) { padding-top: var(--dashboard-gap); }
+body.forecast-app .workspace:has(#page) { padding-inline:var(--navigation-gutter); padding-top:var(--dashboard-gap); }
 @media (max-width: 700px) {
   body.forecast-app .topbar {
     flex-direction: column;
@@ -622,12 +623,12 @@ body.forecast-app .module-bar .top-actions {grid-area:time; color:var(--muted); 
 body.forecast-app #forecastHeaderTools:not([hidden]),
 body.forecast-app #forecastHeaderTools > .forecast-target-meta {display:contents}
 #forecastHeaderTools .forecast-header-actions {
-  grid-area:reset; justify-self:end; margin-inline-end:calc(var(--navigation-gutter) - 32px);
+  grid-area:reset; justify-self:end; margin-inline-end:calc(var(--navigation-gutter) - var(--tab-gutter));
   display:flex; align-items:center; gap:6px; flex:none;
 }
 #forecastHeaderTools [data-forecast-reset] {
-  white-space:nowrap; cursor:pointer; padding:6px 10px;
-  border:1px solid var(--line); border-radius:7px; background:var(--card); color:var(--primary-strong); font-weight:600;
+  white-space:nowrap; cursor:pointer; padding:6px 10px; min-height:34px;
+  border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--primary-strong); font-weight:600;
 }
 body.forecast-app #forecastHeaderTools .forecast-target-tabs {
   grid-area:views; display:flex; justify-self:start; align-items:center; gap:2px;
@@ -651,7 +652,7 @@ body.forecast-app #forecastHeaderTools .forecast-target-tabs {
   grid-area:tools; display:flex; align-items:center; justify-content:flex-end; gap:8px;
 }
 .forecast-header-status .forecast-stage-status {color:var(--primary-strong); font-weight:600}
-.forecast-header-menu > summary {background:var(--surface-muted); list-style:none}
+.forecast-header-menu > summary {display:flex;align-items:center;min-height:34px;border-radius:10px;background:var(--surface-muted);list-style:none}
 .forecast-header-menu > summary::after {content:"▾"; padding-left:5px}
 .forecast-header-menu[open] > summary::after {content:"▴"}
 .forecast-header-menu > summary .forecast-source-brief {display:none}
@@ -726,6 +727,7 @@ body.forecast-app .module-bar #moduleNav button {
   transition:color .16s ease, border-color .16s ease, background-color .16s ease;
 }
 body.forecast-app .module-bar #moduleNav {scrollbar-width:none; overscroll-behavior-x:contain}
+body.forecast-app .module-bar #moduleNav button:focus-visible {outline:2px solid var(--primary);outline-offset:-3px}
 body.forecast-app .module-bar #moduleNav button:hover,
 body.forecast-app .module-bar #moduleNav button[aria-current="page"] {
   background:var(--primary-soft); color:var(--primary-strong);
@@ -781,7 +783,7 @@ body.forecast-app #forecastHeaderTools .forecast-target-tabs button:hover {backg
     align-items:center;
     gap:8px;
     height:calc(var(--navigation-height) + 1px);
-    padding:0 var(--navigation-gutter);
+    padding:0 var(--tab-gutter);
     overflow:auto hidden;
     scrollbar-width:none;
   }
@@ -807,8 +809,8 @@ body.forecast-app #forecastHeaderTools .forecast-target-tabs button:hover {backg
 
 #forecastSandboxActions:not([hidden]) {display:inline-flex; align-items:center; gap:6px; flex:none}
 #forecastSandboxActions :is(a,button) {
-  display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; min-height:30px;
-  padding:4px 10px; border:1px solid var(--line-strong); border-radius:7px; background:var(--surface-muted);
+  display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; min-height:34px;
+  padding:4px 10px; border:1px solid var(--line); border-radius:10px; background:var(--surface-muted);
   color:var(--ink-2); font:500 13px/1.3 var(--ui-font); white-space:nowrap; text-decoration:none; cursor:pointer;
 }
 #forecastSandboxActions :is(a,button):hover {background:var(--primary-soft); border-color:var(--line-strong); color:var(--primary-strong)}
@@ -822,7 +824,7 @@ body.forecast-sandbox-active #forecastSandboxActions > :first-child:hover {filte
   body.forecast-app .topbar .brand-mark {width:20px;height:20px}
   .planhub-embedded .brand > div {grid-column:1/-1}
   body.forecast-app .topbar .brand strong {overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-  #forecastSandboxActions :is(a,button) {min-height:28px; padding:3px 7px}
+  #forecastSandboxActions :is(a,button) {padding:3px 7px}
 }
 
 /* --- UI polish: legends, scroll hints, layout toggle, narrow nav, dirty resets, ranking anchors --- */
@@ -877,19 +879,14 @@ body.forecast-app .forecast-workspace.forecast-studio .forecast-decision-grid[da
   .forecast-workspace.forecast-studio .forecast-layout-toggle { display:none; }
 }
 @media (max-width: 600px) {
-  body.forecast-app .module-bar #moduleNav button { padding:0 8px; gap:4px; font-size:13px; }
   body.forecast-app #forecastHeaderTools .forecast-target-tabs button { padding:0 4px; font-size:12px; }
+  .forecast-workspace.forecast-studio .forecast-metric-strip > .forecast-metric:last-child:nth-child(odd) {grid-column:1 / -1}
 }
 @media (max-width: 480px) {
-  body.forecast-app .module-bar #moduleNav button { padding:0 5px; gap:3px; font-size:12px; }
-  body.forecast-app .module-bar #moduleNav button .module-icon { display:none; }
   body.forecast-app .module-bar #forecastHeaderTools .forecast-target-tabs { padding-inline-start:4px; }
 }
 
-/* Sandbox mode banner & subtle topbar accent */
-body.forecast-sandbox-active .topbar {
-  border-top:3px solid var(--primary);
-}
+/* Sandbox status is shown by the banner and action button. */
 .forecast-sandbox-banner {
   display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;
   padding:7px 12px; border:1px solid #c7dafc; border-radius:10px;
