@@ -43,12 +43,16 @@ async function checkResearchNav({page,frame},origin) {
   assert.equal(await frame.locator('#forecastSandboxActions a').count(),0);
   for (const width of [390,1440]) {
     await page.setViewportSize({width,height:900});
+    const nav = frame.locator('.forecast-main-nav');
+    const titleHeight = (await nav.boundingBox()).height;
     for (const [view,text] of [['backtest','方法对比'],['sandbox','trial']]) {
       const control = tab(view);
       const bounds = await control.boundingBox();
       assert(bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.height >= 44);
       await control.click();
       await embedded.locator('main').filter({hasText:text}).waitFor();
+      assert.equal((await nav.boundingBox()).height, titleHeight, view + ' must preserve the title bar height');
+      assert(await nav.evaluate(el => el.scrollWidth <= el.clientWidth + 1), view + ' navigation fits the title bar');
       assert.equal(await control.getAttribute('aria-current'), 'page');
       assert.equal(await frame.locator('.topbar').isVisible(), false);
       assert.equal(await frame.locator('.app-shell').isVisible(), false);
