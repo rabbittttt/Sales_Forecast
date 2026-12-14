@@ -49,6 +49,10 @@
 
   function markWorkspace(view) {
     const active = view === 'forecast' ? 'forecast' : 'research';
+    if (document.documentElement.classList.contains('planhub-embedded')) {
+      if (active === 'forecast') document.querySelector('.module-bar').append(researchNav);
+      else if (researchNav.parentElement !== document.body) researchPanel.before(researchNav);
+    }
     for (const item of researchNav.querySelectorAll('[data-workspace-view]')) {
       if (item.dataset.workspaceView === active) item.setAttribute('aria-current','page');
       else item.removeAttribute('aria-current');
@@ -101,7 +105,7 @@
     researchPanel.replaceChildren();
     researchPanel.hidden = !embedded;
     if (!embedded) {
-      researchNav.querySelector('[aria-current]').focus({preventScroll:true});
+      researchNav.querySelector(researchNav.closest('.module-bar') ? '[data-workspace-view="research"]' : '[aria-current]').focus({preventScroll:true});
       window.dispatchEvent(new Event('resize'));
       return true;
     }
@@ -204,11 +208,11 @@
       tabs.append(button);
     }
     researchNav.append(tabs);
-    markWorkspace(baseWorkspace);
     researchPanel = document.createElement('section');
     researchPanel.className = 'forecast-study-panel';
     researchPanel.hidden = true;
     document.querySelector('.topbar').before(researchNav,researchPanel);
+    markWorkspace(baseWorkspace);
     window.addEventListener('message',researchMessage);
     if (!localReport && sandboxQuery.has('workspace')) requestAnimationFrame(() => syncResearchView());
     return true;

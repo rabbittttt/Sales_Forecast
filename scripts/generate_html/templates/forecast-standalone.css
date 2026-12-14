@@ -1028,26 +1028,35 @@ body.forecast-app .forecast-workspace.forecast-studio .forecast-decision-grid[da
   content:""; position:absolute; inset:auto 0 -1px; height:3px; background:var(--primary);
 }
 #forecastSandboxActions[hidden], .forecast-research-tabs[hidden], .forecast-research-tabs button[hidden],
-body.forecast-app :is(.forecast-main-nav ~ .topbar,.forecast-weight-editor > .topbar):has(> #forecastNavParameters) > .brand,
+body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > .topbar):has(> #forecastNavParameters) > .brand,
 body.forecast-app.forecast-study-open > :is(.topbar,.app-shell,.skip-link,.toast,.page-loading) {display:none !important}
-body.forecast-app :is(.forecast-main-nav ~ .topbar,.forecast-weight-editor > .topbar):has(> #forecastNavParameters) .topbar-main {margin:0; flex:1}
-body.forecast-app :is(.forecast-main-nav ~ .topbar,.forecast-weight-editor > .topbar):has(> #forecastNavParameters) .filters {justify-content:start}
-body.forecast-app :is(.forecast-main-nav ~ .topbar,.forecast-weight-editor > .topbar) #subjectSelect {width:100%}
-body.forecast-app :is(.forecast-main-nav ~ .topbar,.forecast-weight-editor > .topbar):has(> #forecastNavParameters) .filters label:first-child {flex:1}
+body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > .topbar):has(> #forecastNavParameters) .topbar-main {margin:0; flex:1}
+body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > .topbar):has(> #forecastNavParameters) .filters {justify-content:start}
+body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > .topbar) #subjectSelect {width:100%}
+body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > .topbar):has(> #forecastNavParameters) .filters label:first-child {flex:1}
 @media (min-width:1280px) {
-  body.forecast-app :is(.forecast-main-nav ~ .topbar,.forecast-weight-editor > .topbar):has(> #forecastNavParameters) .topbar-main {flex:0 0 17%}
-  body.forecast-app :is(.forecast-main-nav ~ .topbar,.forecast-weight-editor > .topbar) #forecastNavParameters {flex:1; min-width:0}
-  body.forecast-app :is(.forecast-main-nav ~ .topbar,.forecast-weight-editor > .topbar) #forecastNavParameters .forecast-target-form {
+  body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > .topbar):has(> #forecastNavParameters) .topbar-main {flex:0 0 17%}
+  body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > .topbar) #forecastNavParameters {flex:1; min-width:0}
+  body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > .topbar) #forecastNavParameters .forecast-target-form {
     grid-template-columns:repeat(3,minmax(0,1.4fr)) repeat(2,minmax(144px,1.7fr) minmax(76px,1fr) minmax(72px,1fr)) !important;
   }
-  body.forecast-app :is(.forecast-main-nav ~ .topbar,.forecast-weight-editor > .topbar) #forecastNavParameters .forecast-target-form select {
+  body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > .topbar) #forecastNavParameters .forecast-target-form select {
     min-width:0; width:100%;
   }
 }
-@media (max-width:1150px) {
-  .planhub-embedded .forecast-main-nav ~ .app-shell .forecast-header-menu .forecast-target-sources {
-    top:calc(var(--toolbar-height) + var(--navigation-height) + var(--workspace-nav-height) + 1px);
-  }
+@media (min-width:1151px) and (max-width:1260px) {
+  body.forecast-app .module-bar:has(#forecastHeaderTools):has(> .forecast-main-nav) #moduleNav button {padding-inline:6px}
+  body.forecast-app .module-bar:has(#forecastHeaderTools):has(> .forecast-main-nav) {column-gap:6px}
+  body.forecast-app .module-bar:has(#forecastHeaderTools):has(> .forecast-main-nav) .forecast-header-actions {margin-inline-end:0}
+  .module-bar > .forecast-main-nav button svg {display:none}
+}
+.module-bar > .forecast-main-nav {
+  grid-area:1 / 6; order:1; align-items:center; padding:0; border:0;
+}
+.module-bar > .forecast-main-nav [data-workspace-view="forecast"] {display:none}
+.module-bar > .forecast-main-nav [data-workspace-view="research"] {
+  min-height:36px; padding:0 10px; border:1px solid var(--line); border-radius:var(--control-radius);
+  font-size:var(--type-body); color:var(--primary-strong);
 }
 .forecast-research-tabs:not([hidden]) {
   display:flex; flex:1; gap:4px; align-self:center; margin-left:12px; padding-left:12px; border-left:1px solid var(--line);
