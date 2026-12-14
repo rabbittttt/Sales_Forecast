@@ -16,7 +16,7 @@
   };
   const main=document.querySelector('main');
   const exit=new URL(location.href);
-  for(const key of ['study','model','stage','day','owner','checkpoint','metric'])exit.searchParams.delete(key);
+  for(const key of ['study','model','stage','day','owner','checkpoint','metric','activity','label','batch','method','entry','sandbox','workspace','slice','replay'])exit.searchParams.delete(key);
   $('exit').href=exit.href;
   let catalog,current,metric,trial,root,serial=0;
   function choices(id,values,value,formatter=v=>name[v]||v){
@@ -54,6 +54,7 @@
       const values=read(root);
       const n=$('method').value==='参数法'?values.second:values.primary;
       tune();$('amount').value=Number.isFinite(n)?Math.round(n):'';
+      refreshComparison?.();
       $('error').textContent=Number.isFinite(n)?'本次试算 · 沙盒权重':'沙盒权重下未出数';
     }catch(e){fail(e)}finally{if(token===serial&&!locked)reuse.disabled=false}
   };
@@ -74,7 +75,7 @@
     const wasLocked=!!locked;
     ++serial;
     rounds=[];
-    $('outcome').replaceChildren();
+    clearComparison();
     $('error').textContent='';
     resetRound();
     if(wasLocked)tune();
@@ -85,17 +86,111 @@
   function attemptKey(c){
     return ledgerKey+':'+JSON.stringify([catalog.source,c.activity,c.cutoff,c.label,metric]);
   }
+  let refreshComparison;
+  function originalId(){
+    if(query.get('activity')===current.activity&&query.get('label')===current.label&&
+       query.get('day')===current.cutoff&&query.get('metric')===metric)return query.get('entry')||'';
+    return '';
+  }
+  function currentQuote(){
+    return {key:current.key,source:'本次试算',activity:current.activity,model:current.model,
+      stage:current.stage,metric,label:current.label,cutoff:current.cutoff,
+      periodStart:current.periodStart,periodEnd:current.periodEnd,amount:$('amount').valueAsNumber,
+      method:[$('method').value,$('parameterSelect').value].filter(Boolean).join(' · '),
+      methods:trial.rows.map(r=>({method:r.method,prediction:r.prediction}))};
+  }
+  function clearComparison(){
+    refreshComparison=null;
+    $('outcome').replaceChildren();
+    $('archiveFrame').removeAttribute('src');
+  }
+  $('amount').addEventListener('input',()=>refreshComparison?.());
+
+  // Normal review and locked rounds share the same settlement and archive
+  // checks. Only locked rounds are written to the blind attempt ledger.
+  async function compare(records,token){
+    const results=[];
+    for(const r of records){
+      const answer=await get('reveal',{key:r.key,metric:r.metric,locked:r.amount,breakdown:'1'});
+      if(token!==serial)return;
+      const archived=[];
+      if(answer.hasArchive&&Number.isFinite(answer.actual)){
+        try{
+          const doc=await mounts(endpoint('archive',{key:r.key,metric:r.metric,locked:r.amount,
+            subject:current.primary,forecastCampaign:r.model,forecastStage:r.stage,sandbox:'1'}),token,null,'archiveFrame');
+          if(token!==serial)return;
+          if(doc?._forecastComparison?.name!==r.model)throw Error();
+          const values=read(doc,r);
+          archived.push([r.methods[0].method,values.primary]);
+          if(r.stage==='launch')archived.push(['参数法',values.second]);
+        }catch{archived.push(['无可还原结果',null])}
+      }
+      results.push({r,answer,archived});
+    }
+    if(token!==serial)return;
+    function draw(){
+      const comparison=[],factors=[];
+      for(const {r,answer,archived} of results){
+        const actual=answer.actual;
+        const entry=(source,m,n)=>{
+          const error=Number.isFinite(n)&&Number.isFinite(actual)?n-actual:null;
+          comparison.push([r.label,source,m,num(n),num(actual),error==null?answer.reason||'未出数':
+            (error===0?'准确':(error>0?'高估 ':'低估 ')+num(Math.abs(error))),num(Math.abs(error??NaN))]);
+        };
+        const quote=blind?r:currentQuote();
+        entry(quote.source,quote.method,quote.amount);
+        for(const [method,value] of archived)entry('当日留档重放 · 发布时默认值',method,value);
+        for(const m of r.methods)entry('现有汇总回算',m.method,m.prediction);
+        for(const item of answer.breakdown||[]){
+          if(!r.methods.some(m=>m.method===item.method&&m.prediction===item.prediction))continue;
+          for(const step of item.steps){
+            factors.push([r.label,item.method,step.name,num(step.before),num(step.after),signed(step.contribution)]);
+          }
+          factors.push([r.label,item.method,'未解释差额','—','—',signed(item.unexplained)]);
+        }
+      }
+      const heading=document.createElement('h2');
+      heading.textContent=blind?'盲测结果':'试算与实绩';
+      $('outcome').replaceChildren(heading,table(['时点','来源','方法','报数（台）','实绩（台）','偏差方向','绝对误差（台）'],comparison));
+      if(embedded&&!blind&&originalId()){
+        const open=document.createElement('button');
+        open.dataset.original='';
+        open.textContent='原回测明细';
+        open.onclick=()=>parent.postMessage({type:'forecast:original',values:{entry:originalId()}},location.origin);
+        heading.prepend(open);
+      }
+      if(factors.length){
+        const title=document.createElement('h3');
+        title.textContent='原方法偏差拆解 · 按表中顺序逐项替换（台）';
+        $('outcome').append(title,table(['时点','方法','替换项','替换前','替换后','偏差贡献'],factors));
+      }
+    }
+    if(!blind)refreshComparison=draw;
+    draw();
+  }
   function resetRound(){
     locked=null;done=false;
     $('title').textContent=blind?'盲测报数':'本次试算';
     for(const el of document.querySelectorAll('#actions button'))el.remove();
     $('amount').disabled=$('method').disabled=false;
-    if(!blind)return;
     const button=(text,id,run)=>{
       const b=document.createElement('button');
       b.id=id;b.textContent=text;b.onclick=()=>Promise.resolve().then(run).catch(fail);
       $('actions').append(b);return b;
     };
+    if(!blind){
+      const check=button('对比实绩','compare',async()=>{
+        if(!$('amount').reportValidity())return;
+        const token=serial;
+        check.disabled=true;
+        try{
+          await compare([currentQuote()],token);
+          if(token===serial)$('outcome').scrollIntoView({block:'nearest'});
+        }finally{if(token===serial)check.disabled=false}
+      });
+      check.className='main';
+      return;
+    }
     const lock=button('锁定报数','lock',commit);
     lock.className='main';
     const next=button('下一时点','next',advance);
@@ -111,11 +206,9 @@
     }
     function commit(){
       if(locked||!$('amount').reportValidity())return;
-      const record={key:current.key,source:'用户本次试算',edition:catalog.edition,
-        activity:current.activity,model:current.model,stage:current.stage,metric,label:current.label,cutoff:current.cutoff,
-        periodStart:current.periodStart,periodEnd:current.periodEnd,amount:$('amount').valueAsNumber,method:[$('method').value,$('parameterSelect').value].filter(Boolean).join(' · '),when:new Date().toISOString(),
+      const record={...currentQuote(),source:'用户本次试算',edition:catalog.edition,when:new Date().toISOString(),
         params:$('parameterSelect').value?{scheme:$('parameterSelect').value}:Object.fromEntries([...$('tuning').querySelectorAll('input')].map(i=>[i.id,i.value])),
-        methods:trial.rows.map(r=>({method:r.method,prediction:r.prediction})),observed:trial.observed};
+        observed:trial.observed};
       try{localStorage.setItem(key,JSON.stringify([...saved(),record]))}
       catch{$('error').textContent='浏览器存储不可用，本轮仅保存在本页'}
       locked=record;rounds.push(record);reuse.disabled=true;
@@ -132,33 +225,12 @@
       if(!locked||done)return;
       const token=serial;
       show.disabled=next.disabled=true;
-      const comparison=[];
-      for(const r of rounds.slice()){
-        const answer=await get('reveal',{key:r.key,metric:r.metric,locked:r.amount});
-        if(token!==serial)return;
-        const actual=answer.actual,entry=(source,m,n)=>{
-          const error=Number.isFinite(n)&&Number.isFinite(actual)?n-actual:null;
-          comparison.push([r.label,source,m,num(n),num(actual),error==null?answer.reason||'未出数':
-            (error===0?'准确':(error>0?'高估 ':'低估 ')+num(Math.abs(error))),num(Math.abs(error??NaN))]);
-        };
-        entry(r.source,r.method,r.amount);
-        for(const m of r.methods)entry('现有汇总回算',m.method,m.prediction);
-        if(answer.hasArchive&&Number.isFinite(actual)){
-          try{
-            const doc=await mounts(endpoint('archive',{key:r.key,metric:r.metric,locked:r.amount,
-              subject:current.primary,forecastCampaign:r.model,forecastStage:r.stage,sandbox:'1'}),token);
-            if(token!==serial)return;
-            if(doc?._forecastComparison?.name!==r.model)throw Error();
-            const values=read(doc,r);
-            const source='当日留档重放 · 发布时默认值';
-            entry(source,r.methods[0].method,values.primary);
-            if(r.stage==='launch')entry(source,'参数法',values.second);
-          }catch{entry('当日留档 · 无可还原结果','—',null)}
-        }
+      try{
+        await compare(rounds.slice(),token);
+        if(token===serial)done=true;
+      }catch(error){
+        if(token===serial){show.disabled=false;throw error}
       }
-      if(token!==serial)return;
-      done=true;
-      $('outcome').replaceChildren(table(['时点','来源','方法','报数（台）','实绩（台）','偏差方向','绝对误差（台）'],comparison));
     }
   }
   function select(changed){
@@ -173,7 +245,10 @@
     rows=rows.filter(c=>c.model===model).sort((a,b)=>a.cutoff.localeCompare(b.cutoff)||(a.hourEnd??24)-(b.hourEnd??24));
     metric=choices('metric',catalog.targets[stage],initial?query.get('metric'):$('metric').value);
     const day=initial?query.get('day'):current?.cutoff;
-    const prefer=(initial&&rows.find(c=>c.key===query.get('checkpoint')))||rows.find(c=>c.cutoff===day&&c.hourEnd==null)||rows.find(c=>c.day===3&&c.hourEnd==null)||rows[0];
+    const exact=initial&&rows.find(c=>query.has('checkpoint')?c.key===query.get('checkpoint'):
+      c.activity===query.get('activity')&&c.cutoff===day&&c.label===query.get('label'));
+    const filtered=initial&&!query.has('activity')&&rows.find(c=>c.label===query.get('label'));
+    const prefer=exact||filtered||rows.find(c=>c.cutoff===day&&c.hourEnd==null)||rows.find(c=>c.day===3&&c.hourEnd==null)||rows[0];
     const key=choices('day',rows.map(c=>c.key),['metric','day'].includes(changed)?$('day').value:prefer.key,
       k=>{const c=rows.find(v=>v.key===k);return c.cutoff+' · '+c.label});
     const previous=current;
@@ -183,13 +258,18 @@
         (changed==='day'&&$('day').selectedIndex<=rows.indexOf(previous))))rounds=[];
     const only=$('model').selectedOptions[0];
     $('activityFilter').hidden=$('model').options.length===1&&only?.text===$('primary').selectedOptions[0]?.text;
-    start().catch(fail);
+    if(initial&&!exact&&(query.has('activity')||query.has('checkpoint'))){
+      $('day').selectedIndex=-1;
+      $('error').textContent='当前批次无对应活动或时点 · '+wanted+' '+(day||'')+' '+(query.get('label')||'');
+      return;
+    }
+    start(initial?query.get('method'):'').catch(fail);
   }
-  function mounts(url,token,customWeights){
+  function mounts(url,token,customWeights,id='engine'){
     return new Promise((resolve,reject)=>{
       const iframe=document.createElement('iframe');
-      iframe.id='engine';iframe.hidden=true;iframe.title='隔离计算';
-      $('engine').replaceWith(iframe);
+      iframe.id=id;iframe.hidden=true;iframe.title=$(id).title;
+      $(id).replaceWith(iframe);
       const expires=Date.now()+30000;
       iframe.onload=()=>{
         const check=()=>{
@@ -243,10 +323,17 @@
     }
     return [...new Set(list)];
   }
-  async function start(){
+  function rememberPoint(){
+    if(!embedded||!current)return;
+    const {model,primary,stage,activity,label,cutoff:day,key:checkpoint}=current;
+    parent.postMessage({type:'forecast:point',values:{
+      model,primary,stage,activity,label,day,checkpoint,metric,method:$('method').value,
+      entry:originalId(),batch:query.get('batch')||''}},location.origin);
+  }
+  async function start(preferred){
     const token=++serial;
     $('error').textContent='正在计算…';main.hidden=true;
-    $('amount').value='';$('outcome').replaceChildren();
+    $('amount').value='';clearComparison();
     const mounted=await mounts(endpoint('frame',{subject:'replay',forecastStage:current.stage,forecastCampaign:current.model}),token);
     if(token!==serial)return;
     root=mounted;
@@ -256,6 +343,9 @@
     if(token!==serial)return;
     trial=snapshot;
     $('source').textContent=(trial.testBatch?'测试数据 · ':'')+(current.hasArchive?'当日有留档，发布时点可能早于收盘 · ':'当前截点无留档 · ')+'现有汇总按截止日重算 · 当时的配置版本、补录及历史手调值不可恢复';
+    if(query.get('batch')&&query.get('batch')!==catalog.edition){
+      $('source').prepend('与所选回测批次不同 · ');
+    }
     const amount=document.createElement('b');amount.className='amount';amount.textContent=num(trial.observed)+' 台';
     $('observed').replaceChildren(current.stage==='steady'?'已知累计锁单':'已知累计',amount);
     const refsLabel=document.createElement('span');
@@ -271,8 +361,8 @@
       r.method,num(r.prediction),signed([a,r.prediction].every(Number.isFinite)?r.prediction-a:null),
       r.ratio!=null?'历史进度 '+num(r.ratio*100)+'% · '+r.ratioN+' 个活动':r.rate!=null?'日均 '+num(r.rate):r.prediction==null?'有效输入不足':'原方法'
     ])),suggestion);
-    choices('method',trial.rows.map(r=>r.method),trial.selected);
-    resetRound();tune();
+    choices('method',trial.rows.map(r=>r.method),trial.rows.some(r=>r.method===preferred)?preferred:trial.selected);
+    resetRound();tune();rememberPoint();
     $('error').textContent='';main.hidden=false;
   }
   function input(label,id,value,max){
@@ -307,6 +397,7 @@
       if(!select.value){tune();return}
       const estimate=options[select.value];
       $('amount').value=Math.round(estimate);
+      refreshComparison?.();
       $('parameterDelta').textContent='较原参数 '+signed(estimate-row.prediction)+' 台';
       $('tuning').hidden=true;
       $('calculate').parentElement.hidden=true;
@@ -327,8 +418,9 @@
     reuse.hidden=!savedWeights()||![trial.baseline,'参数法'].includes(row.method);
     reuse.disabled=false;
     $('calculate').disabled=row.prediction==null;
+    refreshComparison?.();
   }
-  $('method').onchange=tune;
+  $('method').onchange=()=>{tune();rememberPoint()};
   $('calculate').onclick=async()=>{
     for(const el of $('tuning').querySelectorAll('input'))if(!el.reportValidity())return;
     const token=serial,method=$('method').value;
@@ -346,6 +438,7 @@
     }else if($('progress'))n=trial.observed*100/$('progress').valueAsNumber;
     else n=row.prediction*$('multiplier').valueAsNumber/100;
     $('amount').value=Number.isFinite(n)?Math.round(n):'';
+    refreshComparison?.();
     $('error').textContent=Number.isFinite(n)?'':'当前参数无法出数';
   };
   for(const control of document.querySelectorAll('#filters select'))control.onchange=()=>select(control.id);

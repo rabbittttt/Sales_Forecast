@@ -27,9 +27,12 @@ async function openPortal(browser, origin, errors) {
 
 async function checkResearchNav({page,frame},origin) {
   // Keep the browser test isolated from the developer's actual report and history.
-  await page.route(origin + '/forecast/backtest/', route => route.fulfill({
-    contentType:'text/html; charset=utf-8', body:'<main>方法对比</main>'
-  }));
+  await page.route(origin + '/forecast/backtest/**', route => {
+    const params = new URL(route.request().url()).searchParams;
+    const label = params.get('section') === 'tuning' ? '参数建议' : '方法对比';
+    return route.fulfill({contentType:'text/html; charset=utf-8',body:
+      '<main>'+label+'</main><button onclick="parent.postMessage({type:\'forecast:review\',values:{stage:\'launch\',model:\'测试车型 A\',day:\'2026-11-13\',label:\'D1 收盘\',metric:\'gross\'}},location.origin)">复盘</button>'});
+  });
   await page.route(origin + '/forecast/?*', route => {
     const query = new URL(route.request().url()).searchParams;
     if (!query.has('study')) return route.continue();
@@ -38,33 +41,41 @@ async function checkResearchNav({page,frame},origin) {
   const tab = mode => frame.locator('[data-workspace-view="' + mode + '"]');
   const embedded = frame.frameLocator('#forecastStudyFrame');
   const before = await frame.locator('#subjectSelect').inputValue();
-  assert.deepEqual(await frame.locator('.forecast-main-nav > button').allTextContents(),['销量预测','历史预测回测','测试沙盒']);
-  assert.equal(await frame.getByRole('button',{name:'测试沙盒',exact:true}).count(),1);
+  const section = view => frame.locator('[data-research-view="'+view+'"]');
+  assert.deepEqual(await frame.locator('.forecast-main-nav > button').allTextContents(),['销量预测','预测研究']);
+  assert.deepEqual(await frame.locator('[data-research-view]').allTextContents(),['整体回测','单车复盘','参数优化']);
   assert.equal(await frame.locator('#forecastSandboxActions a').count(),0);
   for (const width of [390,1440]) {
     await page.setViewportSize({width,height:900});
     const nav = frame.locator('.forecast-main-nav');
     const titleHeight = (await nav.boundingBox()).height;
-    for (const [view,text] of [['backtest','方法对比'],['sandbox','trial']]) {
-      const control = tab(view);
-      const bounds = await control.boundingBox();
-      assert(bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.height >= 44);
-      await control.click();
+    assert(!await section('overview').isVisible());
+    await tab('research').click();
+    for (const [view,text] of [['overview','方法对比'],['review','trial'],['tuning','参数建议']]) {
+      const control=section(view);
+      if(view==='review')await embedded.getByRole('button',{name:'复盘'}).click();
+      if(view==='tuning')await control.click();
       await embedded.locator('main').filter({hasText:text}).waitFor();
-      assert.equal((await nav.boundingBox()).height, titleHeight, view + ' must preserve the title bar height');
-      assert(await nav.evaluate(el => el.scrollWidth <= el.clientWidth + 1), view + ' navigation fits the title bar');
-      assert.equal(await control.getAttribute('aria-current'), 'page');
-      assert.equal(await frame.locator('.topbar').isVisible(), false);
-      assert.equal(await frame.locator('.app-shell').isVisible(), false);
-      const url = new URL(await frame.locator('#forecastStudyFrame').getAttribute('src'));
-      if (view !== 'backtest') {
-        assert.equal(url.searchParams.get('sandbox'), '1');
-        assert.equal(url.searchParams.get('study'), 'trial');
-        assert.equal(await frame.locator('[data-sandbox-mode="trial"]').getAttribute('aria-pressed'),'true');
-        assert.equal(await frame.locator('[data-sandbox-mode="weights"]').isVisible(),true);
-        assert.equal(url.searchParams.get('stage'), 'launch');
+      const bounds=await control.boundingBox();
+      assert(bounds.x>=0 && bounds.x+bounds.width<=width && bounds.height>=36);
+      assert.equal((await nav.boundingBox()).height, titleHeight, view+' must preserve the title bar height');
+      assert(await nav.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      assert.equal(await tab('research').getAttribute('aria-current'),'page');
+      assert.equal(await control.getAttribute('aria-pressed'),'true');
+      assert(!await frame.locator('.topbar').isVisible());
+      assert(!await frame.locator('.app-shell').isVisible());
+      const query=new URL(await frame.locator('#forecastStudyFrame').getAttribute('src')).searchParams;
+      if(view==='review'){
+        assert.deepEqual(['sandbox','study','stage','day','label','metric'].map(k=>query.get(k)),
+          ['1','trial','launch','2026-11-13','D1 收盘','gross']);
       }
     }
+    const weights=frame.locator('[data-weight-editor]');
+    await weights.click();
+    await embedded.locator('#forecastSandboxActions button').waitFor();
+    assert.equal(await embedded.locator('.forecast-main-nav').count(),0);
+    await weights.click();
+    await embedded.locator('main').filter({hasText:'参数建议'}).waitFor();
     if (width === 390) await frame.evaluate(() => history.back());
     else await tab('forecast').click();
     await frame.locator('.topbar').waitFor();
@@ -667,6 +678,11 @@ async function checkSharedImport(writer, reader) {
       const errors = [];
       const writer = await openPortal(browser, server.origin, errors);
       await checkResearchNav(writer, server.origin);
+      if(process.argv.includes('--research-only')){
+        assert.deepEqual(errors, []);
+        console.log('PASS integrated forecast research and isolated weights');
+        return;
+      }
       await checkLayout(writer.page, writer.frame, {singleCampaign:true});
       await checkDiagnostic(writer);
       const reader = await openPortal(browser, server.origin, errors);

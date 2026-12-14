@@ -5,9 +5,11 @@ import unittest
 import tempfile
 from datetime import date
 from types import SimpleNamespace
+from unittest.mock import patch
+import json
 
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parents[2]/'generate_html')]
-from sandbox import Research, archive_path, reveal, trial
+from sandbox import Research, archive_path, reveal, trial, cache_path
 
 
 class StudyTests(unittest.TestCase):
@@ -63,3 +65,29 @@ class StudyTests(unittest.TestCase):
                 reader.read({k:v for k,v in query.items() if k!='locked'})
             with self.assertRaises(ValueError):
                 reader.read(dict(query,edition='other'))
+
+    def test_only_settled_reveal_can_include_cached_original_method_steps(self):
+        self.edition.terminal=lambda _,metric: {'gross':1000,'small_to_big':600,'direct':400}[metric]
+        reader=Research(SimpleNamespace(slices_dir=None))
+        reader.signature='test'
+        reader.cases={'id':self.case}
+        reader.edition=self.edition
+        query=dict(action='reveal',edition='test',key='id',metric='gross',locked='1200',breakdown='1')
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)
+            self.enterContext(patch('sandbox.study.training_dir',return_value=folder))
+            self.enterContext(patch('sandbox.cache_directory',return_value=folder))
+            self.assertEqual(reader.read(query)['breakdown'],[])
+            rows=[dict(method=m,metric=k,prediction=p,observedParts={'small_to_big':350,'direct':250},
+                       progress={'small_to_big':.5,'direct':.5}) for m in ['进度法','参数法']
+                  for k,p in [('small_to_big',700),('direct',500),('gross',1200)]]
+            cache_path(folder,self.case).write_text(json.dumps(rows),encoding='utf-8')
+            result=reader.read(query)
+            self.assertEqual(result['error'],200)
+            progress,parameters=result['breakdown']
+            self.assertEqual([s['contribution'] for s in progress['steps']],[100,100])
+            self.assertEqual(progress['unexplained'],0)
+            self.assertEqual(parameters['unexplained'],200)
+            self.assertNotIn('breakdown',reader.read(dict(query,breakdown='0')))
+            self.edition.as_of=date(2026,1,5)
+            self.assertNotIn('breakdown',reader.read(query))

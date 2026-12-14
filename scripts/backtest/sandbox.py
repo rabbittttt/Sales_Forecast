@@ -10,7 +10,8 @@ import threading
 from pathlib import Path
 
 import study
-from run import Edition, forecast_database_path, forecast_summary_path, open_workbook, score
+from run import (Edition, cache_directory, cache_path, expected, forecast_database_path,
+                 forecast_summary_path, open_workbook, score)
 from replay import as_date, checkpoints, quantity, steady_periods
 from selection import BASELINE, RULE, enrich
 
@@ -118,6 +119,24 @@ def reveal(edition, case, metric, amount):
     return dict(actual=actual,error=amount-actual,absolute=abs(amount-actual))
 
 
+def breakdown(edition, signature, case, metric):
+    """Read only this point's cached inputs after revealing a completed launch."""
+    from attribution import annotate
+    if case['stage'] != 'launch' or not study.training_dir(signature, study.version()).is_dir():
+        return []
+    try:
+        path = cache_path(cache_directory(forecast_summary_path(), signature), case)
+        if not path.is_file() or path.is_symlink():
+            return []
+        predictions = json.loads(path.read_text(encoding='utf-8'))
+        rows = list(score(case, expected(case, edition), predictions))
+    except (OSError, ValueError, KeyError, TypeError):
+        # An unavailable replay must not suppress the settled total.
+        return []
+    return [{k: r[k] for k in ('method', 'prediction', 'steps', 'unexplained')}
+            for r in annotate(rows) if r['metric'] == metric and r.get('error') is not None]
+
+
 class Research:
     def __init__(self, monitor):
         self.monitor=monitor
@@ -199,5 +218,7 @@ class Research:
                 # It may have been published before the day's close.
                 meta='<meta name="forecast-slice-date" content="'+case['cutoff']+'">'
                 return isolated(raw.replace('</head>',meta+'</head>',1))
+            if 'actual' in answer and query.get('breakdown') == '1':
+                answer['breakdown'] = breakdown(edition, self.signature, case, metric)
             return dict(answer,hasArchive=bool(archived))
         raise ValueError('unknown action')

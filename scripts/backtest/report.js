@@ -1,6 +1,13 @@
 (() => {
   'use strict';
   document.body.classList.toggle('embedded',window.self!==window.top);
+  const query=new URLSearchParams(location.search);
+  const section=window.self!==window.top?query.get('section'):null;
+  const integrated=['overview','review','tuning'].includes(section);
+  const live=integrated && location.protocol!=='file:';
+  function send(type,values){
+    if(integrated)parent.postMessage({type,values},location.protocol==='file:'?'*':location.origin);
+  }
   const data=JSON.parse(document.querySelector('#study-data').textContent);
   const el=id=>document.getElementById(id);
   const escape=value=>String(value??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -34,7 +41,7 @@
   const businessLabel={small:'small_orders',launch:'gross',steady:'W1'};
   const order=s=>s.includes('收盘')?1000+parseInt(s.slice(1)):s.includes('+')?parseInt(s.slice(4)):s.includes(':')?50+parseInt(s.slice(3)):s==='起始日'?0:1;
   const orderLabels=(a,b)=>order(a)-order(b);
-  choices(stage,['small','launch','steady'].filter(k=>rows.some(r=>r.stage===k)),null,data.stages,'launch');
+  choices(stage,['small','launch','steady'].filter(k=>rows.some(r=>r.stage===k)),null,data.stages,query.get('stage')||'launch');
   function sync(change){
     pageIndex=0;
     if(change==='stage')choices(metric,byStage().map(r=>r.metric),null,data.metrics,businessLabel[stage.value]);
@@ -47,9 +54,30 @@
       choices(el('segment'),['全部活动',...segments],null);
     }
     choices(model,list.map(r=>r.model),'全部活动');
-    render();
+    if(!restoring)render();
   }
-  let panel='methods',pageIndex=0;
+  let panel=section==='tuning'?'tuning':section==='review'?'cases':
+    ['methods','timing','cases'].includes(query.get('panel'))?query.get('panel'):'methods';
+  let pageIndex=0;
+  if(integrated){
+    for(const button of document.querySelectorAll('[data-panel]')){
+      button.hidden=section!=='overview'||button.dataset.panel==='tuning'||(!live&&button.dataset.panel==='cases');
+    }
+    document.body.classList.add('integrated',section);
+  }
+  function saveFilters(){
+    const values=Object.fromEntries([...document.querySelectorAll('#filters select,#filters input')].map(c=>[c.id,c.value]));
+    send('forecast:filters',{...values,panel,page:String(pageIndex),scroll:String(window.scrollY)});
+  }
+  function reviewButton(r,text='复盘'){
+    return live?'<button data-review="'+escape(r.id)+'">'+escape(text)+'</button>':'';
+  }
+  function review(r){
+    if(!r)return;
+    saveFilters();
+    send('forecast:review',{entry:r.id,model:r.model,stage:r.stage,metric:r.metric,day:r.cutoff,
+      activity:r.activity,label:r.label,method:r.selected||r.method,batch:r.source==='当日留档'?'':r.batch});
+  }
   function methods(){
     const all=data.summary.filter(r=>r.stage===stage.value&&r.metric===metric.value&&atPoint(r)).sort((a,b)=>orderLabels(a.label,b.label));
     const group=all.filter(withMethod);
@@ -73,7 +101,7 @@
         group.filter(r=>r.method!==r.baseline).map(r=>[escape(r.label),escape(r.method),escape(r.baseline),r.pairedN,pct(r.pairedWape),pct(r.pairedBaseWape),signed(r.pairedDelta),r.switches,escape(r.decision)]))+
       '<h2>当时建议 · 逐次向前验证</h2>'+
       table(['截止日','车型或活动','时点','采用方法','训练活动','预测（台）','较基准（台）','实绩（台）','误差（台）','选择依据'],
-        detail.map(r=>[r.cutoff,escape(r.model),escape(r.label),escape(r.prediction==null?'暂无推荐':r.selected),r.support,num(r.prediction),signed(diff(r.prediction,r.basePrediction)),num(r.actual),signed(r.error),escape(r.decision)]));
+        detail.map(r=>[r.cutoff,reviewButton(r,r.model)||escape(r.model),escape(r.label),escape(r.prediction==null?'暂无推荐':r.selected),r.support,num(r.prediction),signed(diff(r.prediction,r.basePrediction)),num(r.actual),signed(r.error),escape(r.decision)]));
   }
   function parameterRows() {
     return (data.tuning?.summary||[]).filter(r=>r.stage===stage.value&&r.metric===metric.value&&atPoint(r)&&withMethod(r));
@@ -142,7 +170,7 @@
         improvements.map(r=>[escape(r.model),r.cutoff,escape(r.method),escape(r.label+' → '+r.nextLabel),num(r.prediction),num(r.nextPrediction),num(r.actual),signed(r.improvement),num(r.revision)]))+
       '<h2>逐次预测与区间</h2>'+
       table(['活动','截止日','时点','方法','预测','下界','上界','宽度','实绩','命中','历史活动','历史 MAE','历史 WAPE','区间状态'],
-        detail.map(r=>[escape(r.model),r.cutoff,escape(r.label),escape(r.method),num(r.prediction),num(r.lower),num(r.upper),num(r.width),num(r.actual),r.hit==null?'—':r.hit?'是':'否',num(r.historyN),num(r.historyMAE),pct(r.historyWAPE),escape(r.intervalReason)]));
+        detail.map(r=>[reviewButton(r,r.model)||escape(r.model),r.cutoff,escape(r.label),escape(r.method),num(r.prediction),num(r.lower),num(r.upper),num(r.width),num(r.actual),r.hit==null?'—':r.hit?'是':'否',num(r.historyN),num(r.historyMAE),pct(r.historyWAPE),escape(r.intervalReason)]));
   }
   function baselineDiff(r){
     return Number.isFinite(r.error)&&Number.isFinite(r.basePrediction)?Math.abs(r.error)-Math.abs(r.basePrediction-r.actual):null;
@@ -167,7 +195,7 @@
     return '<h2>逐活动明细 · '+list.length+' 条</h2>'+
       (list.length<=pageSize?'':'<p class="pagination"><button data-move="-1" '+(start?'':'disabled')+'>上一页</button>　'+(start+1)+'–'+Math.min(start+pageSize,list.length)+'　<button data-move="1" '+(start+pageSize>=list.length?'disabled':'')+'>下一页</button></p>')+
       table(['车型或活动','来源','截止日','时点','方法','预测','实绩','净偏差','较基准多错','方向','未解释','原因'],
-        list.slice(start,start+pageSize).map(r=>[detailButton(r),escape(r.source),r.cutoff,escape(r.label),escape(r.method),
+        list.slice(start,start+pageSize).map(r=>[detailButton(r)+reviewButton(r),escape(r.source),r.cutoff,escape(r.label),escape(r.method),
           num(r.prediction),num(r.actual),signed(r.error),signed(baselineDiff(r)),rankStatus(r),signed(r.unexplained),escape(r.reason||'')]));
   }
   const recordIndex=new Map(data.detail.map(r=>[r.id,r]));
@@ -180,7 +208,7 @@
     const raw=Object.fromEntries(Object.entries(r).filter(([k])=>!['similar','steps','signals','unexplained'].includes(k)));
     const total=r.steps.reduce((sum,v)=>sum+v.contribution,0);
     const note=r.method==='参数法'?'小订转化率 → 直接大定占比':r.method==='进度法'?'小转大累计进度 → 直接大定累计进度':'';
-    dialog.innerHTML='<button data-close>关闭</button><h2>'+escape(r.model)+' · '+escape(r.label)+' · '+escape(r.method)+'</h2>'+
+    dialog.innerHTML='<button data-close>关闭</button>'+reviewButton(r,'进入单车复盘')+'<h2>'+escape(r.model)+' · '+escape(r.label)+' · '+escape(r.method)+'</h2>'+
       '<p>'+escape(r.source)+'　'+escape(r.stamp||r.cutoff)+'　'+escape(data.metrics[r.metric])+'　'+rankStatus(r)+'</p>'+
       '<p>预测 '+num(r.prediction)+'　实绩 '+num(r.actual)+'　净偏差 '+signed(r.error)+' 台</p>'+
       '<p class="muted">'+escape(r.reason||'')+'</p><h3>当时可见</h3><p>'+escape(r.signals.join('　·　')||'没有可还原的输入')+'</p>'+
@@ -192,6 +220,7 @@
     if(!dialog.open)dialog.showModal();dialog.scrollTop=0;
   }
   document.addEventListener('click',event=>{
+    if(event.target.dataset.review){review(recordIndex.get(event.target.dataset.review));return}
     if(event.target.dataset.move){pageIndex+=Number(event.target.dataset.move);render();return}
     if(event.target.hasAttribute('data-close'))el('detail').close();
     if(event.target.dataset.entry)drill(recordIndex.get(event.target.dataset.entry));
@@ -214,8 +243,38 @@
       section.append(item);
     }
     result.replaceChildren(sections);
+    if(!restoring)saveFilters();
   }
   for(const b of document.querySelectorAll('[data-panel]'))b.onclick=()=>{panel=b.dataset.panel;sync('panel')};
   for(const filter of document.querySelectorAll('#filters select,#filters input'))filter.onchange=()=>sync(filter.id);
-  sync('stage');
+  let restoring=true;
+  choices(metric,byStage().map(r=>r.metric),null,data.metrics,query.get('metric')||businessLabel[stage.value]);
+  sync('restore');
+  for(const control of document.querySelectorAll('#filters input,#filters select')){
+    if(!query.has(control.id))continue;
+    const value=query.get(control.id);
+    if(!control.options||[...control.options].some(o=>o.value===value))control.value=value;
+  }
+  if(panel==='tuning')choices(el('segment'),['全部活动',...parameterRows().map(r=>r.segment)],null);
+  pageIndex=Math.max(0,parseInt(query.get('page'),10)||0);
+  render();
+  const scroll=Number(query.get('scroll'));
+  if(scroll>0)window.scrollTo(0,scroll);
+  restoring=false;
+  saveFilters();
+  if(live&&query.has('entry')){
+    const original=recordIndex.get(query.get('entry'));
+    if(original)drill(original);
+    else{
+      const note=document.createElement('p');
+      note.textContent='原回放记录已不在当前报告中';
+      result.prepend(note);
+    }
+  }
+  if(integrated){
+    let handle;
+    window.addEventListener('scroll',()=>{
+      clearTimeout(handle);handle=setTimeout(saveFilters,120);
+    },{passive:true});
+  }
 })();

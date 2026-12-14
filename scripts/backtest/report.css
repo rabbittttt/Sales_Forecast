@@ -172,3 +172,20 @@ dialog details {margin-top:14px}
   .report-page nav {display:grid; grid-template-columns:1fr 1fr}
   .report-page nav .report-meta,#segmentFilter {grid-column:1/-1}
 }
+
+/* The host supplies the research sections. Only overall comparisons have tabs. */
+.integrated:is(.tuning,.review) nav {display:flex; min-height:30px; padding-block:3px}
+.integrated:is(.tuning,.review) .report-meta {margin-left:0}
+button[data-review] {
+  padding:0 6px; min-height:28px; font-size:inherit; color:var(--primary-strong);
+  background:var(--primary-soft); border:0; border-radius:6px;
+}
+button[data-entry]+button[data-review] {margin-left:10px}
+#detail button[data-review] {float:right; margin-right:8px; min-height:var(--control-height)}
+@media(max-width:460px) {
+  .integrated.overview nav {grid-template-columns:1fr 1.45fr 1.1fr}
+}
+
+.integrated:is(.review,.tuning)>:is(details,p) {display:none}
+.integrated.overview:has([data-panel="cases"][hidden]) nav {grid-template-columns:1fr 1fr}
+#outcome [data-original] {float:right; min-height:26px; color:var(--primary-strong); font-size:var(--type-note)}

@@ -1,45 +1,99 @@
-  // A live draft and its sandbox have separate storage. Historical replay
-  // shares one form for trial and blind mode, regardless of the parent draft.
+  // The forecast stays mounted. One research view at a time owns the frame,
+  // so a blind trial never shares a document with results or CSV exports.
   const localReport = location.protocol === 'file:' && /\/output_file\/static\/[^/]+$/i.test(location.pathname);
   const baseWorkspace = sandboxMode ? 'weights' : 'forecast';
-  const workspaceLabels = {forecast:'销量预测',backtest:'历史预测回测',sandbox:'测试沙盒'};
+  const researchLabels = {overview:'整体回测',review:'单车复盘',tuning:'参数优化',weights:'权重试算'};
+  const reportFilters = new Map();
   let researchNav, researchPanel, sandboxLink, researchView = baseWorkspace;
+  let reviewPoint, blindReview = false;
 
   function researchTarget(view) {
-    if (view === 'backtest') {
-      return new URL(localReport ? '../../analysis_outputs/预测回测/回测报告.html' : 'backtest/', location.href);
+    const current = document.querySelector('.forecast-workspace')?._forecastComparison?.name;
+    const original = current || state.forecastCampaign || subject()?.name || '';
+    const overview = reportFilters.get('overview');
+    const tuning = view==='weights' && reportFilters.get('tuning');
+    const model = reviewPoint?.model || overview?.model || original;
+    const stage = tuning?.stage || reviewPoint?.stage || overview?.stage || state.forecastStage || 'launch';
+    if (view === 'overview' || view === 'tuning' || (view === 'review' && localReport)) {
+      const url = new URL(localReport ? '../../analysis_outputs/预测回测/回测报告.html' : 'backtest/',location.href);
+      const defaults = {stage,metric:reviewPoint?.metric||overview?.metric||'',
+        point:overview?.point||'',method:overview?.method||''};
+      const saved = reportFilters.get(view);
+      url.search = new URLSearchParams({...defaults,...saved,section:view});
+      if (view==='review' && !saved) url.searchParams.set('model',model);
+      if (saved) delete saved.entry;
+      return url;
     }
     const url = new URL(location.href);
-    const current = document.querySelector('.forecast-workspace')?._forecastComparison?.name;
     const params = url.searchParams;
-    for (const key of ['workspace','slice','replay']) params.delete(key);
+    for (const key of ['workspace','slice','replay','study','editor']) params.delete(key);
     params.set('sandbox','1');
-    params.set('study',view === 'blind' ? 'blind' : 'trial');
-    params.set('model',current || state.forecastCampaign || subject()?.name || '');
-    params.set('stage',state.forecastStage || 'launch');
-    params.set('owner',sandboxWeightKey());
-    if (sandboxSlice) params.set('day',sandboxSlice);
+    const point = reviewPoint || {stage,model,metric:overview?.metric,method:overview?.method,label:overview?.point};
+    const owner = DATA.subjects.find(item=>item.name===(point.primary||model))?.id;
+    if (view === 'weights') {
+      params.set('editor','1');
+      params.set('subject',owner || state.subject);
+      params.set('forecastStage',stage);
+      params.set('forecastCampaign',model);
+      return url;
+    }
+    params.set('study',blindReview?'blind':'trial');
+    for (const key of ['model','stage','checkpoint','activity','label','day','metric','method','batch','entry']) {
+      if (point[key]) params.set(key,point[key]);
+    }
+    if (!point.day && sandboxSlice) params.set('day',sandboxSlice);
+    if (model === original) params.set('owner',sandboxWeightKey());
+    else if (owner) params.set('owner','forecast-sandbox-weights:'+location.pathname+':'+JSON.stringify([owner,model]));
     return url;
   }
 
   function markWorkspace(view) {
-    const active = view === 'forecast' || view === 'backtest' ? view : 'sandbox';
+    const active = view === 'forecast' ? 'forecast' : 'research';
     for (const item of researchNav.querySelectorAll('[data-workspace-view]')) {
       if (item.dataset.workspaceView === active) item.setAttribute('aria-current','page');
       else item.removeAttribute('aria-current');
     }
-    const modes = researchNav.querySelector('.forecast-sandbox-modes');
-    modes.hidden = localReport || active !== 'sandbox';
-    for (const item of modes.children) {
-      item.setAttribute('aria-pressed',String(item.dataset.sandboxMode === (view === 'weights' ? 'weights' : 'trial')));
+    const tabs = researchNav.querySelector('.forecast-research-tabs');
+    tabs.hidden = active !== 'research';
+    for (const item of tabs.querySelectorAll('[data-research-view]')) {
+      item.setAttribute('aria-pressed',String(item.dataset.researchView === (view === 'weights' ? 'tuning' : view)));
+    }
+    const editor = tabs.querySelector('[data-weight-editor]');
+    editor.hidden = !['tuning','weights'].includes(view);
+    editor.textContent = view === 'weights' ? '方案对比' : '权重试算';
+  }
+
+  function researchMessage(event) {
+    const frame = researchPanel.querySelector('iframe');
+    if (!frame || event.source !== frame.contentWindow || event.origin !== location.origin) return;
+    const {type,values} = event.data || {};
+    if (!values || typeof values!=='object') return;
+    // Only filter identifiers travel between views, never outcomes or drafts.
+    const pick = keys => Object.fromEntries(keys.filter(k=>typeof values[k]==='string').map(k=>[k,values[k]]));
+    if (type === 'forecast:filters') {
+      reportFilters.set(researchView,pick(['panel','stage','metric','point','method','model','segment',
+        'direction','minimum','relative','source','page','scroll']));
+    } else if (type==='forecast:original' && researchView==='review' && !blindReview &&
+               values.entry && values.entry===reviewPoint?.entry) {
+      const saved=reportFilters.get('overview');
+      if (saved) saved.entry=values.entry;
+      navigateResearch('overview');
+    } else if (type === 'forecast:review' || type === 'forecast:point') {
+      reviewPoint = pick(['stage','metric','model','primary','activity','label','day','checkpoint','method','batch','entry']);
+      if (type === 'forecast:review') {
+        blindReview = false;
+        navigateResearch('review');
+      }
     }
   }
 
   function syncResearchView(requestedView) {
     if (!researchNav) return false;
-    const key = requestedView || (!localReport && new URLSearchParams(location.search).get('workspace'));
-    const view = ['backtest','trial','blind'].includes(key) ? key : baseWorkspace;
+    const key = requestedView || new URLSearchParams(location.search).get('workspace');
+    const aliases = {backtest:'overview',research:'overview',trial:'review',blind:'review',sandbox:'review'};
+    const view = Object.hasOwn(aliases,key) ? aliases[key] : Object.hasOwn(researchLabels,key) ? key : baseWorkspace;
     if (view === researchView) return view !== baseWorkspace;
+    if (key === 'blind' || key === 'trial') blindReview = key === 'blind';
     researchView = view;
     markWorkspace(view);
     const embedded = view !== baseWorkspace;
@@ -53,46 +107,36 @@
     }
     const frame = document.createElement('iframe');
     frame.id = 'forecastStudyFrame';
-    frame.title = view === 'backtest' ? workspaceLabels.backtest : '测试沙盒 · 历史试算';
+    frame.title = '预测研究 · '+researchLabels[view];
     const loading = document.createElement('div');
     loading.setAttribute('role','status');
-    loading.textContent = '正在加载' + frame.title + '…';
+    loading.textContent = '正在加载' + researchLabels[view] + '…';
     frame.onload = () => {
+      if (!frame.isConnected) return;
       const doc = frame.contentDocument;
       if (doc?.title === 'Error response') {
-        loading.textContent = '当前服务尚未加载' + frame.title + '，请重启销量预测服务。';
+        loading.textContent = '当前服务尚未加载' + researchLabels[view] + '，请重启销量预测服务。';
         frame.remove();
         return;
       }
       loading.remove();
-      if (doc) {
-        const theme=getComputedStyle(document.documentElement);
-        for (const key of ['ui-font','page','card','line','ink','ink-2','muted','primary','primary-strong',
-                           'primary-soft','positive','negative','control-line','control-line-hover','control-radius',
-                           'type-body','type-note']) {
-          const value=theme.getPropertyValue('--'+key);
-          if (value) doc.documentElement.style.setProperty('--'+key,value);
-        }
+      if (!doc) return;
+      const theme=getComputedStyle(document.documentElement);
+      for (const name of ['ui-font','page','card','line','ink','ink-2','muted','primary','primary-strong',
+                         'primary-soft','positive','negative','control-line','control-line-hover','control-radius',
+                         'type-body','type-note']) {
+        const value=theme.getPropertyValue('--'+name);
+        if (value) doc.documentElement.style.setProperty('--'+name,value);
       }
-      if (view === 'backtest') {
-        const stage = doc?.getElementById('stage');
-        if (stage && stage.value !== state.forecastStage &&
-            Array.from(stage.options).some(o => o.value === state.forecastStage)) {
-          stage.value = state.forecastStage;
-          stage.dispatchEvent(new Event('change'));
-        }
-        const back = doc?.querySelector('a[href="../"]');
-        if (back) back.onclick = event => { event.preventDefault(); navigateResearch(baseWorkspace); };
-      } else {
-        // Keep old ?workspace=blind links usable without mounting a second calculator.
-        doc?.getElementById('studySwitch')?.addEventListener('change', event => {
-          if (!frame.isConnected) return;
-          researchView = event.target.checked ? 'blind' : 'trial';
-          const url = new URL(location.href);
-          url.searchParams.set('workspace',researchView);
-          history.replaceState(history.state,'',url);
-        });
-      }
+      const back = doc.querySelector('a[href="../"]');
+      if (back) back.onclick = event => {event.preventDefault();navigateResearch('forecast')};
+      doc.getElementById('studySwitch')?.addEventListener('change', event => {
+        if (!frame.isConnected) return;
+        blindReview = event.target.checked;
+        const url = new URL(location.href);
+        url.searchParams.set('workspace',blindReview?'blind':'review');
+        history.replaceState(history.state,'',url);
+      });
     };
     frame.src = researchTarget(view).href;
     researchPanel.append(loading,frame);
@@ -100,22 +144,22 @@
   }
 
   function navigateResearch(view) {
-    if (view === researchView || (view === 'trial' && researchView === 'blind')) return;
-    if (view === 'sandbox') {
-      if (researchView === 'weights' || researchView === 'trial' || researchView === 'blind') return;
-      view = localReport || sandboxMode ? 'weights' : 'trial';
+    if (view === 'research') {
+      if (researchView !== 'forecast') return;
+      view = 'overview';
+      reviewPoint = null;
+      blindReview = false;
+      reportFilters.clear();
     }
-    if (view !== baseWorkspace && (view === 'weights' || view === 'forecast')) {
-      sandboxLink.click();
-      return;
-    }
+    if (view === researchView) return;
+    if (view === 'forecast' && sandboxMode) return sandboxLink.click();
     if (localReport) return syncResearchView(view);
     const url = new URL(location.href);
     if (view === baseWorkspace) {
       if (history.state?.fromForecast) return history.back();
       url.searchParams.delete('workspace');
     } else {
-      url.searchParams.set('workspace',view);
+      url.searchParams.set('workspace',view === 'review' && blindReview ? 'blind' : view);
     }
     if (researchView === baseWorkspace) history.pushState({...history.state,fromForecast:true},'',url);
     else history.replaceState(history.state,'',url);
@@ -124,21 +168,21 @@
 
   function mountResearchNav(link) {
     sandboxLink = link;
+    if (sandboxMode && sandboxQuery.get('editor')==='1' && window.parent!==window) {
+      document.body.classList.add('forecast-weight-editor');
+      return true;
+    }
     if (researchNav) return true;
     if (!localReport && !document.querySelector('meta[name="forecast-slices"]')) return false;
     researchNav = document.createElement('nav');
     researchNav.className = 'forecast-main-nav';
     researchNav.setAttribute('aria-label','销量预测工作区');
-    const icons = {
-      backtest:'M3 10a9 9 0 1 1 2 8M3 4v6h6M12 7v5l3 2',
-      sandbox:'M5 3h14v18H5zM8 7h8M9 12h.3m5.4 0h.3M9 16h.3m5.4 0h.3'
-    };
-    for (const [view,label] of Object.entries(workspaceLabels)) {
+    for (const [view,label] of [['forecast','销量预测'],['research','预测研究']]) {
       const item = document.createElement('button');
       item.type = 'button';
       item.dataset.workspaceView = view;
-      if (icons[view]) {
-        item.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + icons[view] + '"/></svg>';
+      if (view === 'research') {
+        item.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 12V9m3 3V6m3 6v-2"/></svg>';
       } else {
         item.append(document.querySelector('.brand-mark').cloneNode(true));
       }
@@ -146,24 +190,26 @@
       item.onclick = () => navigateResearch(view);
       researchNav.append(item);
     }
-    const modes = document.createElement('div');
-    modes.className = 'forecast-sandbox-modes';
-    modes.setAttribute('role','group');
-    modes.setAttribute('aria-label','沙盒数据与参数');
-    for (const [mode,label] of [['trial','历史试算'],['weights','参数调试']]) {
+    const tabs = document.createElement('div');
+    tabs.className = 'forecast-research-tabs';
+    tabs.setAttribute('role','group');
+    tabs.setAttribute('aria-label','预测研究');
+    for (const [view,label] of Object.entries(researchLabels)) {
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = label;
-      button.dataset.sandboxMode = mode;
-      button.onclick = () => navigateResearch(mode);
-      modes.append(button);
+      if (view === 'weights') button.dataset.weightEditor = '';
+      else button.dataset.researchView = view;
+      button.onclick = () => navigateResearch(view==='weights' && researchView==='weights' ? 'tuning' : view);
+      tabs.append(button);
     }
-    researchNav.append(modes);
+    researchNav.append(tabs);
     markWorkspace(baseWorkspace);
     researchPanel = document.createElement('section');
     researchPanel.className = 'forecast-study-panel';
     researchPanel.hidden = true;
     document.querySelector('.topbar').before(researchNav,researchPanel);
+    window.addEventListener('message',researchMessage);
     if (!localReport && sandboxQuery.has('workspace')) requestAnimationFrame(() => syncResearchView());
     return true;
   }

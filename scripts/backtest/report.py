@@ -172,9 +172,9 @@ REPORT = Path(__file__).resolve().parents[2] / 'analysis_outputs' / '预测回�
 def render_view(meta, appendix, payload):
     """Render only presentation around an already computed report."""
     source = Path(__file__).parent
-    return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>历史预测回测</title>
+    return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>预测研究 · 整体回测</title>
     <meta name="viewport" content="width=device-width,initial-scale=1"><style>{(source/'report.css').read_text(encoding='utf-8')}</style></head>
-    <body class="report-page"><h1>历史预测回测</h1>
+    <body class="report-page"><h1>预测研究</h1>
     <section id="filters">
       <label>阶段<select id="stage"></select></label><label>目标<select id="metric"></select></label>
       <label>时点<select id="point"></select></label><label>方法<select id="method"></select></label>
@@ -183,7 +183,7 @@ def render_view(meta, appendix, payload):
       <label>对照基准<select id="relative"><option value="">全部</option><option value="-1">误差更小</option><option value="0">相同</option><option value="1">误差更大</option></select></label>
       <label>记录来源<select id="source"><option value="">全部来源</option><option>当日留档</option><option>现有汇总回算</option></select></label></div>
     </section>
-    <nav><button data-panel="methods">方法对比</button><button data-panel="tuning">参数寻优</button><button data-panel="timing">分时与收盘结果</button><button data-panel="cases">逐活动明细</button><p class="report-meta">{meta}</p></nav>
+    <nav><button data-panel="methods">方法对比</button><button data-panel="timing">分时与收盘结果</button><button data-panel="cases">逐活动明细</button><button data-panel="tuning">参数优化</button><p class="report-meta">{meta}</p></nav>
     <main id="results"></main><dialog id="detail"></dialog>
     {appendix}
     {DATA_TAG}{payload}</script>
