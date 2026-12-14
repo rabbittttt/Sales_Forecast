@@ -2,7 +2,18 @@
 
 `portal_visual.cjs` 打开计划工作台的 `/#/app/forecast`。桌面、窄屏和键盘焦点分别生成 expected 与 actual 两份 PNG。两份图在同一个 Edge 版本、同一套系统字体上绘制。宽高改变或任一像素的任一 RGB 分量差超过 12 就失败，差异以红色标注。生成时间和车型来自固定匿名数据。基准源码与门户版本记录在 `portal_visual_refs.json`，正常运行不会更新它们。
 
-CI 检出这两个固定提交，在 4173 启动门户及其真实反向代理，另外启动临时预测服务并在结束时关闭。两侧不需要业务 Excel 或运行中的其他应用。查看 GitHub Actions 的 `forecast-header` 产物核对图像。只有在设计变更经人工确认后，再单独把 `forecast` 指向已确认版本。当前测试还会用一条 1 像素的横线验证差异检测本身。
+## 自动检查
+
+GitHub Actions 和本地推送前检查运行合成数据交互测试，再用 `portal_visual.cjs --functional` 通过真实门户代理检查车型选择、阶段切换、响应式菜单与键盘操作。标题栏截图仅供查看，样式、间距和截图差异不影响自动验收。以下像素比对仅供手动复查，人工确认设计变更后才更新浏览器截图基准。
+
+在新电脑上从销量预测仓库根目录安装开发依赖并启用本仓库的钩子。已有其他钩子时先检查兼容性。
+
+```powershell
+npm install --prefix .test_runtime --no-save --ignore-scripts --no-package-lock playwright@1.56.1 pngjs@7.0.0
+git config --local core.hooksPath .githooks
+```
+
+推送涉及模板、测试、钩子或 CI 工作流的分支时，钩子会从本地 Git 创建临时检出，验证待推送的提交。依赖同级计划工作台仓库中已有的门户版本、共享 Python 和 Edge。失败时保留本地提交，修复后重新推送。界面与配套测试应一起推送，避免单独触发中间版本的验收。
 
 ## 本地复验
 

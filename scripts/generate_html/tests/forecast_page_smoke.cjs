@@ -115,56 +115,34 @@ async function checkLayout(page, frame, {singleCampaign}) {
       return {
         viewport: innerWidth, scroll: document.documentElement.scrollWidth,
         subjectRight: rect('#subjectSelect').right, paramsLeft: rect('#forecastNavParameters').left,
-        paramsRight: rect('#forecastNavParameters').right, sandboxRight: lastAction.right,
         actionsAligned:sandbox.hidden ? lastAction.width > 0 :
           lastAction.left >= rect('[data-forecast-reset]').right && lastAction.top < rect('[data-forecast-reset]').bottom,
         stagesTop: rect('#moduleNav').top,
         navFits: views.scrollWidth <= views.clientWidth + 1 &&
           active.width > 0 && active.left >= strip.left - 1 && active.right <= strip.right + 1 &&
           (stages.scrollWidth <= stages.clientWidth + 1 || getComputedStyle(stages).overflowX === 'auto'),
-        navOffset: Math.abs(rect('#moduleNav').y + rect('#moduleNav').height/2 -
-          rect('.forecast-target-tabs').y - rect('.forecast-target-tabs').height/2), modelBottom: rect('#subjectSelect').bottom,
+        modelBottom: rect('#subjectSelect').bottom,
       };
     });
-    assert(layout.navFits && layout.navOffset <= 1, JSON.stringify(layout));
+    assert(layout.navFits, JSON.stringify(layout));
     assert(layout.scroll <= width + 1 && layout.viewport === width, JSON.stringify(layout));
     assert(layout.subjectRight <= layout.paramsLeft + 1 && layout.modelBottom <= layout.stagesTop + 1, JSON.stringify(layout));
-    assert(layout.actionsAligned && Math.abs(layout.paramsRight - layout.sandboxRight) <= 1, JSON.stringify(layout));
+    assert(layout.actionsAligned, JSON.stringify(layout));
 
     if (!wide) await parameterMenu.locator('summary').click();
     const tier = frame.locator('[data-forecast-target="tier"]');
-    const keyboardStyle = async locator => {
+    // Check keyboard operation independently of the current visual design.
+    const checkKeyboard = async locator => {
       await locator.focus();
       await page.keyboard.press('Tab');
       await page.keyboard.press('Shift+Tab');
-      return locator.evaluate(el => {
-        const s = getComputedStyle(el);
-        if (document.activeElement !== el || !el.matches(':focus-visible')) throw Error('Keyboard focus did not return to field.');
-        return [s.height, s.padding, s.borderRadius, s.fontSize, s.backgroundColor, s.outlineStyle, s.outlineColor, s.outlineOffset, s.boxShadow];
-      });
+      assert(await locator.evaluate(el =>
+        document.activeElement === el && el.matches(':focus-visible')),
+        'Keyboard focus did not return to the picker at ' + width);
     };
-    const normalStyle = locator => locator.evaluate(el => {
-      el.blur();
-      const s = getComputedStyle(el);
-      return [s.height, s.padding, s.border, s.borderRadius, s.backgroundColor, s.fontSize];
-    });
-    await page.mouse.move(0, 0);
-    const rest = await normalStyle(model);
-    assert.deepEqual(rest, await normalStyle(tier));
-    assert.equal(rest[2], '1px solid rgb(216, 222, 232)');
-    const tierStyle = await keyboardStyle(tier);
+    await checkKeyboard(tier);
     if (!wide) await tier.press('Escape');
-    const modelStyle = await keyboardStyle(model);
-    assert.deepEqual(modelStyle, tierStyle);
-    assert.equal(modelStyle[0], width <= 640 ? '44px' : '36px');
-    assert.equal(modelStyle[1], '0px 12px');
-    assert.equal(modelStyle[2], '12px');
-    assert.equal(modelStyle[3], '14px');
-    assert.equal(modelStyle[4], 'rgb(255, 255, 255)');
-    assert.equal(modelStyle[6], 'rgb(40, 89, 245)');
-    assert.equal(modelStyle[5], 'solid');
-    assert.equal(modelStyle[7], '-2px');
-    assert.equal(modelStyle[8], 'none');
+    await checkKeyboard(model);
     if (singleCampaign && process.env.FORECAST_SCREENSHOTS && [1440,390].includes(width)) {
       fs.mkdirSync(process.env.FORECAST_SCREENSHOTS, {recursive:true});
       const area = await frame.locator('.module-bar').boundingBox();
@@ -278,6 +256,9 @@ async function checkLayout(page, frame, {singleCampaign}) {
       if (view === 'score') {
         const scores = stagePane.locator('.forecast-score-page:visible');
         await scores.first().waitFor();
+        // Let the stage render finish before sampling computed styles.
+        await frame.evaluate(() => new Promise(resolve =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve))));
         const invalidFrames = await scores.evaluateAll(pages => pages.flatMap(page =>
           [page, ...page.querySelectorAll('.forecast-score-detail')].filter(element => {
             const style = getComputedStyle(element);

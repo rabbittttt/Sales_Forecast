@@ -1,0 +1,52 @@
+// Git supplies the proposed tips on stdin. Test the outgoing commits, even
+// when the working tree has unrelated edits or a different branch checked out.
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const {execFileSync} = require('node:child_process');
+const root = path.resolve(__dirname, '../../..');
+const git = (...args) => execFileSync('git', args, {cwd:root, encoding:'utf8'}).trim();
+const checked = new Set();
+
+function verify(sha) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'forecast-push-'));
+  function checkout(source, name, revision) {
+    const dir = path.join(tmp, name);
+    git('clone', '--local', '--quiet', '--shared', '--no-checkout', source, dir);
+    git('-C', dir, 'checkout', '--quiet', '--detach', revision);
+    return dir;
+  }
+  try {
+    const candidate = checkout(root, 'candidate', sha);
+    const cwd = path.join(candidate, 'scripts/generate_html');
+    const refs = JSON.parse(fs.readFileSync(path.join(cwd, 'tests/portal_visual_refs.json'), 'utf8'));
+    const env = {...process.env, PYTHONUTF8:'1',
+      FORECAST_TEST_PYTHON:require('./shared_python.cjs')(process.env.FORECAST_TEST_PYTHON),
+      PLAYWRIGHT_MODULE:process.env.PLAYWRIGHT_MODULE || path.join(root,'.test_runtime/node_modules/playwright'),
+      PLANHUB_TEST_ROOT:checkout(path.resolve(root,'../计划工作台'), 'portal', refs.portal),
+      PLANHUB_TEST_PORT:'0', PLANHUB_TEST_LIVE_URL:'',
+      FORECAST_SCREENSHOTS:path.join(root,'.test_outputs','pre-push',sha)};
+    console.log('Checking forecast UI before push:', sha);
+    for (const args of [['tests/forecast_page_smoke.cjs','--portal-fixture'], ['tests/portal_visual.cjs','--functional']]) {
+      execFileSync(process.execPath, args, {cwd, env, stdio:'inherit'});
+    }
+  } finally {
+    fs.rmSync(tmp, {recursive:true, force:true, maxRetries:3});
+  }
+}
+
+try {
+  for (const line of fs.readFileSync(0,'utf8').trim().split(/\r?\n/)) {
+    if (!line) continue;
+    const [, sha, ref, previous] = line.split(' ');
+    if (!ref.startsWith('refs/heads/') || /^0+$/.test(sha) || checked.has(sha)) continue;
+    if (!/^0+$/.test(previous) && !git('diff','--name-only',previous,sha,'--',
+      'scripts/generate_html/templates','scripts/generate_html/tests','.githooks','.github/workflows')) continue;
+    verify(sha);
+    checked.add(sha);
+  }
+} catch (error) {
+  console.error(error.message);
+  console.error('Push stopped. See scripts/generate_html/tests/portal_visual.md');
+  process.exitCode = 1;
+}

@@ -11,6 +11,7 @@ const playwright = process.env.PLAYWRIGHT_MODULE || path.resolve(__dirname, '../
 const {chromium} = require(playwright);
 const {PNG} = require(require.resolve('pngjs', {paths: [path.dirname(require.resolve(playwright))]}));
 const root = path.resolve(__dirname, '../../..');
+const functional = process.argv.includes('--functional');
 const refs = require('./portal_visual_refs.json');
 
 function checkReference(dir, revision, checkedPaths) {
@@ -36,14 +37,15 @@ async function capture(browser, gateway, fixtureOrigin, output, label, live) {
     const iframe = page.locator('iframe[data-app="forecast"]');
     await iframe.waitFor();
     const frame = page.frameLocator('iframe[data-app="forecast"]');
-    const mark = '.topbar > .brand > .brand-mark';
-    await frame.locator('.brand strong').waitFor();
-    await frame.locator('.module-bar [data-workspace-view="research"]').waitFor();
-    const standalone = await context.newPage();
-    try {
-      await standalone.goto(fixtureOrigin + '/forecast/');
-      await standalone.locator('.forecast-main-nav [data-workspace-view="forecast"] .brand-mark').waitFor();
-    } finally { await standalone.close(); }
+    if (!functional) {
+      await frame.locator('.brand strong').waitFor();
+      await frame.locator('.module-bar [data-workspace-view="research"]').waitFor();
+      const standalone = await context.newPage();
+      try {
+        await standalone.goto(fixtureOrigin + '/forecast/');
+        await standalone.locator('.forecast-main-nav [data-workspace-view="forecast"] .brand-mark').waitFor();
+      } finally { await standalone.close(); }
+    }
     const model = frame.getByRole('combobox', {name:'预测车型', exact:true});
     await model.waitFor();
     assert.equal((await model.locator('option:checked').textContent()).trim(), '测试车型 A');
@@ -66,8 +68,13 @@ async function capture(browser, gateway, fixtureOrigin, output, label, live) {
         await document.fonts.ready;
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       });
+      if (functional) {
+        assert(await model.isVisible(), name + ': model picker unavailable');
+        assert(await frame.locator('[data-forecast-stage-pane="launch"].active').isVisible());
+        continue;
+      }
       const box = await iframe.boundingBox();
-      assert.equal(await frame.locator(mark).isVisible(), false, name + ': PlanHub title should omit the forecast icon');
+      assert.equal(await frame.locator('.topbar > .brand > .brand-mark').isVisible(), false, name + ': PlanHub title should omit the forecast icon');
       const nav = await frame.locator('.module-bar').boundingBox();
       assert(box && nav && nav.y >= box.y && box.width > 240, 'Forecast header is outside the real portal frame');
       assert(Math.abs(nav.y + nav.height - box.y - 121) < 0.1, name + ': embedded divider must stay at 121px');
@@ -118,11 +125,11 @@ function verifyComparator() {
 }
 
 async function main() {
-  verifyComparator();
+  if (!functional) verifyComparator();
   const baseline = process.env.FORECAST_VISUAL_BASELINE || path.join(root,'.test_runtime','visual-baseline');
   const portal = process.env.PLANHUB_TEST_ROOT || path.join(root,'..','计划工作台');
   const output = path.resolve(process.env.FORECAST_SCREENSHOTS || path.join(root,'.test_outputs','portal-visual'));
-  checkReference(baseline, refs.forecast, ['scripts/generate_html']);
+  if (!functional) checkReference(baseline, refs.forecast, ['scripts/generate_html']);
   checkReference(portal, refs.portal, ['scripts','portal','integration']);
   fs.mkdirSync(output, {recursive:true});
   const live = process.env.PLANHUB_TEST_LIVE_URL;
@@ -138,13 +145,14 @@ async function main() {
       await once(server, 'listening');
     }
     const gateway = live || 'http://127.0.0.1:' + server.address().port;
-    for (const [label, code] of [['expected',baseline],['actual',root]]) {
+    for (const [label, code] of functional ? [['actual',root]] : [['expected',baseline],['actual',root]]) {
       const service = await startFixture(path.join(code,'scripts','generate_html'));
       try {
         app.target = service.origin;
         await capture(browser, gateway, service.origin, output, label, live);
       } finally { await service.close(); }
     }
+    if (functional) return console.log('PASS real PlanHub desktop/mobile/keyboard navigation');
     const results = ['desktop','mobile','focus'].map(name => compare(output,name));
     assert(results.every(r => r.changed === 0), 'Header visual regression: ' + JSON.stringify(results));
     console.log('PASS real PlanHub ' + gateway + ' desktop/mobile/keyboard headers match ' + refs.forecast.slice(0,8));

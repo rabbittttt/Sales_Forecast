@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+# Child git processes inspect isolated checkouts, never the pushing index.
+unset $(git rev-parse --local-env-vars)
+exec node scripts/generate_html/tests/pre_push.cjs
