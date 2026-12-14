@@ -1110,9 +1110,6 @@ body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > 
     grid-template-columns:1fr 1fr; padding:0;
   }
 }
-@media (min-width:761px) {
-  .planhub-embedded .forecast-study-panel ~ .topbar > .brand > .brand-mark {display:block}
-}
 
 @media (min-width:1280px) and (max-width:1439px) {
   .planhub-embedded body.forecast-app .forecast-study-panel ~ .topbar:has(> #forecastNavParameters) .topbar-main {
