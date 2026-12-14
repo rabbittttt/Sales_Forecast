@@ -587,8 +587,8 @@ body.forecast-app .forecast-workspace.forecast-studio .forecast-target-meta {
 }
 
 @media (min-width: 1280px) {
-  body.forecast-app #forecastNavParameters {
-    flex: 0 0 auto;
+  body.forecast-app .topbar #forecastNavParameters {
+    flex: 0 1 auto; min-width: 0;
   }
   body.forecast-app #forecastNavParameters > summary { display: none; }
   body.forecast-app #forecastNavParameters .forecast-target-settings {
@@ -602,11 +602,14 @@ body.forecast-app .forecast-workspace.forecast-studio .forecast-target-meta {
     background: transparent;
   }
   body.forecast-app #forecastNavParameters .forecast-target-form {
-    grid-template-columns: repeat(3, max-content) 144px max-content 72px 144px max-content 72px !important;
-    gap: 6px 8px;
+    grid-template-columns: repeat(3, minmax(0, auto)) repeat(2, 134px minmax(76px, auto) 68px) !important;
+    gap: 6px;
   }
   body.forecast-app #forecastNavParameters .forecast-target-form select {
-    field-sizing:content; width:auto; min-width:100%;
+    field-sizing:content; width:auto;
+  }
+  body.forecast-app #forecastNavParameters .forecast-target-form :is(select,input) {
+    padding-inline:6px; min-width:0; max-width:100%;
   }
 }
 @media (max-width: 700px) {
@@ -635,7 +638,7 @@ body.forecast-app .topbar:has(> #forecastNavParameters) {
 body.forecast-app .topbar:has(> #forecastNavParameters) .topbar-main {flex:0 1 auto; margin:0 0 0 auto; min-width:0}
 body.forecast-app .topbar:has(> #forecastNavParameters) .filters {flex:1 1 auto; min-width:0; width:auto}
 body.forecast-app .topbar:has(> #forecastNavParameters) .filters label {width:auto; min-width:0; flex:0 1 auto}
-body.forecast-app .topbar #subjectSelect {field-sizing:content; width:auto; max-width:100%}
+body.forecast-app .topbar #subjectSelect {field-sizing:content; width:auto; max-width:min(240px,100%); padding-inline:6px}
 body.forecast-app .topbar label:has(> #subjectSelect) {
   display:grid; gap:2px; line-height:1.25; text-align:start;
 }
@@ -1031,20 +1034,6 @@ body.forecast-app .forecast-workspace.forecast-studio .forecast-decision-grid[da
 html:not(.planhub-embedded) body.forecast-app .forecast-study-panel ~ .topbar:has(> #forecastNavParameters) > .brand,
 body.forecast-app.forecast-weight-editor > .topbar:has(> #forecastNavParameters) > .brand,
 body.forecast-app.forecast-study-open > :is(.topbar,.app-shell,.skip-link,.toast,.page-loading) {display:none !important}
-body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > .topbar):has(> #forecastNavParameters) .topbar-main {margin:0; flex:1}
-body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > .topbar):has(> #forecastNavParameters) .filters {justify-content:start}
-body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > .topbar) #subjectSelect {width:100%}
-body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > .topbar):has(> #forecastNavParameters) .filters label:first-child {flex:1}
-@media (min-width:1280px) {
-  body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > .topbar):has(> #forecastNavParameters) .topbar-main {flex:0 0 17%}
-  body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > .topbar) #forecastNavParameters {flex:1; min-width:0}
-  body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > .topbar) #forecastNavParameters .forecast-target-form {
-    grid-template-columns:repeat(3,minmax(0,1.4fr)) repeat(2,minmax(144px,1.7fr) minmax(76px,1fr) minmax(72px,1fr)) !important;
-  }
-  body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > .topbar) #forecastNavParameters .forecast-target-form select {
-    min-width:0; width:100%;
-  }
-}
 @media (min-width:1151px) and (max-width:1260px) {
   body.forecast-app .module-bar:has(#forecastHeaderTools):has(> .forecast-main-nav) #moduleNav button {padding-inline:6px}
   body.forecast-app .module-bar:has(#forecastHeaderTools):has(> .forecast-main-nav) {column-gap:6px}
@@ -1108,17 +1097,5 @@ body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > 
 @media (max-width:760px) {
   .planhub-embedded .forecast-study-open > .forecast-main-nav:has(.forecast-research-tabs:not([hidden])) {
     grid-template-columns:1fr 1fr; padding:0;
-  }
-}
-
-@media (min-width:1280px) and (max-width:1439px) {
-  .planhub-embedded body.forecast-app .forecast-study-panel ~ .topbar:has(> #forecastNavParameters) .topbar-main {
-    flex-basis:13%;
-  }
-  .planhub-embedded body.forecast-app .forecast-study-panel ~ .topbar #subjectSelect {
-    padding-inline:6px;
-  }
-  .planhub-embedded body.forecast-app .forecast-study-panel ~ .topbar #forecastNavParameters .forecast-target-form select {
-    padding-inline:6px;
   }
 }
