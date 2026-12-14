@@ -1028,7 +1028,8 @@ body.forecast-app .forecast-workspace.forecast-studio .forecast-decision-grid[da
   content:""; position:absolute; inset:auto 0 -1px; height:3px; background:var(--primary);
 }
 #forecastSandboxActions[hidden], .forecast-research-tabs[hidden], .forecast-research-tabs button[hidden],
-body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > .topbar):has(> #forecastNavParameters) > .brand,
+html:not(.planhub-embedded) body.forecast-app .forecast-study-panel ~ .topbar:has(> #forecastNavParameters) > .brand,
+body.forecast-app.forecast-weight-editor > .topbar:has(> #forecastNavParameters) > .brand,
 body.forecast-app.forecast-study-open > :is(.topbar,.app-shell,.skip-link,.toast,.page-loading) {display:none !important}
 body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > .topbar):has(> #forecastNavParameters) .topbar-main {margin:0; flex:1}
 body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > .topbar):has(> #forecastNavParameters) .filters {justify-content:start}
@@ -1088,4 +1089,39 @@ body.forecast-app :is(.forecast-study-panel ~ .topbar,.forecast-weight-editor > 
   .forecast-research-tabs button {flex:1 1 0; font-size:clamp(12px,3.6vw,14px)}
   .forecast-research-tabs button[data-weight-editor] {font-size:12px; margin-right:6px}
   .forecast-main-nav :is(svg,img.brand-mark) {display:none}
+}
+
+/* Keep the workbench divider at the same baseline in both workspaces. */
+.planhub-embedded body.forecast-app .forecast-study-panel ~ .topbar:has(> #forecastNavParameters) > .brand {
+  display:flex; align-items:center; gap:8px; white-space:nowrap;
+}
+.planhub-embedded .forecast-study-open > .forecast-main-nav:has(.forecast-research-tabs:not([hidden])) {
+  display:grid; grid-template-columns:auto auto 1fr; grid-template-rows:var(--toolbar-height) var(--navigation-height);
+  height:calc(var(--toolbar-height) + var(--navigation-height) + 1px);
+  row-gap:0; margin:0; padding-inline:var(--navigation-gutter);
+}
+.planhub-embedded .forecast-study-open .forecast-research-tabs:not([hidden]) {
+  grid-column:1/-1; position:static; align-self:stretch; align-items:stretch;
+  height:auto; margin:0; padding:0; border:0; border-top:1px solid var(--line);
+}
+.planhub-embedded .forecast-study-open .forecast-research-tabs button[data-weight-editor] {align-self:center}
+@media (max-width:760px) {
+  .planhub-embedded .forecast-study-open > .forecast-main-nav:has(.forecast-research-tabs:not([hidden])) {
+    grid-template-columns:1fr 1fr; padding:0;
+  }
+}
+@media (min-width:761px) {
+  .planhub-embedded .forecast-study-panel ~ .topbar > .brand > .brand-mark {display:block}
+}
+
+@media (min-width:1280px) and (max-width:1439px) {
+  .planhub-embedded body.forecast-app .forecast-study-panel ~ .topbar:has(> #forecastNavParameters) .topbar-main {
+    flex-basis:13%;
+  }
+  .planhub-embedded body.forecast-app .forecast-study-panel ~ .topbar #subjectSelect {
+    padding-inline:6px;
+  }
+  .planhub-embedded body.forecast-app .forecast-study-panel ~ .topbar #forecastNavParameters .forecast-target-form select {
+    padding-inline:6px;
+  }
 }
