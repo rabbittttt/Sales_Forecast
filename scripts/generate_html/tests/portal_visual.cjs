@@ -38,11 +38,11 @@ async function capture(browser, gateway, fixtureOrigin, output, label, live) {
     const frame = page.frameLocator('iframe[data-app="forecast"]');
     const mark = '.topbar > .brand > .brand-mark';
     await frame.locator('.brand strong').waitFor();
-    assert.equal(await frame.locator(mark).isVisible(), false, 'PlanHub title should omit the forecast icon');
+    await frame.locator('.module-bar [data-workspace-view="research"]').waitFor();
     const standalone = await context.newPage();
     try {
       await standalone.goto(fixtureOrigin + '/forecast/');
-      await standalone.locator(mark).waitFor({state:'visible'});
+      await standalone.locator('.forecast-main-nav [data-workspace-view="forecast"] .brand-mark').waitFor();
     } finally { await standalone.close(); }
     const model = frame.getByRole('combobox', {name:'预测车型', exact:true});
     await model.waitFor();
@@ -67,6 +67,7 @@ async function capture(browser, gateway, fixtureOrigin, output, label, live) {
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       });
       const box = await iframe.boundingBox();
+      assert.equal(await frame.locator(mark).isVisible(), false, name + ': PlanHub title should omit the forecast icon');
       const nav = await frame.locator('.module-bar').boundingBox();
       assert(box && nav && nav.y >= box.y && box.width > 240, 'Forecast header is outside the real portal frame');
       assert(Math.abs(nav.y + nav.height - box.y - 121) < 0.1, name + ': embedded divider must stay at 121px');
