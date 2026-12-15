@@ -91,6 +91,94 @@
     }
   }
 
+  // Keep controls outside the report so a previously published HTML can be
+  // refreshed too. Never query results in the blind review or weights views.
+  let removeReportTools;
+  function mountReportTools(frame, view) {
+    const doc = frame.contentDocument;
+    if (localReport || !['overview','tuning'].includes(view) || !doc?.querySelector('.report-page')) return;
+    const tools = document.createElement('div');
+    tools.className = 'forecast-report-tools';
+    tools.innerHTML = '<div><span data-report-generated></span><span data-report-cutoff></span></div>' +
+      '<span role="status"></span><button type="button">更新报告</button>';
+    const button = tools.querySelector('button');
+    const message = tools.querySelector('[role=status]');
+    const embedded = document.documentElement.classList.contains('planhub-embedded');
+    const wide = matchMedia(embedded ? '(min-width: 960px)' : '(min-width: 1300px)');
+    const place = () => {
+      if (wide.matches) researchNav.append(tools);
+      else researchPanel.prepend(tools);
+    };
+    place();
+    wide.addEventListener('change',place);
+    const api = new URL('api/backtest', location.href);
+    const link = doc.querySelector('a[href^="批次/"]');
+    let revision = link?.getAttribute('href').split('/')[1];
+    let timer, checking = false, building = false, closed = false, requested = false;
+    const visible = () => !document.hidden && frame.getClientRects().length &&
+      (!window.frameElement || window.frameElement.checkVisibility?.({visibilityProperty:true}) !== false);
+    async function poll(manual = false) {
+      if (closed || (!manual && !visible())) return;
+      if (checking) {
+        if (manual) requested = true;
+        return;
+      }
+      checking = true;
+      clearTimeout(timer);
+      if (manual) button.disabled = true;
+      try {
+        const options = manual ? {method:'POST', headers:{'X-Forecast-Report':'refresh'}} : {};
+        const response = await fetch(api,{...options,cache:'no-store'});
+        if (!response.ok) throw new Error();
+        const result = await response.json();
+        if (closed) return;
+        if (revision && result.revision && revision !== result.revision) {
+          removeReportTools();
+          // Refresh the current history entry, so Back still returns to the forecast.
+          frame.contentWindow.location.replace(researchTarget(view).href);
+          return;
+        }
+        revision = result.revision || revision;
+        tools.querySelector('[data-report-generated]').textContent = result.generated_at
+          ? '生成 ' + result.generated_at.replace('T',' ') : '';
+        tools.querySelector('[data-report-cutoff]').textContent = result.cutoff ? '数据截止 ' + result.cutoff : '';
+        building = result.state === 'building';
+        message.textContent = result.state === 'error' ? result.message :
+          building ? ('更新中 ' + (result.progress || '')).trim() : '';
+        button.textContent = result.state === 'error' ? '重试' : '更新报告';
+      } catch {
+        message.textContent = '回测服务连接失败';
+      } finally {
+        checking = false;
+        button.disabled = building;
+        if (!closed && requested && !building) {
+          requested = false;
+          poll(true);
+        } else if (!closed) {
+          requested = false;
+          timer = setTimeout(tick, building ? 5000 : 15000);
+        }
+      }
+    }
+    function tick() {
+      if (closed) return;
+      if (visible()) poll();
+      else timer = setTimeout(tick, 15000);
+    }
+    button.onclick = () => poll(true);
+    const resume = () => { if (visible()) poll(); };
+    document.addEventListener('visibilitychange',resume);
+    removeReportTools = () => {
+      closed = true;
+      clearTimeout(timer);
+      wide.removeEventListener('change',place);
+      document.removeEventListener('visibilitychange',resume);
+      tools.remove();
+      removeReportTools = null;
+    };
+    tick();
+  }
+
   function syncResearchView(requestedView) {
     if (!researchNav) return false;
     const key = requestedView || new URLSearchParams(location.search).get('workspace');
@@ -102,6 +190,7 @@
     markWorkspace(view);
     const embedded = view !== baseWorkspace;
     document.body.classList.toggle('forecast-study-open',embedded);
+    removeReportTools?.();
     researchPanel.replaceChildren();
     researchPanel.hidden = !embedded;
     if (!embedded) {
@@ -132,6 +221,8 @@
         const value=theme.getPropertyValue('--'+name);
         if (value) doc.documentElement.style.setProperty('--'+name,value);
       }
+      removeReportTools?.();
+      mountReportTools(frame,view);
       const back = doc.querySelector('a[href="../"]');
       if (back) back.onclick = event => {event.preventDefault();navigateResearch('forecast')};
       doc.getElementById('studySwitch')?.addEventListener('change', event => {

@@ -1,4 +1,6 @@
-"""First-use generation of the server's private backtest report."""
+"""First use, daily checks and manual updates of the private backtest report."""
+from datetime import datetime, timedelta
+import json
 import logging
 from pathlib import Path
 import re
@@ -10,6 +12,34 @@ from backtest_runtime import REPORT
 
 LOGGER = logging.getLogger(__name__)
 HERE = Path(__file__).resolve().parent
+
+
+def current_versions():
+    from core.data_paths import forecast_database_path, forecast_summary_path
+    from core.summary_sqlite import open_workbook
+    import study
+    with open_workbook(forecast_database_path(), source_path=forecast_summary_path()) as book:
+        return book.signature, study.version()
+
+
+def report_info(path):
+    """Read the compact publication header, including older CLI reports."""
+    with path.open('rb') as handle:
+        header = handle.read(128 * 1024).decode('utf-8', errors='ignore')
+    stamp = re.search(r'<!--forecast-run ([^ ]+) -->', header)
+    if stamp:
+        return json.loads(stamp[1])
+    batch = re.search(r'href="批次/(\d{8}-\d{6}-[0-9a-f]{8})/', header)
+    versions = re.search(r'<code>([0-9a-f]{64}) · ([0-9a-f]{12}-[0-9a-f]{12})</code>', header)
+    date = re.search(r'数据判定日 (\d{4}-\d{2}-\d{2})', header)
+    info = {'revision': batch[1] if batch else str(path.stat().st_mtime_ns)}
+    if versions:
+        info.update(signature=versions[1], params=versions[2])
+    if date:
+        info['cutoff'] = (datetime.fromisoformat(date[1]).date() - timedelta(days=1)).isoformat()
+    if batch:
+        info['generated_at'] = datetime.strptime(batch[1][:15], '%Y%m%d-%H%M%S').isoformat()
+    return info
 
 
 class ReportJob:
@@ -24,32 +54,95 @@ class ReportJob:
         self.closed = False
         self.progress = ''
         self.error = ''
+        self._file_key = None
+        self._checked = None
 
-    def status(self, *, start=False, retry=False):
+    def _publication(self):
+        try:
+            stat = self.report.stat()
+        except FileNotFoundError:
+            return {}
+        key = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+        if key != self._file_key:
+            if self.report.resolve() != self.report:
+                raise ValueError('回测报告路径不能指向其他文件')
+            self._info = report_info(self.report)
+            self._file_key = key
+        return self._info
+
+    def status(self, *, start=False, retry=False, refresh=False):
         with self.lock:
-            if self.report.is_file():
-                return {'state': 'ready'}
+            info = self._publication()
+            public = {k: info[k] for k in ('revision', 'generated_at', 'cutoff') if k in info}
             if self.closed:
-                return {'state': 'error', 'message': '服务正在停止'}
-            if self.process is None and (retry or (start and not self.error)):
-                self.progress = self.error = ''
-                LOGGER.info('未找到历史预测回测报告，开始后台生成：%s', self.report)
-                try:
-                    self.process = subprocess.Popen(
-                        [sys.executable, '-B', '-X', 'utf8', '-u', str(HERE / 'run.py'),
-                         '--if-missing', '--workers', '1', '--output', str(self.report.parent)],
-                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                        encoding='utf-8', errors='replace',
-                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-                except OSError:
-                    LOGGER.exception('无法启动回测进程')
-                    self.error = '无法启动回测进程'
-                else:
-                    threading.Thread(target=self._watch, args=(self.process,),
-                                     name='forecast-backtest', daemon=True).start()
+                return {'state': 'error', 'message': '服务正在停止', **public}
+            if self.process is None and (refresh or retry or (start and not info and not self.error)):
+                self._launch(refresh=bool(info))
+            # A first publication can be opened as soon as the atomic rename succeeds.
+            if self.process and (not info or self._previous == info.get('revision')):
+                return {'state': 'building', 'progress': self.progress, **public}
             if self.error:
-                return {'state': 'error', 'message': self.error}
-            return {'state': 'building' if self.process else 'idle', 'progress': self.progress}
+                return {'state': 'error', 'message': self.error, **public}
+            return {'state': 'ready' if info else 'idle', **public}
+
+    def _launch(self, *, refresh):
+        self.progress = self.error = ''
+        self._previous = self._publication().get('revision')
+        LOGGER.info('预测回测%s：%s', '开始后台更新' if refresh else '首次生成', self.report)
+        command = [sys.executable, '-B', '-X', 'utf8', '-u', str(HERE / 'run.py'),
+                   '--workers', '1', '--output', str(self.report.parent)]
+        if not refresh:
+            command.append('--if-missing')
+        try:
+            self.process = subprocess.Popen(
+                command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                encoding='utf-8', errors='replace',
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        except OSError:
+            LOGGER.exception('无法启动回测进程')
+            self.error = '无法启动回测进程'
+        else:
+            threading.Thread(target=self._watch, args=(self.process,),
+                             name='forecast-backtest', daemon=True).start()
+
+    def check_daily(self, now):
+        # The main monitor has already published a consistent summary. Never
+        # build the first report for installations that don't use research.
+        day = now.date().isoformat()
+        if now.hour < 2 or self._checked == day:
+            return
+        marker = self.report.parent / '.last-check'
+        if marker.is_file() and marker.read_text(encoding='utf-8').strip() == day:
+            self._checked = day
+            return
+        with self.lock:
+            if self.closed or self.process:
+                return
+            if not self.report.is_file():
+                self._checked = day
+                return
+        current = current_versions()
+        with self.lock:
+            if self.closed or self.process:
+                return
+            info = self._publication()
+            if info and (info.get('signature'), info.get('params')) != current:
+                LOGGER.info('预测回测每日检查：汇总批次或算法版本变化')
+                self._launch(refresh=True)
+            else:
+                LOGGER.info('预测回测每日检查：沿用现有报告')
+            self._checked = day
+        if marker.resolve() == marker:
+            marker.write_text(day, encoding='utf-8')
+
+    def run_daily(self, stop, monitor):
+        while not stop.is_set():
+            try:
+                if monitor.status()['state'] == 'ready':
+                    self.check_daily(datetime.now())
+            except Exception:
+                LOGGER.exception('预测回测每日检查失败，稍后重试')
+            stop.wait(60)
 
     def _watch(self, process):
         message = '回测报告生成失败'
@@ -69,11 +162,11 @@ class ReportJob:
         finally:
             with self.lock:
                 self.process = None
-                if self.report.is_file():
+                if process.returncode == 0 and self.report.is_file():
                     LOGGER.info('预测回测报告已就绪：%s', self.report)
                 elif not self.closed:
                     self.error = message
-                    LOGGER.error('预测回测未生成报告，退出码=%s，路径=%s', process.returncode, self.report)
+                    LOGGER.error('预测回测失败，保留上次成功报告，退出码=%s，路径=%s', process.returncode, self.report)
 
     def close(self):
         with self.lock:

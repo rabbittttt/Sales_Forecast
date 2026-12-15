@@ -28,12 +28,14 @@ def engine_version():
     return digest([*HERE.glob('*.cjs'), *HERE.glob('tune_*.js'), HERE / 'replay.py', HERE / 'run.py',
                    *(p for p in source.glob('core/*.py') if p.name not in {'live_server.py','live_versions.py'}),
                    *source.glob('modules/*.py'),
-                   *(p for p in source.glob('templates/*.js') if p.name not in {'forecast-research.js'}),
+                   *(p for p in source.glob('templates/*.js') if p.name not in {'forecast-research.js', 'forecast-live.js'}),
                    source / 'templates/dashboard.html'])
 
 
 def version():
-    return digest([HERE / 'selection.py', HERE / 'tune_validation.py', HERE / 'tuning.py', HERE / 'study.py'])[:12] + '-' + engine_version()[:12]
+    analysis = ('selection.py', 'tune_validation.py', 'tuning.py', 'study.py',
+                'intervals.py', 'attribution.py', 'records.py', 'archive.js')
+    return digest([HERE / name for name in analysis])[:12] + '-' + engine_version()[:12]
 
 
 def json_text(value):

@@ -1,5 +1,6 @@
 """Read-only access to published backtests through the dynamic forecast server."""
 
+from datetime import datetime
 from http.client import HTTPConnection
 import json
 from pathlib import Path
@@ -105,6 +106,62 @@ class ReportRouteTests(unittest.TestCase):
                     self.assertNotIn(b'private path', body)
             self.assertIn('private path', logs.output[0])
             self.assertEqual(launch.call_count, 2)
+
+    def existing_report(self):
+        self.report.mkdir(parents=True)
+        job = self.server.report_job = ReportJob(self.report / '回测报告.html')
+        self.addCleanup(job.close)
+        fields = dict(signature='orders', params='formulas', generated_at='2026-12-10T02:10:15',
+                      cutoff='2026-12-09', revision='yesterday')
+        job.report.write_text('<!--forecast-run ' + json.dumps(fields, separators=(',', ':')) + ' -->', encoding='utf-8')
+        return job
+
+    def test_daily_check_only_after_two_and_persists_across_restarts(self):
+        job = self.existing_report()
+        with patch('report_job.current_versions', return_value=('orders','formulas')) as read, \
+             patch.object(ReportJob, '_launch') as launch:
+            job.check_daily(datetime(2026, 12, 11, 1, 59))
+            read.assert_not_called()
+            job.check_daily(datetime(2026, 12, 11, 2))
+            job.check_daily(datetime(2026, 12, 11, 4))
+            ReportJob(job.report).check_daily(datetime(2026, 12, 11, 12))
+            read.assert_called_once()
+            launch.assert_not_called()
+            read.return_value = ('orders', 'new formulas')
+            job.check_daily(datetime(2026, 12, 12, 8))
+            launch.assert_called_once_with(refresh=True)
+            read.return_value = ('new orders', 'formulas')
+            job.check_daily(datetime(2026, 12, 13, 2))
+            self.assertEqual(launch.call_count, 2)
+
+    def test_manual_refresh_retains_old_report_on_failure_and_coalesces(self):
+        job = self.existing_report()
+        initial = job.report.read_bytes()
+        api = '/forecast/api/backtest'
+        info = json.loads(self.request(api)[2])
+        self.assertEqual(info['cutoff'], '2026-12-09')
+        self.assertEqual(info['generated_at'], '2026-12-10T02:10:15')
+        self.assertNotIn('signature', info)
+        with patch('report_job.subprocess.Popen') as launch, patch('report_job.threading.Thread.start') as start:
+            # Test with a direct status call while thread startup is patched.
+            self.assertEqual(job.status(refresh=True)['state'], 'building')
+            start.assert_called_once()
+        result = json.loads(self.request(api, 'POST', {'X-Forecast-Report': 'refresh'})[2])
+        self.assertEqual((result['state'], result['revision']), ('building', 'yesterday'))
+        launch.assert_called_once()
+        self.assertNotIn('--if-missing', launch.call_args.args[0])
+        self.assertEqual(self.request('/forecast/backtest/')[2], initial)
+        launch.return_value.returncode = 1
+        with self.assertLogs('report_job', 'ERROR'):
+            job._watch(launch.return_value)
+        self.assertEqual(job.status()['state'], 'error')
+        self.assertEqual(self.request('/forecast/backtest/')[2], initial)
+
+    def test_legacy_report_uses_batch_time_instead_of_file_modification_time(self):
+        job = self.existing_report()
+        job.report.write_text('<p>数据判定日 2026-12-10</p><a href="批次/20261210-194021-aabbccdd/方法对比.csv">', encoding='utf-8')
+        self.assertEqual(job.status()['generated_at'], '2026-12-10T19:40:21')
+        self.assertEqual(job.status()['cutoff'], '2026-12-09')
 
     def test_current_and_batched_downloads(self):
         for folder in ("", "批次/20261201-100000-0011abcd/"):

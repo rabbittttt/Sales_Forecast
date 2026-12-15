@@ -430,7 +430,7 @@ class ForecastHandler(BaseHTTPRequestHandler):
             self._import_api()
         elif self.server.report_job and path in ("/api/backtest", self.server.public_prefix + "api/backtest"):
             action = self.headers.get("X-Forecast-Report")
-            if action not in ("start", "retry"):
+            if action not in ("start", "retry", "refresh"):
                 self.send_error(403)
                 return
             self._report_status(action)
@@ -453,7 +453,12 @@ class ForecastHandler(BaseHTTPRequestHandler):
             self.wfile.write(content)
 
     def _report_status(self, action=None, head=False):
-        status = self.server.report_job.status(start=action == "start", retry=action == "retry")
+        try:
+            status = self.server.report_job.status(start=action == "start", retry=action == "retry",
+                                                   refresh=action == "refresh")
+        except (OSError, ValueError, RuntimeError):
+            LOGGER.exception("读取回测报告状态失败")
+            status = {"state": "error", "message": "读取回测报告失败"}
         self._send(json.dumps(status, ensure_ascii=False).encode(), "application/json; charset=utf-8", head=head)
 
     def _backtest(self, relative: str, head: bool):

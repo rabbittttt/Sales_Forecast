@@ -161,6 +161,10 @@ def main() -> int:
         worker = threading.Thread(target=monitor.run, args=(stop, lambda: prune_published_versions(live_dir)),
                                   name="forecast-monitor", daemon=True)
         worker.start()
+        if server.report_job:
+            daily = threading.Thread(target=server.report_job.run_daily, args=(stop, monitor),
+                                     name="forecast-backtest-daily", daemon=True)
+            daily.start()
         LOGGER.info("动态销量预测：%s；每 %s 秒检查输入与计算代码，稳定 %s 秒后更新；Ctrl+C 退出",
                     url, monitor.scan_interval, monitor.stable_seconds)
         if not args.no_open:
@@ -176,6 +180,7 @@ def main() -> int:
             stop.set()
             if server.report_job:
                 server.report_job.close()
+                daily.join()
             worker.join()
     return 0
 

@@ -93,7 +93,7 @@ def evaluate(edition, summary, cases, workers=1):
     batches = list(grouped.items())
     if batches:
         workers = min(workers, len(batches))
-        print(f'运行 {len(batches)} 个数据截点，{workers} 个独立浏览器。', flush=True)
+        print(f'运行 {len(batches)} 个数据截点，{workers} 个工作线程。', flush=True)
         with ThreadPoolExecutor(max_workers=workers) as pool:
             jobs = [pool.submit(run_batches, edition, summary, batches[i::workers], i + 1, cache) for i in range(workers)]
             for job in jobs:
@@ -102,34 +102,70 @@ def evaluate(edition, summary, cases, workers=1):
 
 
 def run_batches(edition, summary, batches, number, cache):
+    """Reuse only predictions with identical replay inputs, never actuals or scores."""
     rows = []
-    executable, env = browser_runtime()
-    worker = subprocess.Popen([executable, str(HERE / 'score.cjs')], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              text=True, encoding='utf-8')
+    worker = None
+    engine = study.engine_version().encode()
+    reused = computed = 0
     try:
         for i, ((cutoff, hour), items) in enumerate(batches, 1):
             data = edition.payload(summary, as_date(cutoff), hour)
-            batch = {'data': data, 'cases': [case for case, _ in items]}
-            worker.stdin.write(json.dumps(batch, ensure_ascii=False, allow_nan=False, separators=(',', ':')) + '\n')
-            worker.stdin.flush()
-            response = worker.stdout.readline()
-            if not response:
-                raise RuntimeError(f'预测工作区执行失败，最近批次 {cutoff}，见上方浏览器错误')
-            output = json.loads(response)
-            if len(output) != len(items):
-                raise ValueError(f'回测批次不完整 {cutoff}')
-            for (case, truth), predictions in zip(items, output):
+            # Hash the exact payload seen by the browser, including reference
+            # data and their order. Keep one previous result per checkpoint.
+            # Aliases are an unordered lookup built from a set. Their insertion
+            # order differs between Python processes. Never reorder reference lists.
+            if data and data.get('model_aliases'):
+                data = {**data, 'model_aliases': dict(sorted(data['model_aliases'].items()))}
+            payload = study.json_text(data)
+            digest = hashlib.sha256(engine + payload.encode()).hexdigest()
+            pending, results = [], {}
+            for index, (case, _) in enumerate(items):
+                previous = cache_path(study.STORE / 'points', case)
+                if previous.is_file():
+                    try:
+                        entry = json.loads(previous.read_bytes())
+                        if entry['digest'] == digest and isinstance(entry['predictions'], list):
+                            results[index] = entry['predictions']
+                            reused += 1
+                            continue
+                    except (ValueError, KeyError, TypeError, OSError):
+                        pass  # An unavailable point cache only costs a replay.
+                pending.append(index)
+
+            if pending:
+                if worker is None:
+                    executable, env = browser_runtime()
+                    worker = subprocess.Popen([executable, str(HERE / 'score.cjs')], env=env,
+                                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                              text=True, encoding='utf-8')
+                cases = [items[index][0] for index in pending]
+                worker.stdin.write('{"data":' + payload + ',"cases":' + study.json_text(cases) + '}\n')
+                worker.stdin.flush()
+                response = worker.stdout.readline()
+                if not response:
+                    raise RuntimeError(f'预测工作区执行失败，最近批次 {cutoff}，见上方浏览器错误')
+                output = json.loads(response)
+                if len(output) != len(pending):
+                    raise ValueError(f'回测批次不完整 {cutoff}')
+                results.update(zip(pending, output))
+                computed += len(pending)
+
+            for index, (case, truth) in enumerate(items):
+                predictions = results[index]
                 rows.extend(score(case, truth, predictions))
-                with tempfile.NamedTemporaryFile(dir=cache, mode='w', encoding='utf-8', delete=False) as handle:
-                    json.dump(predictions, handle, ensure_ascii=False, allow_nan=False)
-                Path(handle.name).replace(cache_path(cache, case))
+                # The sandbox must still see only the current edition's cache.
+                study.atomic(cache_path(cache, case), predictions)
+                if index in pending:
+                    study.atomic(cache_path(study.STORE / 'points', case),
+                                 {'digest': digest, 'predictions': predictions})
             if i == 1 or i % 10 == 0 or i == len(batches):
-                print(f'批组 {number} 已计算 {i}/{len(batches)} 个数据截点', flush=True)
+                print(f'批组 {number} 已计算 {i}/{len(batches)} 个数据截点，复用 {reused}，回放 {computed}', flush=True)
     finally:
-        worker.stdin.close()
-        worker.stdout.close()
-        if worker.wait() and sys.exc_info()[0] is None:
-            raise RuntimeError('预测工作区退出异常')
+        if worker is not None:
+            worker.stdin.close()
+            worker.stdout.close()
+            if worker.wait() and sys.exc_info()[0] is None:
+                raise RuntimeError('预测工作区退出异常')
     return rows
 
 
@@ -173,18 +209,30 @@ def main():
     destination.mkdir(parents=True, exist_ok=True)
     batches = destination / '批次'
     batches.mkdir(exist_ok=True)
-    name = datetime.now().strftime('%Y%m%d-%H%M%S') + '-' + uuid4().hex[:8]
     with tempfile.TemporaryDirectory(dir=batches) as temporary:
         stage = Path(temporary)
         publish(stage, rows, edition.as_of.isoformat(), signature, args.days)
+        name = datetime.now().strftime('%Y%m%d-%H%M%S') + '-' + uuid4().hex[:8]
         stage.rename(batches / name)
     # Publish the index only after all of its immutable CSVs are available.
     index = (batches / name / '回测报告.html').read_text(encoding='utf-8')
+    info = dict(revision=name, generated_at=datetime.now().isoformat(timespec='seconds'),
+                cutoff=(edition.as_of - DAY).isoformat(), signature=signature, params=params)
+    index = index.replace('<head>', '<head><!--forecast-run ' + study.json_text(info) + ' -->', 1)
     for filename in ('回测明细.csv', '分时点汇总.csv', '方法对比.csv'):
         index = index.replace(f'href="{filename}"', f'href="批次/{name}/{filename}"')
     with tempfile.NamedTemporaryFile(dir=destination, mode='w', encoding='utf-8', delete=False) as handle:
         handle.write(index)
     temporary = Path(handle.name)
+    # Report assembly (including archived inputs) may be lengthy too.
+    try:
+        with open_workbook(forecast_database_path(), source_path=summary, signature=signature):
+            pass
+        if params != study.version():
+            raise RuntimeError('发布前算法或参数版本已变化，请重新运行')
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
     if args.if_missing:
         # Do not replace a report published manually during a long replay.
         try:

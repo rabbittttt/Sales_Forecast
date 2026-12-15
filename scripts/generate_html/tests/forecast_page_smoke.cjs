@@ -27,11 +27,20 @@ async function openPortal(browser, origin, errors) {
 
 async function checkResearchNav({page,frame},origin) {
   // Keep the browser test isolated from the developer's actual report and history.
+  let revision='initial', building=false;
+  await page.route(origin + '/forecast/api/backtest', route => {
+    if(route.request().method()==='POST'){
+      assert.equal(route.request().headers()['x-forecast-report'],'refresh');
+      building=true;
+    }
+    return route.fulfill({json:{revision,state:building?'building':'ready',progress:'1/2',
+      generated_at:'2026-11-14T02:03:04',cutoff:'2026-11-13'}});
+  });
   await page.route(origin + '/forecast/backtest/**', route => {
     const params = new URL(route.request().url()).searchParams;
     const label = params.get('section') === 'tuning' ? '参数建议' : '方法对比';
     return route.fulfill({contentType:'text/html; charset=utf-8',body:
-      '<main>'+label+'</main><button onclick="parent.postMessage({type:\'forecast:review\',values:{stage:\'launch\',model:\'测试车型 A\',day:\'2026-11-13\',label:\'D1 收盘\',metric:\'gross\'}},location.origin)">复盘</button>'});
+      '<body class="report-page"><main>'+label+' '+revision+'</main><button onclick="parent.postMessage({type:\'forecast:review\',values:{stage:\'launch\',model:\'测试车型 A\',day:\'2026-11-13\',label:\'D1 收盘\',metric:\'gross\'}},location.origin)">复盘</button>'});
   });
   await page.route(origin + '/forecast/?*', route => {
     const query = new URL(route.request().url()).searchParams;
@@ -56,6 +65,20 @@ async function checkResearchNav({page,frame},origin) {
       if(view==='review')await embedded.getByRole('button',{name:'复盘'}).click();
       if(view==='tuning')await control.click();
       await embedded.locator('main').filter({hasText:text}).waitFor();
+      const tools=frame.locator('.forecast-report-tools');
+      if(view==='review') assert.equal(await tools.count(),0);
+      else {
+        await tools.getByText('数据截止 2026-11-13').waitFor();
+        assert(await tools.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        if(width===390 && view==='overview'){
+          await tools.getByRole('button',{name:'更新报告'}).click();
+          await tools.getByText('更新中 1/2').waitFor();
+          assert.equal(await embedded.locator('main').textContent(),'方法对比 initial');
+          revision='updated';
+          building=false;
+          await embedded.locator('main').filter({hasText:'方法对比 updated'}).waitFor();
+        }
+      }
       const bounds=await control.boundingBox();
       assert(bounds.x>=0 && bounds.x+bounds.width<=width && bounds.height>=36);
       assert(await nav.evaluate(el=>el.scrollWidth<=el.clientWidth+1));

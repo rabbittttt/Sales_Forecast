@@ -24,7 +24,8 @@ class ReportViewTests(unittest.TestCase):
             rows=[dict(prediction=0, actual=None, params='v0')],
             timing=dict(rules=[], points=[], comparisons=[], decisions=[], cases=[])),
             indent=2).replace('\n', '\r\n')
-        self.old = (f'<body><p class="muted">{self.meta}</p>'
+        self.stamp = '<!--forecast-run {"revision":"sample"} -->'
+        self.old = (self.stamp + f'<body><p class="muted">{self.meta}</p>'
                     f'<details><summary>口径与样本</summary>旧口径</details>{self.links}'
                     f'{report.DATA_TAG}{self.payload}</script><script>oldView()</script></body>')
 
@@ -36,6 +37,7 @@ class ReportViewTests(unittest.TestCase):
         self.assertLess(updated.index('id="filters"'), updated.index('<nav>'))
         self.assertIn(f'<p class="report-meta">{self.meta}</p>', updated)
         self.assertIn(self.links, updated)
+        self.assertIn(self.stamp, updated)
         self.assertIn('旧口径', updated)
         self.assertIn(report.DATA_TAG + self.payload + '</script>', updated)
         self.assertNotIn('oldView()', updated)

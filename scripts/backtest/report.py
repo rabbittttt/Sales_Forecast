@@ -215,6 +215,9 @@ def refresh_view():
         raise ValueError('回测数据结构不兼容，未覆盖原报告')
     del data, rest
     html = render_view(meta[1], appendix, payload)
+    stamp = re.search(r'<!--forecast-run [^ ]+ -->', header)
+    if stamp:
+        html = html.replace('<head>', '<head>' + stamp[0], 1)
     with tempfile.NamedTemporaryFile(dir=REPORT.parent, delete=False) as handle:
         temporary = Path(handle.name)
     try:
