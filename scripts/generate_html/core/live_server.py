@@ -379,6 +379,7 @@ class ForecastServer(ThreadingHTTPServer):
         self.source_page = SourcePage(source_templates) if source_templates is not None else None
         self.monitor = monitor
         self.replay = replay
+        self.report_job = None
         self.replay_lock = threading.Lock()
         self.instance_id = instance_id
         self.imports = ImportStore(import_db) if import_db is not None else None
@@ -427,6 +428,12 @@ class ForecastHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if self.server.imports and path in ("/api/imports", self.server.public_prefix + "api/imports"):
             self._import_api()
+        elif self.server.report_job and path in ("/api/backtest", self.server.public_prefix + "api/backtest"):
+            action = self.headers.get("X-Forecast-Report")
+            if action not in ("start", "retry"):
+                self.send_error(403)
+                return
+            self._report_status(action)
         else:
             self.send_error(404)
 
@@ -445,13 +452,19 @@ class ForecastHandler(BaseHTTPRequestHandler):
         if not head:
             self.wfile.write(content)
 
+    def _report_status(self, action=None, head=False):
+        status = self.server.report_job.status(start=action == "start", retry=action == "retry")
+        self._send(json.dumps(status, ensure_ascii=False).encode(), "application/json; charset=utf-8", head=head)
+
     def _backtest(self, relative: str, head: bool):
         # Serve only the published report and its immutable CSV links. Never
         # expose arbitrary analysis outputs, links or browser replay caches.
         if relative and not REPORT_CSV.fullmatch(relative):
             self.send_error(404)
             return
-        path = PROJECT_ROOT / "analysis_outputs" / "预测回测" / (relative or "回测报告.html")
+        job = self.server.report_job
+        index = job.report if job else PROJECT_ROOT / "analysis_outputs" / "预测回测" / "回测报告.html"
+        path = index.parent / relative if relative else index
         try:
             if path.resolve(strict=True) != path or not path.is_file():
                 self.send_error(404)
@@ -461,6 +474,11 @@ class ForecastHandler(BaseHTTPRequestHandler):
             if relative:
                 self.send_error(404)
                 return
+            if job and not head:
+                self._send(job.waiting_page, "text/html; charset=utf-8", 202)
+                return
+            if not head:
+                LOGGER.warning("未找到历史预测回测报告：%s", path)
             missing = ('<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
                        '<meta name="viewport" content="width=device-width,initial-scale=1">'
                        '<title>历史预测回测</title><body style="font:16px/1.6 system-ui;margin:2rem">'
@@ -469,6 +487,7 @@ class ForecastHandler(BaseHTTPRequestHandler):
             self._send(missing.encode("utf-8"), "text/html; charset=utf-8", 404, head)
             return
         except (OSError, RuntimeError):
+            LOGGER.exception("读取预测回测文件失败：%s", path)
             self.send_error(404)
             return
         # A full report may exceed 40 MB. Pair the size with the opened file
@@ -499,6 +518,8 @@ class ForecastHandler(BaseHTTPRequestHandler):
             self.send_header("Location", "backtest/" + ("?" + query if query else ""))
             self.send_header("Content-Length", "0")
             self.end_headers()
+        elif path == "/api/backtest" and self.server.report_job:
+            self._report_status(head=head)
         elif path.startswith("/backtest/"):
             self._backtest(path[len("/backtest/"):], head)
         elif path in ("/healthz", "/readyz"):

@@ -8,7 +8,6 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 from datetime import datetime
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,9 +17,10 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / 'scripts' / 'generate_html'))
 
-from core.data_paths import forecast_database_path, forecast_summary_path
+from core.data_paths import assert_output_is_private, forecast_database_path, forecast_summary_path
 from core.summary_sqlite import open_workbook
 from replay import DAY, Edition, as_date, checkpoints, quantity, steady_periods
+from backtest_runtime import OUTPUTS, REPORT, browser_runtime
 from report import publish
 import study
 
@@ -62,7 +62,7 @@ def cache_directory(summary, edition_signature=''):
     digest = hashlib.sha256(summary.read_bytes())
     digest.update(str(edition_signature).encode())
     digest.update(study.engine_version().encode())
-    folder = ROOT / '.cache' / 'forecast-backtest' / digest.hexdigest()
+    folder = study.STORE / digest.hexdigest()
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 
@@ -90,23 +90,21 @@ def evaluate(edition, summary, cases, workers=1):
             rows.extend(score(case, truth, json.loads(saved.read_text(encoding='utf-8'))))
         else:
             grouped[(case['cutoff'], case.get('hourEnd'))].append((case, truth))
-    executable = shutil.which('node')
-    if not executable:
-        raise RuntimeError('回测需要 Node.js 和 Playwright（使用项目现有浏览器测试环境）')
     batches = list(grouped.items())
     if batches:
         workers = min(workers, len(batches))
         print(f'运行 {len(batches)} 个数据截点，{workers} 个独立浏览器。', flush=True)
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            jobs = [pool.submit(run_batches, edition, summary, executable, batches[i::workers], i + 1, cache) for i in range(workers)]
+            jobs = [pool.submit(run_batches, edition, summary, batches[i::workers], i + 1, cache) for i in range(workers)]
             for job in jobs:
                 rows.extend(job.result())
     return rows
 
 
-def run_batches(edition, summary, executable, batches, number, cache):
+def run_batches(edition, summary, batches, number, cache):
     rows = []
-    worker = subprocess.Popen([executable, str(HERE / 'score.cjs')], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    executable, env = browser_runtime()
+    worker = subprocess.Popen([executable, str(HERE / 'score.cjs')], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               text=True, encoding='utf-8')
     try:
         for i, ((cutoff, hour), items) in enumerate(batches, 1):
@@ -125,7 +123,7 @@ def run_batches(edition, summary, executable, batches, number, cache):
                 with tempfile.NamedTemporaryFile(dir=cache, mode='w', encoding='utf-8', delete=False) as handle:
                     json.dump(predictions, handle, ensure_ascii=False, allow_nan=False)
                 Path(handle.name).replace(cache_path(cache, case))
-            if i == 1 or i % 50 == 0 or i == len(batches):
+            if i == 1 or i % 10 == 0 or i == len(batches):
                 print(f'批组 {number} 已计算 {i}/{len(batches)} 个数据截点', flush=True)
     finally:
         worker.stdin.close()
@@ -141,14 +139,18 @@ def main():
     parser.add_argument('--stage', choices=('small', 'launch', 'steady'), action='append')
     parser.add_argument('--model', action='append', help='精确活动名；平销使用主代际。可重复。')
     parser.add_argument('--workers', type=int, choices=range(1, 9), default=2, help='并行回放数，默认 2。')
-    parser.add_argument('--output', type=Path, default=ROOT / 'analysis_outputs' / '预测回测')
+    parser.add_argument('--output', type=Path, default=REPORT.parent)
+    parser.add_argument('--if-missing', action='store_true', help='仅补齐缺失的回测报告，保留已有报告')
     args = parser.parse_args()
     days = None if args.days == 'all' else {int(s) for s in args.days.split(',')}
     if days is not None and any(d < 1 for d in days):
         parser.error('日序必须为正整数')
-    destination = args.output.resolve()
-    if not destination.is_relative_to((ROOT / 'analysis_outputs').resolve()):
+    destination = assert_output_is_private(args.output)
+    if not destination.is_relative_to(OUTPUTS):
         parser.error('回测报告只能写入本项目 analysis_outputs 的子目录')
+    report = destination / REPORT.name
+    if args.if_missing and report.exists():
+        return
     summary = forecast_summary_path()
     with open_workbook(forecast_database_path(), source_path=summary) as workbook:
         edition, signature = Edition(workbook), workbook.signature
@@ -176,13 +178,23 @@ def main():
         stage = Path(temporary)
         publish(stage, rows, edition.as_of.isoformat(), signature, args.days)
         stage.rename(batches / name)
-    # A single rename exposes the matching HTML and both immutable CSVs together.
+    # Publish the index only after all of its immutable CSVs are available.
     index = (batches / name / '回测报告.html').read_text(encoding='utf-8')
     for filename in ('回测明细.csv', '分时点汇总.csv', '方法对比.csv'):
         index = index.replace(f'href="{filename}"', f'href="批次/{name}/{filename}"')
     with tempfile.NamedTemporaryFile(dir=destination, mode='w', encoding='utf-8', delete=False) as handle:
         handle.write(index)
-    Path(handle.name).replace(destination / '回测报告.html')
+    temporary = Path(handle.name)
+    if args.if_missing:
+        # Do not replace a report published manually during a long replay.
+        try:
+            report.hardlink_to(temporary)
+        except FileExistsError:
+            return
+        finally:
+            temporary.unlink(missing_ok=True)
+    else:
+        temporary.replace(report)
     print(f'报告已生成 {destination}；{len(cases)} 个业务时点，{len(rows)} 条指标记录。')
 
 

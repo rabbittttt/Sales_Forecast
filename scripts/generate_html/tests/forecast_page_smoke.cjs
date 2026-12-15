@@ -15,7 +15,7 @@ async function openPortal(browser, origin, errors) {
   page.on('pageerror', e => {errors.push(e.message); console.error(e.stack);});
   await page.route(origin + '/portal/', route => route.fulfill({
     contentType: 'text/html; charset=utf-8',
-    body: '<!doctype html><meta name="viewport" content="width=device-width"><style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe title="销量预测" src="/forecast/?forecastStage=launch&forecastView=result"></iframe>',
+    body: '<!doctype html><meta name="viewport" content="width=device-width"><style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><div id="frame-container"><iframe data-app="forecast" title="销量预测" src="/forecast/?forecastStage=launch&forecastView=result"></iframe></div>',
   }));
   await page.goto(origin + '/portal/');
   const frame = page.frames().find(f => f.url().startsWith(origin + '/forecast/'));
@@ -50,6 +50,7 @@ async function checkResearchNav({page,frame},origin) {
     const nav = frame.locator('.forecast-main-nav');
     assert(!await section('overview').isVisible());
     await tab('research').click();
+    assert.equal(await nav.locator('.brand-mark').count(),0);
     for (const [view,text] of [['overview','方法对比'],['review','trial'],['tuning','参数建议']]) {
       const control=section(view);
       if(view==='review')await embedded.getByRole('button',{name:'复盘'}).click();

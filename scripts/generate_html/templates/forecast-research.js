@@ -187,7 +187,7 @@
       item.dataset.workspaceView = view;
       if (view === 'research') {
         item.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 12V9m3 3V6m3 6v-2"/></svg>';
-      } else {
+      } else if (!document.documentElement.classList.contains('planhub-embedded')) {
         item.append(document.querySelector('.brand-mark').cloneNode(true));
       }
       item.append(label);

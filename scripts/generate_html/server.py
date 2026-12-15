@@ -129,7 +129,10 @@ def main() -> int:
     backtest = ROOT.parent / "backtest"
     if (backtest / "sandbox.py").is_file():
         sys.path.insert(0, str(backtest))
+        from report_job import ReportJob
         from sandbox import Research
+        server.report_job = ReportJob()
+        LOGGER.info("预测回测报告=%s，存在=%s", server.report_job.report, server.report_job.report.is_file())
         server.research = Research(monitor)
         from records import preserve
         def keep_inputs(day, content):
@@ -171,6 +174,8 @@ def main() -> int:
             LOGGER.info("正在停止动态服务")
         finally:
             stop.set()
+            if server.report_job:
+                server.report_job.close()
             worker.join()
     return 0
 

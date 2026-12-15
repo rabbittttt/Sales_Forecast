@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 
 import study
+from backtest_runtime import browser_runtime
 from core.data_paths import dynamic_output_directory, orders_input_directory
 from replay import quantity
 
@@ -92,7 +93,8 @@ def extract(path,page,batch,cases):
             todo.append((record,c))
     if not todo:
         return
-    proc=subprocess.run(['node',str(READER)],input=study.json_text(dict(
+    node, env = browser_runtime()
+    proc=subprocess.run([node,str(READER)],env=env,input=study.json_text(dict(
         html=base64.b64encode(page).decode(),cases=[c for _,c in todo])),
         capture_output=True,encoding='utf-8',timeout=60+len(todo)*40)
     if proc.returncode:

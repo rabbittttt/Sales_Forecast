@@ -1,6 +1,7 @@
 """Read-only access to published backtests through the dynamic forecast server."""
 
 from http.client import HTTPConnection
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -11,6 +12,8 @@ from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core import live_server
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'backtest'))
+from report_job import ReportJob
 
 
 class ReportRouteTests(unittest.TestCase):
@@ -23,6 +26,7 @@ class ReportRouteTests(unittest.TestCase):
         root.start()
         self.addCleanup(root.stop)
         server = live_server.ForecastServer(("127.0.0.1", 0), None, public_prefix="/forecast/")
+        self.server = server
         self.address = server.server_address
         self.addCleanup(server.server_close)
         thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
@@ -30,10 +34,10 @@ class ReportRouteTests(unittest.TestCase):
         self.addCleanup(thread.join, 2)
         self.addCleanup(server.shutdown)
 
-    def request(self, path, method="GET"):
+    def request(self, path, method="GET", headers=None):
         client = HTTPConnection(*self.address, timeout=4)
         try:
-            client.request(method, quote(path, safe="/?=&%"))
+            client.request(method, quote(path, safe="/?=&%"), headers=headers or {})
             response = client.getresponse()
             return response.status, response.headers, response.read()
         finally:
@@ -63,6 +67,44 @@ class ReportRouteTests(unittest.TestCase):
         self.assertIn('href="../"', body.decode())
         self.assertEqual(self.request("/backtest/回测明细.csv")[0], 404)
         self.assertFalse(self.report.parent.exists())
+
+    def test_missing_report_can_be_built_once_from_portal_without_affecting_downloads(self):
+        job = self.server.report_job = ReportJob(self.report / '回测报告.html')
+        self.addCleanup(job.close)
+        start = {'X-Forecast-Report': 'start'}
+        with patch('report_job.subprocess.Popen') as launch, patch.object(job, '_watch'):
+            for prefix in ('/forecast/', '/'):
+                path = prefix + 'backtest/'
+                api = prefix + 'api/backtest'
+                self.assertEqual(self.request(path, 'HEAD')[0], 404)
+                self.assertEqual(self.request(path + '回测明细.csv')[0], 404)
+                status, headers, body = self.request(path + '?section=tuning')
+                self.assertEqual((status, headers['Cache-Control']), (202, 'no-store'))
+                self.assertIn(b'../api/backtest', body)
+                self.assertEqual(self.request(api, 'POST')[0], 403)
+                self.assertEqual(json.loads(self.request(api)[2])['state'], 'idle')
+            launch.assert_not_called()
+            for api in ('/forecast/api/backtest', '/api/backtest'):
+                self.assertEqual(json.loads(self.request(api, 'POST', start)[2])['state'], 'building')
+            launch.assert_called_once()
+            self.assertIn('--if-missing', launch.call_args.args[0])
+            self.report.mkdir(parents=True)
+            job.report.write_bytes(b'complete')
+            self.assertEqual(json.loads(self.request(api, 'POST', start)[2])['state'], 'ready')
+            self.assertEqual(self.request('/forecast/backtest/?section=overview')[2], b'complete')
+            launch.assert_called_once()
+
+    def test_failed_report_job_is_logged_and_requires_explicit_retry(self):
+        job = self.server.report_job = ReportJob(self.report / '回测报告.html')
+        self.addCleanup(job.close)
+        with patch('report_job.subprocess.Popen', side_effect=OSError('private path')) as launch:
+            with self.assertLogs('report_job', 'ERROR') as logs:
+                for action in ('start', 'start', 'retry'):
+                    _, _, body = self.request('/forecast/api/backtest', 'POST', {'X-Forecast-Report': action})
+                    self.assertEqual(json.loads(body)['state'], 'error')
+                    self.assertNotIn(b'private path', body)
+            self.assertIn('private path', logs.output[0])
+            self.assertEqual(launch.call_count, 2)
 
     def test_current_and_batched_downloads(self):
         for folder in ("", "批次/20261201-100000-0011abcd/"):

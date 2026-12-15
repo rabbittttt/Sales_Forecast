@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>预测研究 · 整体回测</title>
+<style>
+  body {margin:24px;color:var(--ink-2,#44546b);font:14px/1.6 var(--ui-font,system-ui)}
+  progress {display:block;width:min(320px,100%);margin-top:10px;accent-color:var(--primary,#315aff)}
+  [hidden] {display:none}
+  button {margin-top:12px;padding:6px 18px;border:1px solid var(--line,#dae1ed);border-radius:6px;
+          background:var(--card,white);color:var(--primary-strong,#1644d9);font:inherit;cursor:pointer}
+</style>
+<main>
+  <div role="status">正在生成回测报告…</div>
+  <progress aria-label="回测进度"></progress>
+  <button hidden>重试</button>
+</main>
+<script>
+  const statusText = document.querySelector('[role=status]');
+  const progress = document.querySelector('progress');
+  const retry = document.querySelector('button');
+  async function check(action) {
+    try {
+      const options = action ? {method:'POST',headers:{'X-Forecast-Report':action}} : {};
+      const response = await fetch('../api/backtest',options);
+      if (!response.ok) throw new Error();
+      const result = await response.json();
+      if (result.state === 'ready') return location.reload();
+      if (result.state === 'error') {
+        statusText.textContent = result.message;
+      } else {
+        if (result.progress) {
+          const [done,total] = result.progress.split('/').map(Number);
+          progress.max = total;
+          progress.value = done;
+          statusText.textContent = '正在生成回测报告 · ' + result.progress;
+        }
+        const poll = () => check(result.state === 'idle' ? 'start' : '');
+        setTimeout(() => {
+          if (document.hidden) document.addEventListener('visibilitychange', poll, {once:true});
+          else poll();
+        }, 5000);
+        return;
+      }
+    } catch {
+      statusText.textContent = '回测服务连接失败';
+    }
+    progress.hidden = true;
+    retry.hidden = false;
+  }
+  retry.onclick = () => {
+    retry.hidden = true;
+    progress.hidden = false;
+    progress.removeAttribute('value');
+    statusText.textContent = '正在生成回测报告…';
+    check('retry');
+  };
+  check('start');
+</script>
+</html>

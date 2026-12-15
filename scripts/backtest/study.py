@@ -5,9 +5,11 @@ import os
 from pathlib import Path
 import tempfile
 
+from backtest_runtime import CACHE
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-STORE = ROOT / '.cache' / 'forecast-backtest'
+STORE = CACHE
 
 
 def digest(files):

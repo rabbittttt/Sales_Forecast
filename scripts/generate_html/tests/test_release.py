@@ -25,11 +25,14 @@ class ReleaseTests(TestCase):
             self.assertEqual(runtime_revision(destination / "payload"), before)
             self.assertEqual(runtime_revision(PROJECT_ROOT), before)
             self.assertEqual(set(p.name for p in destination.iterdir()), {"payload", "app-release.json"})
+            paths = {item["path"] for item in manifest["files"]}
+            for name in ("run.py", "sandbox.py", "report_job.py", "pending.html", "score.cjs", "report.js"):
+                self.assertIn("scripts/backtest/" + name, paths)
             for entry in manifest["files"]:
                 path = destination / "payload" / entry["path"]
                 self.assertEqual(path.stat().st_size, entry["bytes"])
                 self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), entry["sha256"])
-                self.assertFalse(set(Path(entry["path"]).parts) & {"tests", "output_file", "__pycache__", ".git"})
+                self.assertFalse(set(Path(entry["path"]).parts) & {"tests", "output_file", "analysis_outputs", ".cache", "__pycache__", ".git"})
             with self.assertRaises(FileExistsError):
                 build_release(PROJECT_ROOT, destination, "v1")
             moved = Path(folder) / "另一电脑" / "release"

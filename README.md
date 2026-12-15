@@ -83,7 +83,13 @@
 
 #### 生成回测报告
 
-在项目根目录运行下面的命令，用当前正式页面的默认参考和参数重算历史预测。命令只读与共享 Excel 匹配的 SQLite 批次。需要项目 Python 环境、Node.js、Playwright 和浏览器。可通过 `PLAYWRIGHT_MODULE` 指定已安装的 Playwright，Windows 默认使用 Edge。
+动态服务首次打开「整体回测」或「参数优化」时，如果没有回测报告，会在后台按全部车型、阶段和日序生成一份。所有用户共用同一任务，离开页面后任务继续。页面显示计算进度，完成后自动打开报告。启动服务、刷新销量看板和下载 CSV 不触发回测。已有报告会直接复用，更新历史结果需手动重算。静态页只读取已生成的报告。
+
+源码运行时报告位于 `analysis_outputs/预测回测/回测报告.html`，发布版使用外部运行根下的同名相对路径。报告、CSV 和缓存不随 Git 或发布包分发。服务启动时记录报告路径，生成进度和失败原因写入 `../工作台数据/logs/forecast/live_server.log`，可搜索“预测回测”。
+
+按上文安装依赖后，回测优先使用共享 Python 环境中 Playwright 自带的 Node.js，Windows 默认调用本机 Edge。也支持已有的 Node.js 和 Playwright 环境，可通过 `PLAYWRIGHT_MODULE` 指定模块路径。
+
+在项目根目录运行下面的命令，可以手动按指定日序重算历史预测。回测使用正式页面的默认参考和参数，只读与共享 Excel 匹配的 SQLite 批次。
 
 ```powershell
 ..\.venv\Scripts\python scripts/backtest/run.py --days 1,2,3,7,14,28 --workers 1

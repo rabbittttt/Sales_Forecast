@@ -8,6 +8,8 @@ import re
 import tempfile
 from statistics import median
 
+from backtest_runtime import REPORT
+
 
 STAGE = {'small': '小订', 'launch': '首销', 'steady': '平销'}
 METRIC = {'small_orders': '总小订', 'small_to_big': '小转大', 'direct': '直接大定', 'gross': '总大定',
@@ -166,7 +168,6 @@ def publish(out, rows, as_of, signature, days):
 
 
 DATA_TAG = '<script type="application/json" id="study-data">'
-REPORT = Path(__file__).resolve().parents[2] / 'analysis_outputs' / '预测回测' / '回测报告.html'
 
 
 def render_view(meta, appendix, payload):
