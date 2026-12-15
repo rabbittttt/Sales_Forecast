@@ -1045,9 +1045,13 @@ body.forecast-app.forecast-study-open > :is(.topbar,.app-shell,.skip-link,.toast
 }
 .module-bar > .forecast-main-nav [data-workspace-view="forecast"] {display:none}
 .module-bar > .forecast-main-nav [data-workspace-view="research"] {
-  min-height:36px; padding:0 10px; border:1px solid var(--line); border-radius:var(--control-radius);
-  font-size:var(--type-body); color:var(--primary-strong);
+  min-height:36px; padding:0 10px; border:1px solid var(--primary); border-radius:var(--control-radius);
+  font-size:var(--type-body); background:var(--primary); color:#fff;
 }
+.module-bar > .forecast-main-nav [data-workspace-view="research"]:hover {
+  background:var(--primary-strong); border-color:var(--primary-strong);
+}
+.module-bar > .forecast-main-nav [data-workspace-view="research"]:focus-visible {outline-color:#fff}
 .forecast-research-tabs:not([hidden]) {
   display:flex; flex:1; gap:4px; align-self:center; margin-left:12px; padding-left:12px; border-left:1px solid var(--line);
 }
