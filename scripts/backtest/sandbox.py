@@ -13,7 +13,8 @@ import study
 from run import (Edition, cache_directory, cache_path, expected, forecast_database_path,
                  forecast_summary_path, open_workbook, score)
 from replay import as_date, checkpoints, quantity, steady_periods
-from selection import BASELINE, RULE, enrich
+from selection import enrich
+from tuning import ORIGINAL
 
 HERE = Path(__file__).resolve().parent
 STAGES = ('small', 'launch', 'steady')
@@ -32,25 +33,22 @@ def catalog(edition):
     return {point_key(c):c for c in checkpoints(edition, None, STAGES, None, include_open=True) if not c.get('skip')}
 
 
-def trial(edition, case, metric, primary, second, history):
+def trial(edition, case, metric, primary, second):
     stage = case['stage']
     start, end = '', ''
     if stage == 'steady':
         start, end = (x.isoformat() for x in steady_periods(as_date(case['asOf']))[metric])
-    values = {BASELINE[stage]:primary}
+    values = {ORIGINAL[stage][0]:primary}
     if stage == 'launch':
         values['参数法'] = second
     # Never call the current activity's terminal accessor to create a prediction.
     truth = {(method,metric):(None,start,end) for method in values}
     estimates = [dict(method=method,metric=metric,prediction=amount,periodStart=start,periodEnd=end)
                  for method,amount in values.items()]
-    history=list(history)
-    candidates = enrich(edition, list(score(case,truth,estimates)), history)
-    rule = next(r for r in candidates if r['method']==RULE)
-    results = [{k:r.get(k) for k in ('method','prediction','ratio','ratioN','rate','periodStart','periodEnd')}
-               for r in candidates if r['method']!=RULE]
-    return dict(rows=results, observed=rule.get('observed'), selected=rule['selected'], baseline=rule['baseline'],
-                support=rule['support'], decision=rule['decision'] if history else '本批次无更早的同截点已结算回放')
+    candidates = enrich(edition, score(case, truth, estimates))
+    results = [{k: r.get(k) for k in ('method', 'prediction', 'periodStart', 'periodEnd')}
+               for r in candidates]
+    return dict(rows=results, observed=candidates[0].get('observed'))
 
 
 def frame(page, data, case):
@@ -197,11 +195,9 @@ class Research:
             import tuning
             version=study.version()
             history=list(study.previous(self.signature,version,stage,case['cutoff'],case['label']))
-            result=trial(edition,case,metric,value('primary'),value('second'),history)
+            result=trial(edition,case,metric,value('primary'),value('second'))
             result['testBatch']=study.test_batch(self.signature)
             for entry in result['rows']:
-                if entry['method'] not in tuning.ORIGINAL[stage]:
-                    continue
                 point=dict(case,method=entry['method'],metric=metric,
                            periodStart=entry['periodStart'] or '',periodEnd=entry['periodEnd'] or '')
                 current=study.parameter_point(self.signature,version,point)

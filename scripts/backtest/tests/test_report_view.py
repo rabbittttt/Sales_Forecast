@@ -45,6 +45,24 @@ class ReportViewTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), updated.encode())
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
+    def test_refresh_separates_old_guide_from_frozen_results(self):
+        old = self.old.replace('旧口径', '择优规则<code>batch-id</code>').replace(
+            self.links, '<details><summary>原分时点汇总与敏感度</summary>典型进度</details>' + self.links)
+        current = json.loads(self.payload)
+        del current['steadyPairs']
+        for source in (old, self.old.replace(self.payload, json.dumps(current))):
+            self.path.write_bytes(source.encode())
+            report.refresh_view()
+            view = self.path.read_bytes().decode()
+            self.assertIn('预测准确率', view)
+            self.assertIn(self.links, view)
+            self.assertNotIn('择优规则', view)
+            self.assertNotIn('典型进度', view)
+            self.assertNotIn('对照基准', view)
+            if source == old:
+                self.assertIn('<code>batch-id</code>', view)
+                self.assertIn(self.payload, view)
+
     def test_incompatible_reports_leave_previous_index_intact(self):
         for value in ('<html>旧报告</html>', self.old.replace(self.payload, '{}'),
                       self.old.replace('0123abcd/回测明细', '0123ffff/回测明细'),

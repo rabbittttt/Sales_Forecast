@@ -341,7 +341,10 @@
     const estimates=read(root);
     const snapshot=await get('trial',{primary:estimates.primary??'',second:estimates.second??''});
     if(token!==serial)return;
+    // Existing live sessions can still serve a previous response format.
+    if(snapshot.baseline)snapshot.rows=snapshot.rows.filter(r=>r.method===snapshot.baseline||r.method==='参数法');
     trial=snapshot;
+    const methods=trial.rows.map(r=>r.method);
     $('source').textContent=(trial.testBatch?'测试数据 · ':'')+(current.hasArchive?'当日有留档，发布时点可能早于收盘 · ':'当前截点无留档 · ')+'现有汇总按截止日重算 · 当时的配置版本、补录及历史手调值不可恢复';
     if(query.get('batch')&&query.get('batch')!==catalog.edition){
       $('source').prepend('与所选回测批次不同 · ');
@@ -351,17 +354,11 @@
     const refsLabel=document.createElement('span');
     refsLabel.textContent='有效参考';
     $('refs').replaceChildren(refsLabel,refs(root).join('　')||'暂无有效参考');
-    const a=trial.rows.find(r=>r.method===trial.baseline)?.prediction;
-    const b=trial.rows.find(r=>r.method===trial.selected)?.prediction;
-    const suggestion=document.createElement('p');
-    suggestion.textContent='建议沿用 '+trial.selected+'　较基准 '+signed([a,b].every(Number.isFinite)?b-a:null)+' 台　·　历史样本 '+trial.support+'　·　'+trial.decision;
-    if(trial.selected!==trial.baseline)suggestion.textContent=suggestion.textContent.replace('沿用','切换至');
-    if(!Number.isFinite(b))suggestion.textContent='暂无推荐 · 基准未出数　'+trial.decision;
-    $('alternatives').replaceChildren(table(['方法','预测（台）','较基准（台）','可见依据'],trial.rows.map(r=>[
-      r.method,num(r.prediction),signed([a,r.prediction].every(Number.isFinite)?r.prediction-a:null),
-      r.ratio!=null?'历史进度 '+num(r.ratio*100)+'% · '+r.ratioN+' 个活动':r.rate!=null?'日均 '+num(r.rate):r.prediction==null?'有效输入不足':'原方法'
-    ])),suggestion);
-    choices('method',trial.rows.map(r=>r.method),trial.rows.some(r=>r.method===preferred)?preferred:trial.selected);
+    $('alternatives').replaceChildren(table(['预测方法','预测量（台）'],trial.rows.map(r=>[
+      r.method,r.prediction==null?'未出数':num(r.prediction)
+    ])));
+    choices('method',methods,methods.includes(preferred)?preferred:methods[0]);
+    $('method').closest('label').hidden=methods.length===1;
     resetRound();tune();rememberPoint();
     $('error').textContent='';main.hidden=false;
   }
@@ -413,9 +410,8 @@
     if(row.method==='参数法'&&row.prediction!=null&&sourceControl('conversion')){
       input('小订转化率（%）','conversion',sourceControl('conversion').value,100);
       input('直接大定占比（%）','direct',sourceControl('direct').value,99.99999);
-    }else if(row.ratio>0)input('累计进度（%）','progress',row.ratio*100,100);
-    else input('相对调整（%）','multiplier',100,1000);
-    reuse.hidden=!savedWeights()||![trial.baseline,'参数法'].includes(row.method);
+    }else input('相对调整（%）','multiplier',100,1000);
+    reuse.hidden=!savedWeights();
     reuse.disabled=false;
     $('calculate').disabled=row.prediction==null;
     refreshComparison?.();
@@ -435,8 +431,7 @@
       for(let i=0;i<60&&root._forecastComparison===before;i++)await new Promise(resolve=>setTimeout(resolve,50));
       if(token!==serial||method!==$('method').value||locked||$('parameterSelect').value)return;
       n=root._forecastComparison!==before?read(root).second:null;
-    }else if($('progress'))n=trial.observed*100/$('progress').valueAsNumber;
-    else n=row.prediction*$('multiplier').valueAsNumber/100;
+    }else n=row.prediction*$('multiplier').valueAsNumber/100;
     $('amount').value=Number.isFinite(n)?Math.round(n):'';
     refreshComparison?.();
     $('error').textContent=Number.isFinite(n)?'':'当前参数无法出数';

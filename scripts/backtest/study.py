@@ -70,13 +70,12 @@ def remember(rows, signature, params):
         atomic(folder.parent / 'test-data.json', {'test': True})
     from tuning import original, clean
     for row in rows:
-        if row['method'] == '择优规则' or (row['actual'] is None and not row.get('variants')):
+        if not original(row) or (row['actual'] is None and not row.get('variants')):
             continue
         data = {key: row.get(key) for key in ('model','activity','stage','label','metric','cutoff','hourEnd',
-            'day','method','baseline','basePrediction','settled','periodStart','periodEnd',
+            'day','method','settled','periodStart','periodEnd',
             'prediction','actual','error','status')}
-        if original(row):
-            data.update(clean(row))
+        data.update(clean(row))
         path = method_file(folder, row)
         if not path.exists():
             atomic(path, data)

@@ -49,7 +49,7 @@ button.main:focus-visible {outline-color:var(--ink); outline-offset:2px}
 #filters {background:var(--card); padding:6px var(--navigation-gutter); min-height:64px}
 #filters [hidden] {display:none}
 .report-page #filters {grid-template-columns:1fr 1.2fr 1.35fr 1.35fr 1.9fr}
-#case-filters {grid-template-columns:repeat(4,minmax(0,1fr)); grid-column:1/-1; padding-bottom:4px}
+#case-filters {grid-template-columns:repeat(3,minmax(0,1fr)); grid-column:1/-1; padding-bottom:4px}
 .report-page nav {
   display:flex; align-items:center; flex-wrap:wrap; gap:0 6px; padding:0 var(--navigation-gutter);
   min-height:56px; background:var(--card); border-bottom:1px solid var(--line);
@@ -116,7 +116,6 @@ dialog details {margin-top:14px}
 .trial-grid {display:grid; gap:12px; grid-template-columns:repeat(2,minmax(0,1fr))}
 .trial-grid .panel {margin:0}
 #alternatives .scroll {max-height:none}
-#alternatives p {margin:12px 0 0; color:var(--ink-2)}
 .row:not([hidden]),#actions {display:flex; align-items:end; gap:10px; flex-wrap:wrap}
 #tuning:not([hidden]) {display:contents}
 .edit-inputs label {flex:1 1 130px}
@@ -189,3 +188,69 @@ button[data-entry]+button[data-review] {margin-left:10px}
 .integrated:is(.review,.tuning)>:is(details,p) {display:none}
 .integrated.overview:has([data-panel="cases"][hidden]) nav {grid-template-columns:1fr 1fr}
 #outcome [data-original] {float:right; min-height:26px; color:var(--primary-strong); font-size:var(--type-note)}
+
+/* One column per issue time, with the two launch methods grouped under it. */
+.report-page #filters:has(label[hidden] #method) {grid-template-columns:1fr 1.2fr 1.35fr 1.9fr}
+.heat-title,.heat-tools,.measure,.legend,.legend span,.range {display:flex; align-items:center}
+.heat-title,.heat-tools,.legend {flex-wrap:wrap; gap:8px 16px}
+.heat-title small {font-weight:400}
+.heat-tools {margin-bottom:10px}
+.heat-tools .range {gap:8px; white-space:nowrap}
+.range select {width:auto; font-size:var(--type-table)}
+.measure {margin-left:auto; padding:3px; background:var(--surface-muted); border-radius:10px}
+.measure button {font-size:var(--type-table); min-height:30px; border:0; border-radius:8px; color:var(--muted); background:transparent}
+.measure button[aria-pressed=true] {color:var(--primary-strong); background:var(--card); box-shadow:0 1px 4px #22356020}
+.legend {font-size:var(--type-note); color:var(--ink-2)}
+.legend span {gap:6px}
+.legend i {width:14px; height:12px; border-radius:3px; box-shadow:inset 0 0 0 1px #17325b0a}
+.heat-wrap {max-height:clamp(330px,calc(100dvh - 310px),780px)}
+.matrix {width:100%}
+.matrix th,.matrix td {padding:2px; text-align:center}
+.matrix thead {position:sticky; top:0; z-index:2}
+.matrix thead th {position:static; padding:7px 4px; min-width:88px}
+.matrix thead tr+tr th {font-size:var(--type-note); font-weight:500; color:var(--muted); padding:4px}
+.matrix.paired thead tr:first-child th+th,.matrix.paired thead tr+tr th:nth-child(odd),
+.matrix.paired td:nth-child(even) {border-left:1px solid var(--line); padding-left:5px}
+.matrix.paired td:nth-child(odd) {padding-right:5px}
+.matrix .axis {position:sticky; left:0; text-align:left; z-index:1; width:208px; padding:6px 12px}
+.matrix tbody .axis {background:var(--card); font-weight:500; border-right:1px solid var(--line)}
+.matrix tbody tr:hover .axis {background:var(--primary-soft)}
+.matrix td {border:0}
+.matrix .gap {color:#8791a2}
+.matrix button.heat {width:100%; min-height:33px; border-radius:5px; font-weight:600; background:var(--fill); color:var(--text)}
+.matrix .heat:hover,.matrix .heat:focus-visible {box-shadow:inset 0 0 0 2px var(--primary-strong); text-decoration:none}
+.matrix .heat:focus-visible {outline:2px solid var(--ink)}
+.heat-tools i {background:var(--fill)}
+.poor {--fill:#ffebd8;--text:#924208}
+.fair {--fill:#edf3ff;--text:#324d83}
+.good {--fill:#bcd6ff;--text:#133f83}
+.best {--fill:#3266c7;--text:#fff}
+.over {--fill:#ffe6eb;--text:#a8234b}
+.under {--fill:#daf3ea;--text:#106143}
+.exact {--fill:#e4edff;--text:#244aab}
+.heat.missing {--fill:var(--surface-muted);--text:var(--muted);font-weight:400;font-size:var(--type-note)}
+.heat-foot {margin:8px 0 0}
+@media(max-width:840px) {
+  .report-page #filters:has(label[hidden] #method),#case-filters {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .report-page #filters:has(label[hidden] #method) label:has(#model) {grid-column:auto}
+  .heat-tools {gap:6px; justify-content:space-between}
+  .heat-title {gap:3px 12px}
+  .heat-title small {font-size:11px}
+  .legend {gap:6px 10px; font-size:11px}
+  .legend i {width:11px;height:10px}
+  .legend span {gap:4px}
+  .measure {margin-left:0}
+  .measure button {min-height:34px}
+  .matrix .axis {width:119px; min-width:119px; max-width:119px; white-space:normal; overflow-wrap:anywhere; padding:5px 7px; line-height:1.35}
+  .matrix thead th {min-width:85px}
+  .matrix button.heat {min-height:40px}
+}
+@media(max-width:600px) {
+  .heat-tools {align-items:stretch}
+  .legend {order:1; width:100%; justify-content:space-between; column-gap:5px}
+  .range {width:100%}
+  .range select {flex:1}
+  .measure {width:100%}
+  .measure button {flex:1}
+  .heat-wrap {max-height:clamp(315px,54dvh,520px)}
+}

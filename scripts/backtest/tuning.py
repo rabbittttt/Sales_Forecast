@@ -46,8 +46,7 @@ def report(rows, as_of):
                 info['price'] |= bool(row.get('hasPrice'))
                 info['blind'] |= type(row.get('blindFlag')) is bool
         else:
-            # Alternative methods are copied from a baseline by selection.py.
-            # Their reference and tuning outcomes belong only to that baseline.
+            # Ignore legacy comparison records and archived outcomes.
             for key in ('variants', 'segments', 'node', 'hasPrice', 'blindFlag'):
                 row.pop(key, None)
     support = {stage: dict(activities=len(group),

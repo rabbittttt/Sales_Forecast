@@ -32,16 +32,18 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(reveal(self.edition,self.case,'gross',100)['reason'],'周期未结束')
 
     def test_visible_trial_excludes_future(self):
-        v=trial(self.edition,self.case,'gross',1200,1000,[])
+        v=trial(self.edition,self.case,'gross',1200,1000)
         self.assertNotIn('actual',str(v))
         self.assertEqual(v['observed'],120)
+        self.assertEqual(set(v), {'observed', 'rows'})
+        self.assertEqual([r['method'] for r in v['rows']], ['进度法', '参数法'])
         self.edition.terminal=lambda *_:999999
         self.edition.terminal_days['A','gross'][date(2026,1,4)]=999999
-        self.assertEqual(v,trial(self.edition,self.case,'gross',1200,1000,[]))
+        self.assertEqual(v,trial(self.edition,self.case,'gross',1200,1000))
 
     def test_launch_component_has_its_own_observed_quantity_and_truth(self):
         self.edition.terminal_days[('A','direct')]={date(2026,1,i):i for i in range(1,4)}
-        visible=trial(self.edition,self.case,'direct',90,80,[])
+        visible=trial(self.edition,self.case,'direct',90,80)
         self.assertEqual(visible['observed'],6)
         self.assertEqual(visible['rows'][0]['prediction'],90)
         self.edition.terminal=lambda _,metric: 60 if metric=='direct' else 1000

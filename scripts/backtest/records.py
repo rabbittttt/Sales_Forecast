@@ -134,10 +134,9 @@ def archived_rows(rows,root=None):
                         continue
                     actual=r['actual']
                     error=v['prediction']-actual if quantity(actual) else None
-                    base=predictions.get((r['baseline'],r['metric']),{}).get('prediction')
                     entry={k:r.get(k) for k in ('activity','stage','model','label','day','metric','cutoff','settled',
-                          'periodStart','periodEnd','baseline','pending','actual','asOf')}
-                    entry.update(v,basePrediction=base,error=error,source='当日留档',stamp=stamp,
+                          'periodStart','periodEnd','pending','actual','asOf')}
+                    entry.update(v,error=error,source='当日留档',stamp=stamp,
                                  batch=batch,params='留档脚本-'+batch[:12],status='可评分' if error is not None else '缺实绩',
                                  reason='留档发布时默认值，非人工报数或收盘重算')
                     result.append(entry)

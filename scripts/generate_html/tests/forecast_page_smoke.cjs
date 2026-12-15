@@ -25,8 +25,35 @@ async function openPortal(browser, origin, errors) {
   return {context, page, frame};
 }
 
+function reportFixture() {
+  // Use the actual report template with isolated inputs, including legacy rows.
+  const {execFileSync}=require('node:child_process');
+  const sharedPython=require('./shared_python.cjs');
+  const rows=[];
+  function point(day,method,actual,prediction,pending=false) {
+    rows.push({stage:'launch',metric:'gross',model:'测试车型 A',activity:'A',id:String(rows.length+1),
+      day,label:'D'+day+' 收盘',cutoff:'2026-11-'+(day+12),source:'现有汇总回算',method,actual,prediction,pending,
+      error:actual==null||prediction==null?null:prediction-actual,similar:[],steps:[],signals:[]});
+  }
+  point(1,'进度法',100,120);
+  point(1,'参数法',100,90);
+  point(1,'择优规则',100,90);
+  point(1,'典型进度',100,100);
+  point(2,'进度法',0,5);
+  point(3,'参数法',null,10);
+  point(7,'进度法',100,null);
+  point(10,'进度法',null,15,true);
+  point(11,'参数法',100,250);
+  return execFileSync(sharedPython(process.env.FORECAST_TEST_PYTHON),['-B','-X','utf8','-c',
+    "import sys,report;print(report.render_view('REVISION','',sys.stdin.read()))"],{
+      cwd:path.resolve(__dirname,'../../backtest'),windowsHide:true,encoding:'utf8',
+      input:JSON.stringify({stages:{launch:'首销'},metrics:{gross:'总大定'},rows,summary:[],archived:[]})
+    });
+}
+
 async function checkResearchNav({page,frame},origin) {
   // Keep the browser test isolated from the developer's actual report and history.
+  const report=reportFixture();
   let revision='initial', building=false;
   await page.route(origin + '/forecast/api/backtest', route => {
     if(route.request().method()==='POST'){
@@ -38,9 +65,8 @@ async function checkResearchNav({page,frame},origin) {
   });
   await page.route(origin + '/forecast/backtest/**', route => {
     const params = new URL(route.request().url()).searchParams;
-    const label = params.get('section') === 'tuning' ? '参数建议' : '方法对比';
-    return route.fulfill({contentType:'text/html; charset=utf-8',body:
-      '<body class="report-page"><main>'+label+' '+revision+'</main><button onclick="parent.postMessage({type:\'forecast:review\',values:{stage:\'launch\',model:\'测试车型 A\',day:\'2026-11-13\',label:\'D1 收盘\',metric:\'gross\'}},location.origin)">复盘</button>'});
+    return route.fulfill({contentType:'text/html; charset=utf-8',body:params.get('section')==='tuning'?
+      '<body class="report-page"><main>参数建议</main>':report.replace('REVISION',revision)});
   });
   await page.route(origin + '/forecast/?*', route => {
     const query = new URL(route.request().url()).searchParams;
@@ -60,9 +86,19 @@ async function checkResearchNav({page,frame},origin) {
     assert(!await section('overview').isVisible());
     await tab('research').click();
     assert.equal(await nav.locator('.brand-mark').count(),0);
-    for (const [view,text] of [['overview','方法对比'],['review','trial'],['tuning','参数建议']]) {
+    for (const [view,text] of [['overview','首销 · 总大定'],['review','trial'],['tuning','参数建议']]) {
       const control=section(view);
-      if(view==='review')await embedded.getByRole('button',{name:'复盘'}).click();
+      if(view==='review'){
+        const cells=embedded.locator('.matrix .heat');
+        assert.deepEqual(await embedded.locator('#method option').allTextContents(),['全部方法','进度法','参数法']);
+        assert.deepEqual(await cells.allTextContents(),['80%','90%','实绩为零','缺实绩','未出数','待结算','0%']);
+        assert(await embedded.locator('body').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        await embedded.locator('[data-measure=error]').click();
+        assert.deepEqual((await cells.allTextContents()).slice(0,3),['+20','-10','+5']);
+        await cells.first().click();
+        await embedded.locator('dialog').filter({hasText:'准确率 80%'}).waitFor();
+        await embedded.getByRole('button',{name:'进入单车复盘'}).click();
+      }
       if(view==='tuning')await control.click();
       await embedded.locator('main').filter({hasText:text}).waitFor();
       const tools=frame.locator('.forecast-report-tools');
@@ -73,10 +109,10 @@ async function checkResearchNav({page,frame},origin) {
         if(width===390 && view==='overview'){
           await tools.getByRole('button',{name:'更新报告'}).click();
           await tools.getByText('更新中 1/2').waitFor();
-          assert.equal(await embedded.locator('main').textContent(),'方法对比 initial');
+          assert.equal(await embedded.locator('.report-meta').textContent(),'initial');
           revision='updated';
           building=false;
-          await embedded.locator('main').filter({hasText:'方法对比 updated'}).waitFor();
+          await embedded.locator('.report-meta').filter({hasText:'updated'}).waitFor();
         }
       }
       const bounds=await control.boundingBox();

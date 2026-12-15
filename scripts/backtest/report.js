@@ -31,8 +31,12 @@
     if([...node.options].some(v=>v.value===prior))node.value=prior;
   }
   const stage=el('stage'),metric=el('metric'),point=el('point'),method=el('method'),model=el('model'),result=el('results');
-  data.detail=data.rows.concat(data.archived||[]);
-  const rows=data.rows;
+  // A view-only refresh can carry a frozen report from a previous version.
+  const current=r=>production[r.stage]?.includes(r.method);
+  const rows=data.rows.filter(current);
+  data.detail=rows.concat((data.archived||[]).filter(current));
+  let measure=query.get('measure')==='error'?'error':'accuracy';
+  let windowStart=query.get('windowStart')||'';
   const byStage=()=>rows.filter(r=>r.stage===stage.value);
   const byMetric=()=>byStage().filter(r=>r.metric===metric.value);
   const atPoint=r=>!point.value||point.value===r.label;
@@ -44,11 +48,17 @@
   choices(stage,['small','launch','steady'].filter(k=>rows.some(r=>r.stage===k)),null,data.stages,query.get('stage')||'launch');
   function sync(change){
     pageIndex=0;
-    if(change==='stage')choices(metric,byStage().map(r=>r.metric),null,data.metrics,businessLabel[stage.value]);
+    if(change==='stage'){
+      choices(metric,byStage().map(r=>r.metric),null,data.metrics,businessLabel[stage.value]);
+      point.value=method.value=model.value='';
+    }
     const list=byMetric();
     choices(point,unique(list.map(r=>r.label)).sort(orderLabels),'全部时点');
     const methods=panel==='tuning'?(data.tuning?.summary||[]).filter(r=>r.stage===stage.value&&r.metric===metric.value):list;
-    choices(method,methods.map(r=>r.method),'全部方法');
+    const names=(production[stage.value]||[]).filter(m=>methods.some(r=>r.method===m));
+    choices(method,names,'全部方法');
+    method.closest('label').hidden=names.length<2;
+    if(change!=='restore'&&change!=='panel')windowStart='';
     if(panel==='tuning'){
       const segments=parameterRows().map(r=>r.segment);
       choices(el('segment'),['全部活动',...segments],null);
@@ -67,7 +77,7 @@
   }
   function saveFilters(){
     const values=Object.fromEntries([...document.querySelectorAll('#filters select,#filters input')].map(c=>[c.id,c.value]));
-    send('forecast:filters',{...values,panel,page:String(pageIndex),scroll:String(window.scrollY)});
+    send('forecast:filters',{...values,panel,measure,windowStart,page:String(pageIndex),scroll:String(window.scrollY)});
   }
   function reviewButton(r,text='复盘'){
     return live?'<button data-review="'+escape(r.id)+'">'+escape(text)+'</button>':'';
@@ -76,32 +86,103 @@
     if(!r)return;
     saveFilters();
     send('forecast:review',{entry:r.id,model:r.model,stage:r.stage,metric:r.metric,day:r.cutoff,
-      activity:r.activity,label:r.label,method:r.selected||r.method,batch:r.source==='当日留档'?'':r.batch});
+      activity:r.activity,label:r.label,method:r.method,batch:r.source==='当日留档'?'':r.batch});
+  }
+  function rankStatus(r){
+    if(r.pending)return '待结算';
+    if(!Number.isFinite(r.actual))return '缺实绩';
+    if(!Number.isFinite(r.prediction))return '未出数';
+    return r.prediction>r.actual?'高估':r.prediction<r.actual?'低估':'准确';
+  }
+  function accuracy(r){
+    if(r.pending||!(r.actual>0)||!Number.isFinite(r.prediction))return null;
+    // Round once so the displayed value and colour agree at each threshold.
+    return Math.max(0,Math.round(1000-1000*Math.abs(r.prediction-r.actual)/r.actual)/10);
+  }
+  const bands=[
+    ['poor','<70%'],['fair','70–84.9%'],['good','85–94.9%'],['best','≥95%']
+  ];
+  function heatCell(r){
+    if(!r)return '<td class="gap" title="无该时点记录">—</td>';
+    const score=accuracy(r);
+    const error=r.pending?null:diff(r.prediction,r.actual);
+    const status=rankStatus(r);
+    let tone='missing',value=status;
+    if(error!=null){
+      if(measure==='error'){
+        tone=error>0?'over':error<0?'under':'exact';
+        value=delta(error);
+      }else if(score!=null){
+        tone=bands[score>=95?3:score>=85?2:score>=70?1:0][0];
+        value=pct(score);
+      }else value='实绩为零';
+    }
+    const point=r.stage==='steady'?r.asOf+' 起报 · '+r.periodStart+' 至 '+r.periodEnd:r.cutoff+' · '+r.label;
+    const hint=[r.model,point,r.method+' · '+data.metrics[r.metric],
+      '预测 '+num(r.prediction)+' 台　实绩 '+num(r.pending?null:r.actual)+' 台',
+      error==null?status:'偏差 '+delta(error)+' 台'+(score==null?'':'　准确率 '+pct(score)),
+      !r.pending&&r.reason].filter(Boolean).join('\n');
+    return '<td><button class="heat '+tone+'" data-entry="'+escape(r.id)+'" title="'+escape(hint)+
+      '" aria-label="'+escape(hint)+'">'+value+'</button></td>';
+  }
+  function matrix(){
+    const list=byMetric().filter(r=>atPoint(r)&&byModel(r)&&withMethod(r));
+    if(!list.length)return '<h2>车型预测表现</h2><p class="muted">当前筛选无回测记录</p>';
+    const steady=stage.value==='steady';
+    const time=r=>steady?r.asOf:r.label;
+    const methods=production[stage.value].filter(m=>list.some(r=>r.method===m));
+    const times=unique(list.map(time)).sort(steady?(a,b)=>b.localeCompare(a):orderLabels);
+    // Each rolling issue date has its own verification period, even for the same model and horizon.
+    const windows=[];
+    if(steady&&times.length>8){
+      for(let i=0;i<times.length;i+=8)windows.push(times.slice(i,i+8));
+    }
+    const shown=windows.find(w=>w[0]===windowStart)||windows[0]||times;
+    windowStart=windows.length?shown[0]:'';
+    const range=!windows.length?'':'<label class="range">起报日<select id="windowStart">'+windows.map(w=>
+      '<option value="'+escape(w[0])+'" '+(w===shown?'selected':'')+'>'+escape(w.at(-1)+' 至 '+w[0])+'</option>').join('')+'</select></label>';
+    const activities=new Map();
+    let scored=0,count=0;
+    for(const r of list){
+      const key=r.activity||r.model;
+      if(!shown.includes(time(r)))continue;
+      if(!activities.has(key))activities.set(key,{model:r.model,start:r.start||'',cells:new Map()});
+      const group=activities.get(key);
+      group.cells.set(time(r)+'|'+r.method,r);
+      count++;
+      if(measure==='error'?!r.pending&&diff(r.prediction,r.actual)!=null:accuracy(r)!=null)scored++;
+    }
+    const groups=[...activities.values()].sort((a,b)=>
+      b.start.localeCompare(a.start)||a.model.localeCompare(b.model,'zh-CN',{numeric:true}));
+    const legend=measure==='error'?[['under','低估'],['exact','准确'],['over','高估']]:bands;
+    const tools='<div class="heat-tools">'+range+'<div class="legend">'+legend.map(([tone,label])=>
+      '<span><i class="'+tone+'"></i>'+escape(label)+'</span>').join('')+'</div>'+
+      '<div class="measure">'+[['accuracy','准确率'],['error','偏差（台）']].map(([id,label])=>
+        '<button data-measure="'+id+'" aria-pressed="'+(measure===id)+'">'+label+'</button>').join('')+'</div></div>';
+    const head='<thead><tr><th class="axis" rowspan="'+methods.length+'">车型 / 活动</th>'+
+      shown.map(t=>'<th colspan="'+methods.length+'" scope="colgroup">'+escape(t)+'</th>').join('')+'</tr>'+
+      (methods.length<2?'':'<tr>'+shown.map(()=>methods.map(m=>'<th scope="col">'+escape(m)+'</th>').join('')).join('')+'</tr>')+'</thead>';
+    const body=groups.map(g=>'<tr><th scope="row" class="axis">'+escape(g.model)+'</th>'+
+      shown.map(t=>methods.map(m=>heatCell(g.cells.get(t+'|'+m))).join('')).join('')+'</tr>').join('');
+    const title=stage.value==='small'?'小订预测':escape(data.stages[stage.value]+' · '+data.metrics[metric.value])+
+      (stage.value==='launch'&&methods.length===1?' · '+escape(methods[0]):'');
+    const info=groups.length+' 个活动　'+shown.length+' 个'+(steady?'起报日':'时点')+'　有效 '+scored+' / '+count;
+    const foot=measure==='error'?'偏差 = 预测量 − 实绩量':'准确率 = 1 − 绝对偏差 ÷ 实绩，最低 0%';
+    return '<h2 class="heat-title">'+title+'<small>'+info+'</small></h2>'+tools+
+      '<div class="scroll heat-wrap"><table class="matrix '+(methods.length===2?'paired':'')+'" aria-label="'+title+' · '+(measure==='error'?'偏差台数':'预测准确率')+'">'+
+      head+'<tbody>'+body+'</tbody></table></div><p class="muted heat-foot">'+foot+'　·　— 无记录</p>';
   }
   function methods(){
-    const all=data.summary.filter(r=>r.stage===stage.value&&r.metric===metric.value&&atPoint(r)).sort((a,b)=>orderLabels(a.label,b.label));
-    const group=all.filter(withMethod);
-    const rule=all.filter(r=>r.method==='择优规则');
-    const improved=rule.filter(r=>r.switches&&r.decision==='择优后改善');
-    const held=rule.filter(r=>r.switches&&r.decision!=='择优后改善');
-    const summary=items=>items.length?items.map(r=>escape(r.label)+'（'+delta(r.pairedDelta,' 个百分点')+'，n='+r.pairedN+'）').join('、'):'无';
-    const tested=rule.filter(r=>r.switches).length;
-    const note=!rule.some(r=>r.pairedN)?'<p><b>现行基准无可比样本</b>　暂不判断是否切换。</p>':tested?'<p><b>择优后 WAPE 下降</b>　'+summary(improved)+'</p><p><b>未稳定改善或样本不足</b>　'+summary(held)+'</p>':
-      '<p><b>沿用基准</b>　当前时点未达到历史留出切换条件。</p>';
-    const detail=byMetric().filter(r=>r.method==='择优规则'&&atPoint(r)&&byModel(r)).sort((a,b)=>b.cutoff.localeCompare(a.cutoff));
-    return note+'<h2>方法对比 · 同批活动</h2>'+
-      table(['时点','方法','出数覆盖','共同样本','活动数','MAE（台）','WAPE','净偏差（台）','缺实绩','待结算','实绩零','未出数','最大偏差案例','偏差（台）'],
-        group.map(r=>[escape(r.label),escape(r.method),pct(r.coverage),r.n,r.activities,num(r.mae),pct(r.wape),signed(r.bias),r.missing,r.pending,r.zero,r.noForecast,escape(r.worst),signed(r.worstError)]))+
-      (stage.value!=='steady'?'':'<h2>平销两种历史基准 · 同一验真周</h2>'+
-        table(['时点','方法','共同起报数','活动数','MAE（台）','WAPE','净偏差（台）','最大偏差案例','偏差（台）'],
-          data.steadyPairs.filter(r=>r.metric===metric.value&&withMethod(r)&&atPoint(r)&&r.n)
-            .map(r=>[escape(r.label),escape(r.method),r.n,r.activities,num(r.mae),pct(r.wape),signed(r.bias),escape(r.worst),signed(r.worstError)])))+
-      '<h2>与基准逐一配对</h2>'+
-      table(['时点','方法','基准','配对数','方法 WAPE','基准 WAPE','变化（百分点）','可比切换次数','结论'],
-        group.filter(r=>r.method!==r.baseline).map(r=>[escape(r.label),escape(r.method),escape(r.baseline),r.pairedN,pct(r.pairedWape),pct(r.pairedBaseWape),signed(r.pairedDelta),r.switches,escape(r.decision)]))+
-      '<h2>当时建议 · 逐次向前验证</h2>'+
-      table(['截止日','车型或活动','时点','采用方法','训练活动','预测（台）','较基准（台）','实绩（台）','误差（台）','选择依据'],
-        detail.map(r=>[r.cutoff,reviewButton(r,r.model)||escape(r.model),escape(r.label),escape(r.prediction==null?'暂无推荐':r.selected),r.support,num(r.prediction),signed(diff(r.prediction,r.basePrediction)),num(r.actual),signed(r.error),escape(r.decision)]));
+    const chart=matrix();
+    // Older reports calculated the shared cohort against additional methods.
+    if(model.value||data.steadyPairs||windowStart)return chart;
+    const group=data.summary.filter(r=>r.stage===stage.value&&r.metric===metric.value&&atPoint(r)&&withMethod(r))
+      .sort((a,b)=>orderLabels(a.label,b.label)||production[a.stage].indexOf(a.method)-production[b.stage].indexOf(b.method));
+    if(!group.length)return chart;
+    return chart+'<details><summary>分时点偏差汇总'+(stage.value==='launch'?' · 两法共同样本':'')+'</summary>'+
+      table(['时点','方法','样本数','出数覆盖','平均绝对偏差（台）','WAPE','净偏差（台）','缺实绩','待结算','实绩零','未出数','最大偏差案例','偏差（台）'],
+        group.map(r=>[escape(r.label),escape(r.method),r.n,pct(r.coverage),num(r.mae),pct(r.wape),signed(r.bias),
+          r.missing,r.pending,r.zero,r.noForecast,escape(r.worst),signed(r.worstError)]))+'</details>';
   }
   function parameterRows() {
     return (data.tuning?.summary||[]).filter(r=>r.stage===stage.value&&r.metric===metric.value&&atPoint(r)&&withMethod(r));
@@ -142,7 +223,7 @@
   }
   function timing(){
     const stats=data.timing;
-    const same=r=>r.stage===stage.value&&withMethod(r)&&(r.metric===metric.value||
+    const same=r=>current(r)&&r.stage===stage.value&&withMethod(r)&&(r.metric===metric.value||
         (r.metric==='W'&&stage.value==='steady'&&metric.value!=='4W'));
     const match=r=>!point.value||r.metric==='W'||atPoint(r)||r.nextLabel===point.value;
     const timingRows=stats.points.filter(r=>same(r)&&match(r)).sort((a,b)=>orderLabels(a.label,b.label));
@@ -172,31 +253,23 @@
       table(['活动','截止日','时点','方法','预测','下界','上界','宽度','实绩','命中','历史活动','历史 MAE','历史 WAPE','区间状态'],
         detail.map(r=>[reviewButton(r,r.model)||escape(r.model),r.cutoff,escape(r.label),escape(r.method),num(r.prediction),num(r.lower),num(r.upper),num(r.width),num(r.actual),r.hit==null?'—':r.hit?'是':'否',num(r.historyN),num(r.historyMAE),pct(r.historyWAPE),escape(r.intervalReason)]));
   }
-  function baselineDiff(r){
-    return Number.isFinite(r.error)&&Number.isFinite(r.basePrediction)?Math.abs(r.error)-Math.abs(r.basePrediction-r.actual):null;
-  }
-  function rankStatus(r){
-    if(r.actual==null)return '待结算';
-    return r.error==null?'未出数':r.error>0?'高估':r.error<0?'低估':'准确';
-  }
   function detailButton(r){
     return '<button data-entry="'+escape(r.id)+'">'+escape(r.model)+'</button>';
   }
   function cases(){
-    const direction=el('direction').value,relative=el('relative').value,min=el('minimum').valueAsNumber||0,src=el('source').value;
+    const direction=el('direction').value,min=el('minimum').valueAsNumber||0,src=el('source').value;
     const list=data.detail.filter(r=>r.stage===stage.value&&r.metric===metric.value&&byModel(r)&&withMethod(r)&&atPoint(r))
       .filter(r=>!src||src===r.source)
       .filter(r=>!min||(r.error!=null&&Math.abs(r.error)>=min))
       .filter(r=>!direction||rankStatus(r)===direction||direction==='正常'&&r.error!=null&&Math.abs(r.error)<=r.actual*.1)
-      .filter(r=>!relative||baselineDiff(r)!=null&&String(Math.sign(baselineDiff(r)))===relative)
       .sort((a,b)=>(Math.abs(b.error??0)||0)-(Math.abs(a.error??0)||0)||b.cutoff.localeCompare(a.cutoff));
     const pageSize=100;
     const start=Math.min(pageIndex*pageSize,Math.max(0,list.length-1));
     return '<h2>逐活动明细 · '+list.length+' 条</h2>'+
       (list.length<=pageSize?'':'<p class="pagination"><button data-move="-1" '+(start?'':'disabled')+'>上一页</button>　'+(start+1)+'–'+Math.min(start+pageSize,list.length)+'　<button data-move="1" '+(start+pageSize>=list.length?'disabled':'')+'>下一页</button></p>')+
-      table(['车型或活动','来源','截止日','时点','方法','预测','实绩','净偏差','较基准多错','方向','未解释','原因'],
+      table(['车型或活动','来源','截止日','时点','方法','预测','实绩','净偏差','准确率','方向','未解释','原因'],
         list.slice(start,start+pageSize).map(r=>[detailButton(r)+reviewButton(r),escape(r.source),r.cutoff,escape(r.label),escape(r.method),
-          num(r.prediction),num(r.actual),signed(r.error),signed(baselineDiff(r)),rankStatus(r),signed(r.unexplained),escape(r.reason||'')]));
+          num(r.prediction),num(r.actual),signed(r.error),pct(accuracy(r)),rankStatus(r),signed(r.unexplained),escape(r.reason||'')]));
   }
   const recordIndex=new Map(data.detail.map(r=>[r.id,r]));
   function drill(r){
@@ -210,16 +283,25 @@
     const note=r.method==='参数法'?'小订转化率 → 直接大定占比':r.method==='进度法'?'小转大累计进度 → 直接大定累计进度':'';
     dialog.innerHTML='<button data-close>关闭</button>'+reviewButton(r,'进入单车复盘')+'<h2>'+escape(r.model)+' · '+escape(r.label)+' · '+escape(r.method)+'</h2>'+
       '<p>'+escape(r.source)+'　'+escape(r.stamp||r.cutoff)+'　'+escape(data.metrics[r.metric])+'　'+rankStatus(r)+'</p>'+
-      '<p>预测 '+num(r.prediction)+'　实绩 '+num(r.actual)+'　净偏差 '+signed(r.error)+' 台</p>'+
-      '<p class="muted">'+escape(r.reason||'')+'</p><h3>当时可见</h3><p>'+escape(r.signals.join('　·　')||'没有可还原的输入')+'</p>'+
+      '<p>预测 '+num(r.prediction)+'　实绩 '+num(r.actual)+'　净偏差 '+signed(r.error)+' 台　准确率 '+(r.actual===0?'实绩为零':pct(accuracy(r)))+'</p>'+
+      '<p class="muted">'+escape(r.pending?'验真期未结束':r.reason||'')+'</p><h3>当时可见</h3><p>'+escape(r.signals.join('　·　')||'没有可还原的输入')+'</p>'+
       (note?'<h3>逐项替换 · 台</h3><p>'+note+'。后一步包含交互影响，替换次序会影响分摊。</p>':'')+
       (r.steps.length?table(['替换项','替换前','替换后','偏差贡献'],r.steps.map(s=>[escape(s.name),num(s.before),num(s.after),signed(s.contribution)])):'')+
       (r.error==null?'':'<p>已解释 '+signed(total)+'　未解释 '+signed(r.unexplained)+'　合计 '+signed(total+r.unexplained)+' 台</p>')+
-      '<h3>同截点对照</h3>'+comparison(peers)+'<h3>更早已结算的相似案例</h3>'+comparison(similar)+
+      (peers.length?'<h3>同截点对照</h3>'+comparison(peers):'')+'<h3>更早已结算的相似案例</h3>'+comparison(similar)+
       '<details><summary>原始回放记录 · '+escape(r.id)+'</summary><pre>'+escape(JSON.stringify(raw,null,2))+'</pre></details>';
     if(!dialog.open)dialog.showModal();dialog.scrollTop=0;
   }
   document.addEventListener('click',event=>{
+    if(event.target.dataset.measure){
+      const wrap=result.querySelector('.heat-wrap');
+      const {scrollTop,scrollLeft}=wrap;
+      measure=event.target.dataset.measure;
+      render();
+      result.querySelector('.heat-wrap').scrollTo(scrollLeft,scrollTop);
+      result.querySelector('[data-measure][aria-pressed=true]').focus({preventScroll:true});
+      return;
+    }
     if(event.target.dataset.review){review(recordIndex.get(event.target.dataset.review));return}
     if(event.target.dataset.move){pageIndex+=Number(event.target.dataset.move);render();return}
     if(event.target.hasAttribute('data-close'))el('detail').close();
@@ -243,6 +325,8 @@
       section.append(item);
     }
     result.replaceChildren(sections);
+    const range=el('windowStart');
+    if(range)range.onchange=()=>{windowStart=range.value;render()};
     if(!restoring)saveFilters();
   }
   for(const b of document.querySelectorAll('[data-panel]'))b.onclick=()=>{panel=b.dataset.panel;sync('panel')};

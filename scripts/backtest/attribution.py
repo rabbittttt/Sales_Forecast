@@ -107,14 +107,8 @@ def _signals(row):
             for key, label in [('conversion', '小订转化率'), ('direct_share', '直接大定占比')]:
                 if quantity(row.get(key)) and (quantity(row.get('prediction')) or (row.get('refs') or {}).get(key)):
                     signals.append(f"{label} {row[key]:.2%}")
-    if quantity(row.get('ratio')):
-        signals.append(f"典型进度 {row['ratio']:.2%}（{row.get('ratioN', 0)} 个活动）")
     if quantity(row.get('ownWeight')):
         signals.append(f"本车实绩权重 {row['ownWeight']:.1%}")
-    if quantity(row.get('rate')):
-        signals.append(f"历史日均 {row['rate']:.1f} 台")
-    if row.get('selected'):
-        signals.append('建议方法 ' + row['selected'])
     return signals
 
 
