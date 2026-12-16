@@ -49,6 +49,8 @@ def bundle():
     weights[0].value = boost ? '80' : '70';""")
     source = _adapt(source, 'Math.min((ownDaily.days||actualWeeks.length*7)/14,1)',
                     'ownWeight(ownDaily.days,actualWeeks.length,steadyElapsedDays,config.blendWeeks)')
+    source = _adapt(source, 'shape=date=>Math.pow(dailyRatio,Math.round((Date.parse(date)-Date.parse(first))/86400000))',
+                    'shape=date=>trendShape(ratio,dailyRatio,Math.round((Date.parse(date)-Date.parse(first))/86400000),config.trend)')
     source = _adapt(source, 'const smallOrderWorkspace=renderSmallOrderWorkspace(data),steadyWorkspace=renderSteadyWorkspace(data);',
                     "const smallOrderWorkspace=point.includeSmall?renderSmallOrderWorkspace(data):'',steadyWorkspace=point.stage==='steady'?renderSteadyWorkspace(data):'';")
     # Reuse ranks only for identical as-of evidence and task weights. A different
@@ -92,8 +94,7 @@ def bundle():
     bindForecastWorkspaceV2();
     return document.querySelector('.forecast-workspace');
     }""")
-    math = _adapt(read('forecast-math.js'), '(cumulativeScale+recent/recentShare)/2',
-                  'cumulativeScale*mix+(recent/recentShare)*(1-mix)')
+    math = _adapt(read('forecast-math.js'), 'startHour,cumulativeWeight=.5}', 'startHour,cumulativeWeight=mix}')
     code = (HERE / 'lab_replay.js').read_text(encoding='utf-8')
     code = _adapt(code, '/* @workspace */', source)
     code = _adapt(code, '/* @math */', math)

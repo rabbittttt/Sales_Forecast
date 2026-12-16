@@ -27,6 +27,9 @@ from core.data_paths import (
     FORECAST_SUMMARY_NAME, PROJECT_ROOT, forecast_reference_directory,
     model_information_directory,
 )
+REPORT_CHUNK = re.compile(
+    r"批次/[0-9]{8}-[0-9]{6}-[a-f0-9]{8}/(?:pool|points|curves|details)-[0-9]+\.json"
+)
 from core.renderer import FORECAST_PAGE_NAME, FORECAST_PAGE_TITLE, _write_text_atomic, render_page_shell
 
 
@@ -462,9 +465,9 @@ class ForecastHandler(BaseHTTPRequestHandler):
         self._send(json.dumps(status, ensure_ascii=False).encode(), "application/json; charset=utf-8", head=head)
 
     def _backtest(self, relative: str, head: bool):
-        # Serve only the published report and its immutable CSV links. Never
-        # expose arbitrary analysis outputs, links or browser replay caches.
-        if relative and not REPORT_CSV.fullmatch(relative):
+        # Only the published report and its immutable assets, never the replay cache.
+        chunk = REPORT_CHUNK.fullmatch(relative)
+        if relative and not (REPORT_CSV.fullmatch(relative) or chunk):
             self.send_error(404)
             return
         job = self.server.report_job
@@ -475,6 +478,16 @@ class ForecastHandler(BaseHTTPRequestHandler):
                 self.send_error(404)
                 return
             stream = path.open("rb")
+            if not relative:
+                # Read the revision from the opened index, even during a concurrent refresh.
+                marker = re.search(rb'<!--forecast-run \{"revision":"(\d{8}-\d{6}-[a-f0-9]{8})"', stream.read(1024))
+                stream.seek(0)
+                if marker:
+                    online = index.parent / '批次' / marker[1].decode() / 'online.html'
+                    if online.resolve() == online and online.is_file():
+                        compact = online.open('rb')
+                        stream.close()
+                        stream = compact
         except FileNotFoundError:
             if relative:
                 self.send_error(404)
@@ -498,9 +511,9 @@ class ForecastHandler(BaseHTTPRequestHandler):
         # A full report may exceed 40 MB. Pair the size with the opened file
         # so a concurrent report publication cannot change it during transfer.
         with stream:
-            mime = "text/csv" if relative else "text/html"
+            mime = "application/json" if chunk else "text/csv" if relative else "text/html"
             self._headers(os.fstat(stream.fileno()).st_size, mime + "; charset=utf-8",
-                          download=path.name if relative else None)
+                          download=path.name if relative and not chunk else None)
             if not head:
                 copyfileobj(stream, self.wfile, length=128 * 1024)
 

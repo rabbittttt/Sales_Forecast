@@ -60,6 +60,18 @@ const ComparisonReplay=(()=>{
     }
     return entries;
   }
+  // Keep the exact production calculation for A and for the preceding anchor.
+  // With retention 50%, +20% becomes +20%, +10%, +5%, +2.5%.
+  function trendShape(ratio,dailyRatio,days,retention=100){
+    if(retention===100||days<0)return Math.pow(dailyRatio,days);
+    if(retention===0)return 1;
+    let value=1,change=ratio-1;
+    for(let remaining=days;remaining>0;remaining-=7){
+      value*=Math.pow(1+change,Math.min(7,remaining)/7);
+      change*=retention/100;
+    }
+    return value;
+  }
 
   // The production horizon for level and trend is still 14 days. Only the
   // mix uses all validated days (including a partial first week).
@@ -98,15 +110,21 @@ const ComparisonReplay=(()=>{
     }
     async function load(id){
       if(!memory.has(id)){
-        const bytes=Uint8Array.from(atob(bundle.pool[id]),c=>c.charCodeAt(0));
-        const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-        memory.set(id,new Response(stream).json());
+        const decoded=(async()=>{
+          const encoded=bundle.read?await bundle.read('pool',id):bundle.pool[id];
+          const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+          const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+          return new Response(stream).json();
+        })();
+        memory.set(id,decoded);
+        decoded.catch(()=>memory.delete(id));
         if(memory.size>1400)memory.delete(memory.keys().next().value);
       }
       return memory.get(id);
     }
     async function calculate(row,config){
-      const snapshot=bundle?.points[dateKey(row)];
+      const index=bundle?.points[dateKey(row)];
+      const snapshot=Number.isInteger(index)?await bundle.read('points',index):index;
       if(!snapshot||row.skip)throw Error(row.skip||'缺少该截点的回放输入');
       const {stage,model,asOf,cutoff,hourEnd}=row;
       const input={target:{}};
@@ -142,5 +160,5 @@ const ComparisonReplay=(()=>{
     }
     return {calculate,schemas};
   }
-  return {create,dateKey,metricKey,pointKey,ownWeight};
+  return {create,trendShape,dateKey,metricKey,pointKey,ownWeight};
 })();

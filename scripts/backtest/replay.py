@@ -9,7 +9,7 @@ from core.forecast_summary import (
     DAILY_SHEET, GUIDE_SHEET, LAUNCH_HOURLY_SHEET, MASTER_SHEET, SMALL_HOURLY_SHEET,
     WEEKLY_SHEET, WorkbookView, calendar_day, summary_scope, table_records,
 )
-from core.model_identity import stage_name, has_reservation
+from core.model_identity import stage_name, has_reservation, PRESALE_PRICE
 from core.models import Subject
 from core.summary_sqlite import Cell
 from modules.sales_forecast import SalesForecastModule
@@ -113,6 +113,11 @@ class Edition:
                     record.update(字段完整度=0, 首销参考终值有效=False)
                 source = str(record.get(prefix + '开始小时来源') or '')
                 hour = record.get(prefix + '开始小时')
+                # The business day advances at close. Mask the price before
+                # deriving any target, reference or parent-generation attributes.
+                if prefix == '小订' and (not start or start > cutoff or (
+                        start == cutoff and hour_end is not None and quantity(hour) and hour > hour_end)):
+                    record[PRESALE_PRICE] = None
                 if source.startswith('D1首个正数') and (not start or start > cutoff or
                         (start == cutoff and hour_end is not None and quantity(hour) and hour > hour_end)):
                     for suffix in ('开始小时', '开始小时来源', '发布时段'):

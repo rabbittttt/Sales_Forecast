@@ -31,7 +31,7 @@
       const settings=context.factors('launch'),launchDate=target?.launchDate||launch?.launch_date,endDate=target?.endDate||launch?.end_date,days=target?.days||launch?.days;
       const currentRows=target?launchRows(context.findStageActual(target.name,context.todayIso()>target.endDate?'ended':'active'),target):launchDate?(launch?.daily_direct||[]).map((direct,index)=>({date:context.calendarType(launchDate,index).date,direct})):[];
       const since=window.ForecastMath.steadyReferenceStart(context.todayIso());
-      const curve=launchDate>=since?window.ForecastMath.launchDirectObservations({rows:currentRows,launchDate,endDate,days,today:context.todayIso(),factor:(_,index)=>settings[context.calendarType(launchDate,index).type]||1}):[];
+      const curve=launchDate?window.ForecastMath.launchDirectObservations({rows:currentRows,launchDate,endDate,days,today:context.todayIso(),factor:(_,index)=>settings[context.calendarType(launchDate,index).type]||1}):[];
       const steadyFactors=context.factors('steady');
       const releaseWeeks=window.ForecastMath.releaseWeeks({rows:item?.daily||[],launchDate:target?.launchDate||launch?.launch_date,today:context.todayIso(),since,factor:day=>steadyFactors[context.calendarType(day,0).type]||1});
       return {launch_days:target?.days||launch?.days,direct_curve:curve,release_weeks:releaseWeeks,launch};

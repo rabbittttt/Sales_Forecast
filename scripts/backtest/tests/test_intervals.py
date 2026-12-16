@@ -24,6 +24,11 @@ def case(index, dn=1, prediction=100, actual=100, **changes):
 
 
 class IntervalTests(unittest.TestCase):
+    def test_unverified_a_never_enters_calibration(self):
+        rows = annotate([case(i) for i in range(10)] + [case(10, mismatch=True), case(11)])
+        self.assertIsNone(rows[-2]['lower'])
+        self.assertEqual(rows[-1]['historyN'], 10)
+
     def test_real_holdout_coverage_is_80_percent_including_boundaries(self):
         # Ten earlier relative residuals 1%, ... 10%; ceil(0.8 * 11) = 9.
         training = [case(i, actual=101+i) for i in range(10)]

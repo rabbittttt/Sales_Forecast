@@ -33,6 +33,38 @@ def csv_file(path, header, rows):
         writer.writerows(rows)
 
 
+def compact_data(out, content):
+    """Index the same immutable results for HTTP. The offline copy stays self-contained."""
+    import study
+    size = 64
+
+    def chunks(name, records):
+        for start in range(0, len(records), size):
+            path = out / f'{name}-{start // size}.json'
+            path.write_text(study.json_text(records[start:start+size]), encoding='utf-8')
+
+    def mapping(name, records):
+        chunks(name, list(records.values()))
+        return {key: i for i, key in enumerate(records)}
+
+    inputs = content['inputs']
+    chunks('pool', inputs['pool'])
+    result = dict(stages=STAGE, metrics=METRIC, chunkSize=size,
+                  inputs=dict(key=inputs['key'], points=mapping('points', inputs['points'])),
+                  curves=mapping('curves', content['curves']))
+    keep = set(('id stage model label day metric asOf cutoff start end activity method prediction actual '
+                'error pending settled status skip mismatch check baseline reason hourEnd hours preOpen '
+                'periodStart periodEnd params source stamp unexplained').split())
+    details = []
+    for name in ('rows', 'archived'):
+        result[name] = []
+        for row in content[name]:
+            result[name].append(dict({k:v for k,v in row.items() if k in keep}, chunkIndex=len(details)))
+            details.append(row)
+    chunks('details', details)
+    return result
+
+
 def publish(out, rows, as_of, signature, days):
     from selection import summarize
     from selection import original
@@ -57,6 +89,13 @@ def publish(out, rows, as_of, signature, days):
     from records import archived_rows, assign_ids
     archived = archived_rows(rows)
     detail_rows = [*archived, *rows]
+    # Attach final reservation counts only after all replay calculations.
+    settled_small = {}
+    for r in detail_rows:
+        if r.get('smallEstimated') and r['model'] in edition.masters and not r.get('pending'):
+            if r['model'] not in settled_small:
+                settled_small[r['model']] = edition.terminal(r['model'], 'small_orders')
+            r['settledSmallTotal'] = settled_small[r['model']]
     assign_ids(detail_rows)
     attribution.annotate(detail_rows)
     rows.sort(key=lambda r: (r['stage'], r['model'], r['cutoff'], r.get('hourEnd') or 0, r['label'], r['method'], r['metric']))
@@ -71,6 +110,7 @@ def publish(out, rows, as_of, signature, days):
                   observed='已知累计', pending='待结算')
     detail.update(lower='80%下界',upper='80%上界',width='区间宽度',hit='留出命中',historyN='历史活动数',
                   historyMAE='历史MAE',historyWAPE='历史WAPE',intervalReason='区间状态')
+    detail.update(smallTotal='报数时总小订', settledSmallTotal='已结算总小订', intradayEstimate='含盘中估算')
     detail.update(id='记录ID',stamp='留档时间',steps='替换明细',unexplained='未解释差额',
                   signals='可见信号',similar='相似记录ID',refs='参考及权重')
     def detail_value(r, key):
@@ -112,11 +152,13 @@ def publish(out, rows, as_of, signature, days):
     <code>{escape(metadata)} · {escape(str(rows[0].get('params','')) if rows else '')}</code></details>
     <p><a href="方法对比.csv">方法对比</a>　<a href="分时点汇总.csv">分时点汇总</a>　<a href="回测明细.csv">回测明细</a></p>"""
     (out / '回测报告.html').write_text(render_view(meta, appendix, payload), encoding='utf-8')
+    compact = study.json_text(compact_data(out, content)).replace('<', r'\u003c')
+    (out / 'online.html').write_text(render_view(meta, appendix, compact), encoding='utf-8')
 
 
 BASIS = """<p>活动日程按当前配置重建，历史补录、人工改参和延期版本不可恢复。开订前和首销前截至前一日收盘。开始时刻缺失时，分时从首笔正数所在小时起算。未收官的活动不计入已结算样本。</p>
     <p>单次准确率为 1 减去绝对偏差与实绩之比，最低为 0%。实绩为零时只计台数偏差。净偏差为预测减实绩之和，正数为高估，负数为低估。WAPE 为绝对偏差总和除以实绩总和，实绩合计为零时留空。</p>
-    <p>平销从开始日到首个周日为 W1，之后每周一递增。起报当周含开周短周。方案整体准确率为 1 减 WAPE，最低为 0%，只比较该列同一方法且所有方案均出数的已结算活动。单车曲线固定同一起报时点。改善按各活动的绝对偏差比较，近期取结算日期最近的 5 个共同活动。稳定性逐个剔除活动后比较 WAPE。</p>\n    <p>出数覆盖按有实绩的记录计算。共同样本要求同一时点各方法同时有数。留档按发布时的默认状态复现，可能早于收盘，仅列入逐活动明细。</p>"""
+    <p>平销从开始日到首个周日为 W1，之后每周一递增。起报当周含开周短周。方案整体准确率为 1 减 WAPE，最低为 0%，默认分别取 B、C 与 A 均出数的已结算活动，也可切换三方案共同样本。单车曲线固定同一起报时点。改善按各活动的绝对偏差比较，近期取结算日期最近的 5 个共同活动。稳定性逐个剔除活动后比较 WAPE。</p>\n    <p>出数覆盖按有实绩的记录计算。共同样本要求同一时点各方法同时有数。留档按发布时的默认状态复现，可能早于收盘，仅列入逐活动明细。</p>"""
 
 
 DATA_TAG = '<script type="application/json" id="study-data">'
@@ -182,6 +224,15 @@ def refresh_view():
                           appendix, count=1, flags=re.S)
         appendix = re.sub(r'<details><summary>原分时点汇总与敏感度</summary>.*?</details>\s*',
                           '', appendix, count=1, flags=re.S)
+    # Refresh the HTTP shell as well, retaining its frozen chunk indices.
+    online = REPORT.parent / batch[1] / 'online.html'
+    compact = None
+    if online.resolve() == online and online.is_file() and isinstance(data.get('inputs'), dict):
+        shell = online.read_text(encoding='utf-8')
+        _, marker, script = shell.partition(DATA_TAG)
+        compact, closing, _ = script.partition('</script>')
+        if not marker or not closing or '<' in compact or not json.loads(compact).get('chunkSize'):
+            raise ValueError('动态回测数据结构不兼容，未覆盖原报告')
     del data, rest
     html = render_view(meta[1], appendix, payload)
     stamp = re.search(r'<!--forecast-run [^ ]+ -->', header)
@@ -193,6 +244,13 @@ def refresh_view():
         temporary.write_bytes(html.encode('utf-8'))
         if REPORT.read_bytes().decode('utf-8') != original:
             raise ValueError('报告已由其他任务更新，请重试')
+        if compact:
+            dynamic_html = render_view(meta[1], appendix, compact)
+            if stamp:
+                dynamic_html = dynamic_html.replace('<head>', '<head>' + stamp[0], 1)
+            with tempfile.NamedTemporaryFile(dir=online.parent, delete=False) as part:
+                part.write(dynamic_html.encode('utf-8'))
+            Path(part.name).replace(online)
         temporary.replace(REPORT)
     finally:
         temporary.unlink(missing_ok=True)

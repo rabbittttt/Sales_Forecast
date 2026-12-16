@@ -9,6 +9,28 @@
     if(integrated)parent.postMessage({type,values},location.protocol==='file:'?'*':location.origin);
   }
   const data=JSON.parse(document.querySelector('#study-data').textContent);
+  // The offline HTML contains the same arrays in full. HTTP requests stay
+  // pinned to the batch in the CSV links, including during an index refresh.
+  if(data.chunkSize){
+    const base=new URL('.',document.querySelector('a[href$="方法对比.csv"]').href);
+    const chunks=new Map();
+    data.read=async(name,index)=>{
+      const file=name+'-'+Math.floor(index/data.chunkSize)+'.json';
+      if(!chunks.has(file)){
+        const task=fetch(new URL(file,base)).then(res=>{
+          if(!res.ok)throw Error('批次文件读取失败');
+          return res.json();
+        });
+        chunks.set(file,task);
+        task.catch(()=>chunks.delete(file));
+        if(chunks.size>64)chunks.delete(chunks.keys().next().value);
+      }
+      const record=(await chunks.get(file))[index%data.chunkSize];
+      if(record===undefined)throw Error('批次记录缺失');
+      return record;
+    };
+    data.inputs.read=data.read;
+  }
   const el=id=>document.getElementById(id);
   const escape=value=>String(value??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const num=(n,d=1)=>Number.isFinite(n)?n.toLocaleString('zh-CN',{maximumFractionDigits:d}):'—';
@@ -88,7 +110,7 @@
     return r.prediction>r.actual?'高估':r.prediction<r.actual?'低估':'准确';
   }
   function accuracy(r){
-    if(r.pending||!(r.actual>0)||!Number.isFinite(r.prediction))return null;
+    if(r.mismatch||r.pending||!(r.actual>0)||!Number.isFinite(r.prediction))return null;
     // Round once so the displayed value and colour agree at each threshold.
     return Math.max(0,Math.round(1000-1000*Math.abs(r.prediction-r.actual)/r.actual)/10);
   }
@@ -270,22 +292,38 @@
     const pageSize=100;
     pageIndex=Math.min(pageIndex,Math.max(0,Math.ceil(list.length/pageSize)-1));
     const start=pageIndex*pageSize;
-    ledger.querySelector('summary').textContent='逐活动明细 · '+list.length+' 条';
+    ledger.querySelector('summary').textContent='逐活动明细 · A 原始回放与留档 · '+list.length+' 条';
     return (list.length<=pageSize?'':'<p class="pagination"><button data-move="-1" '+(start?'':'disabled')+'>上一页</button>　'+(start+1)+'–'+Math.min(start+pageSize,list.length)+'　<button data-move="1" '+(start+pageSize>=list.length?'disabled':'')+'>下一页</button></p>')+
-      table(['车型或活动','来源','截止日','时点','方法','预测','实绩','净偏差','准确率','方向','未解释','原因'],
-        list.slice(start,start+pageSize).map(r=>[detailButton(r),escape(r.source),r.cutoff,escape(r.label),escape(r.method),
+      table(['车型或活动','来源','截止日 / 留档时间','时点','方法','预测','实绩','净偏差','准确率','方向','未解释','原因'],
+        list.slice(start,start+pageSize).map(r=>[detailButton(r),escape(r.source),escape(r.stamp?.replace('T',' ')||r.cutoff),escape(r.label),escape(r.method),
           num(r.prediction),num(r.actual),signed(r.error),pct(accuracy(r)),rankStatus(r),signed(r.unexplained),escape(r.mismatch?r.check:r.reason||'')]));
   }
   const recordIndex=new Map(data.detail.map(r=>[r.id,r]));
-  function drill(r){
-    const dialog=el('detail');
-    const similar=r.similar.map(id=>recordIndex.get(id)).filter(Boolean);
-    const peers=data.detail.filter(v=>v.activity===r.activity&&v.label===r.label&&v.cutoff===r.cutoff&&v.metric===r.metric&&v.id!==r.id);
+  const fullRow=r=>data.read?data.read('details',r.chunkIndex):r;
+  let detailVersion=0;
+  async function drill(record){
+    const dialog=el('detail'),version=++detailVersion;
+    dialog.innerHTML='<button data-close>关闭</button><p>正在读取回放记录…</p>';
+    if(!dialog.open)dialog.showModal();
+    let r,similar,peers;
+    try{
+      r=await fullRow(record);
+      const matches=data.detail.filter(v=>v.activity===r.activity&&v.label===r.label&&v.cutoff===r.cutoff&&
+        v.metric===r.metric&&v.id!==r.id&&v.source===r.source&&v.stamp===r.stamp&&v.params===r.params&&
+        !v.mismatch&&!r.mismatch);
+      [similar,peers]=await Promise.all([r.similar.map(id=>recordIndex.get(id)).filter(Boolean),matches]
+        .map(list=>Promise.all(list.map(fullRow))));
+      peers=peers.filter(v=>v.batch===r.batch);
+    }catch{
+      if(version===detailVersion)dialog.innerHTML='<button data-close>关闭</button><p>本批次回放记录读取失败</p>';
+      return;
+    }
+    if(version!==detailVersion||!dialog.open)return;
     const comparison=list=>table(['活动','来源','截止日','方法','当时信号','预测','实绩','偏差'],list.map(v=>[
-      detailButton(v),escape(v.source),v.cutoff,escape(v.method),escape(v.signals.join(' · ')),num(v.prediction),num(v.actual),signed(v.error)]));
+      detailButton(v),escape(v.source),escape(v.stamp||v.cutoff),escape(v.method),escape(v.signals.join(' · ')),num(v.prediction),num(v.actual),signed(v.error)]));
     const raw=Object.fromEntries(Object.entries(r).filter(([k])=>!['similar','steps','signals','unexplained'].includes(k)));
     const total=r.steps.reduce((sum,v)=>sum+v.contribution,0);
-    const note=r.method==='参数法'?'小订转化率 → 直接大定占比':r.method==='进度法'?'小转大累计进度 → 直接大定累计进度':'';
+    const note=r.steps.map(step=>escape(step.name)).join(' → ');
     dialog.innerHTML='<button data-close>关闭</button>'+'<h2>'+escape(r.model)+' · '+escape(r.label)+' · '+escape(r.method)+'</h2>'+
       '<p>'+escape(r.source)+'　'+escape(r.stamp||r.cutoff)+'　'+escape(data.metrics[r.metric])+'　'+rankStatus(r)+'</p>'+
       '<p>预测 '+num(r.prediction)+'　实绩 '+num(r.actual)+'　净偏差 '+signed(r.error)+' 台　准确率 '+(r.actual===0?'实绩为零':pct(accuracy(r)))+'</p>'+
@@ -320,7 +358,7 @@
   });
   function renderCases(){
     if(ledger.open)el('case-table').innerHTML=cases();
-    else ledger.querySelector('summary').textContent='逐活动明细';
+    else ledger.querySelector('summary').textContent='逐活动明细 · A 原始回放与留档';
   }
   ledger.ontoggle=()=>{renderCases();saveFilters()};
   function render(){

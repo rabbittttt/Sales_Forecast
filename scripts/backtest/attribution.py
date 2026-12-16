@@ -34,7 +34,7 @@ def _progress(row, actuals):
     for key, name in [('small_to_big', '小转大累计完成率'), ('direct', '直接大定累计完成率')]:
         if row['metric'] not in ('gross', key):
             continue
-        observed = (row.get('observedParts') or {}).get(key)
+        observed = (row.get('anchorParts') or row.get('observedParts') or {}).get(key)
         terminal = actuals.get(key)
         prior = (row.get('progress') or {}).get(key)
         # Zero cumulative counts cannot identify a usable completion denominator.
@@ -43,13 +43,14 @@ def _progress(row, actuals):
             continue
         rate = observed / terminal
         point += _rounded(observed / rate) - _rounded(observed / prior)
-        yield name, point
+        label = name if not row.get('intradayEstimate') else name + '（含盘中估算）'
+        yield label, point
 
 
 def _parameters(row, actuals):
     total = row.get('smallTotal')
     c, p = row.get('conversion'), row.get('direct_share')
-    known = row.get('observedParts') or {}
+    known = row.get('anchorParts') or row.get('observedParts') or {}
     small, direct = known.get('small_to_big'), known.get('direct')
     metric = row['metric']
     if not (quantity(total) and total > 0 and quantity(c) and 0 < c <= 1):
@@ -66,6 +67,14 @@ def _parameters(row, actuals):
         return converted + new
 
     point = row['prediction']
+    if row.get('smallEstimated'):
+        settled = row.get('settledSmallTotal')
+        if not quantity(settled) or settled <= 0:
+            return
+        prior = estimate(c, p)
+        total = settled
+        point += estimate(c, p) - prior
+        yield '小订总量', point
     converted = actuals.get('small_to_big')
     if quantity(converted) and converted <= total and (not quantity(small) or small <= converted):
         updated = converted / total
@@ -86,7 +95,7 @@ def _parameters(row, actuals):
 def _origin(row):
     # Never join an archived run's inputs to another method, version or checkpoint.
     return tuple(row.get(k) for k in ('activity', 'model', 'stage', 'cutoff', 'hourEnd', 'label',
-                                      'method', 'batch', 'parameterVersion', 'source'))
+                                      'method', 'batch', 'params', 'parameterVersion', 'source'))
 
 
 def _signals(row):
@@ -96,8 +105,14 @@ def _signals(row):
         label = '累计交车锁单' if row.get('stage') == 'steady' else '已知累计'
         signals.append(f"{label} {row['observed']:,} 台")
     if row.get('stage') == 'launch':
+        if row.get('intradayEstimate'):
+            parts = row.get('anchorParts') or {}
+            for key, name in [('small_to_big', '小转大'), ('direct', '直接大定')]:
+                if quantity(parts.get(key)):
+                    signals.append(f"{name}累计含盘中估算 {parts[key]:,.0f} 台")
         if quantity(row.get('smallTotal')):
-            signals.append(f"总小订 {row['smallTotal']:,} 台")
+            name = '预计总小订' if row.get('smallEstimated') else '总小订'
+            signals.append(f"{name} {row['smallTotal']:,} 台")
         if row['method'] == '进度法':
             progress = row.get('progress') or {}
             for key, label in [('small_to_big', '小转大进度'), ('direct', '直接大定进度')]:
@@ -113,7 +128,7 @@ def _signals(row):
 
 
 def _valid(row):
-    return not row.get('pending') and quantity(row.get('prediction')) and quantity(row.get('actual'))
+    return not row.get('mismatch') and not row.get('pending') and quantity(row.get('prediction')) and quantity(row.get('actual'))
 
 
 def _activity(row):
@@ -167,7 +182,7 @@ def annotate(rows):
     cells = defaultdict(list)
     methods = {'进度法': _progress, '参数法': _parameters}
     for row in rows:
-        if row['stage'] == 'launch' and not row.get('pending') and quantity(row.get('actual')):
+        if not row.get('mismatch') and row['stage'] == 'launch' and not row.get('pending') and quantity(row.get('actual')):
             actuals[_origin(row)][row['metric']] = row['actual']
         cells[row['stage'], row['label'], row['method'], row['metric']].append(row)
     for row in rows:

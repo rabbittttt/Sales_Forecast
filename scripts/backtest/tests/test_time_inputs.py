@@ -37,6 +37,19 @@ class TimeInputsTests(unittest.TestCase):
         ])
         return e
 
+    def test_presale_price_uses_observation_clock_including_release_hour(self):
+        from core.model_identity import PRESALE_PRICE
+        e = self.snapshot(120)
+        master = e.book[MASTER_SHEET]
+        master.header += (PRESALE_PRICE, '小订开始小时')
+        master.rows = [r+(210000, 10) for r in master.rows]
+        def price(d, hour=None):
+            return e.censored_book(d, hour)[MASTER_SHEET].rows[2][-2]
+        self.assertIsNone(price(self.start-DAY))
+        self.assertIsNone(price(self.start, 9))
+        self.assertEqual(price(self.start, 10), 210000)
+        self.assertEqual(price(self.start), 210000)
+
     def test_d3_snapshot_independent_of_d4_and_later_totals(self):
         a, b = [self.snapshot(total).censored_book(self.start + 2*DAY) for total in (100, 900)]
         self.assertEqual([s.rows for s in a.worksheets], [s.rows for s in b.worksheets])

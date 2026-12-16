@@ -30,9 +30,11 @@
         statusText.textContent = result.message;
       } else {
         if (result.progress) {
-          const [done,total] = result.progress.split('/').map(Number);
-          progress.max = total;
-          progress.value = done;
+          const counts = String(result.progress).match(/(\d+)\/(\d+)$/);
+          if (counts && Number(counts[2]) > 0) {
+            progress.max = Number(counts[2]);
+            progress.value = Number(counts[1]);
+          } else progress.removeAttribute('value');
           statusText.textContent = '正在生成回测报告 · ' + result.progress;
         }
         const poll = () => check(result.state === 'idle' ? 'start' : '');

@@ -223,9 +223,10 @@ dialog details {margin-top:14px}
 }
 .comparison-tools,.curve-head,.drawer-title {justify-content:space-between}
 .comparison-tools button,.drawer-title button,.drawer-end button {font-size:13px}
+.run-controls [data-common][aria-pressed=true] {background:var(--primary-soft);color:var(--primary-strong);border-color:var(--primary)}
 .plan-row {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:10px 0 14px}
 .plan-row button {
-  display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; padding:10px 14px;
+  display:flex; align-items:center; align-content:flex-start; flex-wrap:wrap; gap:4px 12px; padding:10px 14px;
   white-space:normal; text-align:left; font-size:13px;
 }
 .plan-row b {font-size:20px; letter-spacing:-.4px}
@@ -263,7 +264,7 @@ dialog details {margin-top:14px}
 #parameters {margin:0 0 0 auto; width:min(430px,100vw); height:100dvh; max-height:100dvh; max-width:100vw; padding:0; border-radius:16px 0 0 16px}
 #parameters>form {height:100%; display:flex; flex-direction:column; min-height:0}
 .drawer-title {padding:15px 18px}
-#parameters .measure {align-self:stretch; margin:0 18px 8px}
+#parameters .measure {width:auto; align-self:stretch; margin:0 18px 8px}
 #parameters .measure button,.drawer-end .run-controls button {flex:1}
 .drawer-content {flex:1; min-height:0; padding:8px 18px; overflow:auto; overscroll-behavior:contain}
 .drawer-content label {gap:6px; margin-bottom:10px}
@@ -281,7 +282,7 @@ dialog details {margin-top:14px}
 .drawer-end .run-controls button {padding:0 6px}
 @media(max-width:880px){
   .single-grid {grid-template-columns:100%;gap:14px}
-  .plan-row button {padding:8px 10px;align-content:center}
+  .plan-row button {padding:8px 10px}
   .plan-row small {margin:0;flex-basis:100%}
   .plan-row b {font-size:17px}
 }
@@ -292,8 +293,10 @@ dialog details {margin-top:14px}
   .plan-delta {font-size:11px}
   .plan-counts {gap:1px 8px}
   .plan-row button[data-plan] {align-content:flex-start}
+  .plan-row small .same-base {display:block}
+  .plan-row small span {max-width:100%}
   .plan-row .add-plan {align-items:center}
-  .plan-row small {font-size:11px;flex-basis:auto;overflow-wrap:anywhere}
+  .plan-row small {font-size:11px;flex-basis:auto;overflow-wrap:anywhere;max-width:100%}
   .single-grid td,.single-grid th {padding:8px 4px}
   .run-controls {width:100%; gap:6px}
   .run-controls button {padding-inline:7px; flex:auto}
@@ -303,4 +306,5 @@ dialog details {margin-top:14px}
   .report-page .matrix tbody .axis {white-space:normal;overflow-wrap:anywhere;min-width:88px;max-width:104px}
   .report-page .matrix.stacked {--axis-width:88px}
   .drawer-end {padding-inline:10px}
+  .drawer-end .run-controls button {flex-basis:0; min-width:82px}
 }

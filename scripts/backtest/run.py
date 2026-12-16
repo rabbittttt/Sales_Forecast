@@ -221,9 +221,15 @@ def main():
     index = (batches / name / '回测报告.html').read_text(encoding='utf-8')
     info = dict(revision=name, generated_at=datetime.now().isoformat(timespec='seconds'),
                 cutoff=(edition.as_of - DAY).isoformat(), signature=signature, params=params)
-    index = index.replace('<head>', '<head><!--forecast-run ' + study.json_text(info) + ' -->', 1)
-    for filename in ('回测明细.csv', '分时点汇总.csv', '方法对比.csv'):
-        index = index.replace(f'href="{filename}"', f'href="批次/{name}/{filename}"')
+    def linked(html):
+        html = html.replace('<head>', '<head><!--forecast-run ' + study.json_text(info) + ' -->', 1)
+        for filename in ('回测明细.csv', '分时点汇总.csv', '方法对比.csv'):
+            html = html.replace(f'href="{filename}"', f'href="批次/{name}/{filename}"')
+        return html
+
+    online = batches / name / 'online.html'
+    online.write_text(linked(online.read_text(encoding='utf-8')), encoding='utf-8')
+    index = linked(index)
     with tempfile.NamedTemporaryFile(dir=destination, mode='w', encoding='utf-8', delete=False) as handle:
         handle.write(index)
     temporary = Path(handle.name)

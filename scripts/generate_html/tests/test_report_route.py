@@ -163,6 +163,24 @@ class ReportRouteTests(unittest.TestCase):
         self.assertEqual(job.status()['generated_at'], '2026-12-10T19:40:21')
         self.assertEqual(job.status()['cutoff'], '2026-12-09')
 
+    def test_compact_view_and_chunks_stay_on_published_batch(self):
+        folder = '批次/20261201-100000-0011abcd/'
+        batch = self.report / folder
+        batch.mkdir(parents=True)
+        marker = b'<!--forecast-run {"revision":"20261201-100000-0011abcd"} -->'
+        (self.report / "回测报告.html").write_bytes(marker + b'offline')
+        (batch / 'online.html').write_bytes(marker + b'compact')
+        self.assertEqual(self.request('/forecast/backtest/')[2], marker + b'compact')
+        for category in ('pool', 'points', 'curves', 'details'):
+            name = category + '-0.json'
+            (batch / name).write_bytes(b'[0]')
+            status, headers, body = self.request('/forecast/backtest/' + folder + name)
+            self.assertEqual((status, body), (200, b'[0]'))
+            self.assertIn('application/json', headers['Content-Type'])
+            self.assertNotIn('Content-Disposition', headers)
+        for name in ('other.json', 'online.html', 'pool-0.json.tmp'):
+            self.assertEqual(self.request('/backtest/' + folder + name)[0], 404)
+
     def test_current_and_batched_downloads(self):
         for folder in ("", "批次/20261201-100000-0011abcd/"):
             destination = self.report / folder

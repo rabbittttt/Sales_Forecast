@@ -23,7 +23,7 @@ async function replay(browser,c){
           const v=s.scenarios[k];if(!v?.available||v.bridgeError)continue;
           const predictedParts={gross:v.gross,small_to_big:v.small,direct:v.direct};
           for(const [metric,prediction] of Object.entries(predictedParts)){
-            const row={method,metric,prediction,predictedParts};
+            const row={method,metric,prediction,predictedParts,...s.replayFactors};
             if(k==='parameter')Object.assign(row,{conversion:v.requestedConversion,direct_share:v.requestedShare});
             results.push(row);
           }

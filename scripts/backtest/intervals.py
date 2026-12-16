@@ -49,7 +49,7 @@ def _clock(row):
 
 def _observed(row):
     """A target is eligible to verify only after a genuine forecast was possible."""
-    if row.get('status', '可评分') != '可评分' or row.get('skip') or row.get('pending'):
+    if row.get('mismatch') or row.get('status', '可评分') != '可评分' or row.get('skip') or row.get('pending'):
         return False
     if not (quantity(row.get('prediction')) and quantity(row.get('actual'))):
         return False
@@ -88,7 +88,9 @@ def _annotate_one(row, history):
     mae, wape = _errors(history)
     row.update(historyN=n, historyMAE=mae, historyWAPE=wape, lower=None, upper=None,
                width=None, hit=None, intervalReason='')
-    if row.get('skip') or not quantity(row.get('prediction')):
+    if row.get('mismatch'):
+        row['intervalReason'] = '方案 A 核对异常'
+    elif row.get('skip') or not quantity(row.get('prediction')):
         row['intervalReason'] = row.get('skip') or row.get('reason') or '未出数'
     elif n < MIN_HISTORY:
         row['intervalReason'] = f'历史仅 {n} 个活动，至少需 {MIN_HISTORY} 个'

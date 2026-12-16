@@ -150,9 +150,9 @@ class ReportJob:
             with process, process.stdout:
                 for line in process.stdout:
                     LOGGER.info('预测回测 | %s', line.rstrip())
-                    if match := re.search(r'已计算 (\d+/\d+) 个数据截点', line):
+                    if match := re.search(r'(方案输入|批组 \d+ )已计算 (\d+/\d+) 个数据截点', line):
                         with self.lock:
-                            self.progress = match[1]
+                            self.progress = ('打包输入 ' if match[1] == '方案输入' else '历史回放 ') + match[2]
                     elif match := re.search(r'方案 A 核对 (\d+/\d+)', line):
                         with self.lock:
                             self.progress = '核对 A ' + match[1]

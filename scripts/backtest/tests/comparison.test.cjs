@@ -50,7 +50,18 @@ test('deduplicate by activity and count gain, tie, loss and the last five settle
 });
 
 const script=require('node:fs').readFileSync(require.resolve('../lab_replay.js'),'utf8');
-const {ownWeight}=require('node:vm').runInNewContext(script+'; ComparisonReplay');
+const {trendShape,ownWeight}=require('node:vm').runInNewContext(script+'; ComparisonReplay');
+test('retained weekly growth is damped without changing the baseline or its anchor',()=>{
+  const shape=(ratio,d,retention)=>trendShape(ratio,Math.pow(ratio,1/7),d,retention);
+  for(const ratio of [.8,1,1.2]){
+    for(const i of [-1,0,6,7,13,14,27])assert.equal(shape(ratio,i,100),Math.pow(Math.pow(ratio,1/7),i));
+    assert.equal(shape(ratio,27,0),1);
+    const delta=ratio-1;
+    const expected=[1,.5,.25,.125].reduce((v,x)=>v*(1+delta*x),1);
+    assert.ok(Math.abs(shape(ratio,28,50)-expected)<1e-10);
+  }
+  assert.equal(shape(1.2,-1,50),shape(1.2,-1,100));
+});
 test('weekly blend reaches 100% after four complete weeks while window stays 14 days',()=>{
   assert.deepEqual([7,14,21,28,35].map(n=>ownWeight(Math.min(n,14),0,n,4)),[.25,.5,.75,1,1]);
   assert.equal(ownWeight(5,0,5,4),5/28);

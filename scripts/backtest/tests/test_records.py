@@ -37,6 +37,9 @@ class SnapshotTests(unittest.TestCase):
                 archived=records.archived_rows([row], root)
             self.assertEqual(len(archived),1)
             self.assertEqual(archived[0]['error'],200)
+            self.assertEqual(archived[0]['label'], 'D3 留档')
+            self.assertEqual(archived[0]['stamp'], '2026-02-05T18:00:00')
+            self.assertEqual(row['label'], 'D3 收盘')
             self.assertEqual(row['prediction'],1100)
             both=[*archived,row,dict(row,label='D4 收盘',cutoff='2026-02-06')]
             records.assign_ids(both)

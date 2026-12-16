@@ -52,6 +52,9 @@ function readSignals(root, stage) {
   const valid = p.historyComplete && !p.rawDataError && p.effectiveDays > 0;
   return {
     refs, smallTotal: q.hasSmall ? q.small : null,
+    smallEstimated: !!root._smallForecastLinked && q.hasSmall,
+    intradayEstimate: !!p.effectiveDays && root._forecastComparison.rows.some(r=>r.partial),
+    anchorParts: {small_to_big:p.hasSmall?p.anchorSmall:null, direct:p.anchorDirect},
     observedParts: {
       gross: valid ? p.actualGross : null,
       small_to_big: valid && p.componentsReady && p.hasSmall ? p.actualSmall : null,

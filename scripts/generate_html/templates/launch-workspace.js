@@ -262,7 +262,17 @@
     const updatePickerCount=card=>{const node=card.querySelector('[data-forecast-picker-count]');if(node)node.textContent=`${card.querySelectorAll('[data-forecast-chart-ref]:checked').length}项`};
     const setChartSelection=(card,mode,brand='')=>{const primaryCard=card,primary=new Set([...(primaryCard?.querySelectorAll('[data-forecast-ref]')||[])].map(select=>select.value));card.querySelectorAll('[data-forecast-chart-ref]').forEach(input=>{input.checked=input.disabled?false:mode==='all'?true:mode==='none'?false:mode==='brand'?input.dataset.brand===brand:primary.has(input.value)});updatePickerCount(card)};
     const minimumScoreCoverage=.45;
-    const scoredForTask=(task,target)=>historyList.filter(item=>!sameModel(item.model,target.name)).map(item=>({item,summary:scoreSummary(item,task,target)})).filter(row=>row.summary.score>=0).sort((a,b)=>b.summary.score-a.summary.score);
+    const scoredForTask=(task,target)=>{
+      const rows=historyList.filter(item=>!sameModel(item.model,target.name))
+        .map(item=>({item,summary:scoreSummary(item,task,target)})).filter(row=>row.summary.score>=0);
+      if(task==='hourly'){
+        const hours=(actualForTarget(target)?.hourly_days||[]).find(row=>row.date===target.launchDate)?.hours||[];
+        const start=window.ForecastMath.releaseHourForTarget(target,'launch',hours);
+        const distance=row=>window.ForecastMath.hourlyDistance(window.ForecastMath.launchHourlyItem(row.item),start);
+        return rows.sort((a,b)=>distance(a)-distance(b)||b.summary.score-a.summary.score);
+      }
+      return rows.sort((a,b)=>b.summary.score-a.summary.score);
+    };
     const scoreEligibility=(task,target,item,summary)=>{
       const unavailable=task==='daily' && dailyUnavailable(item,target.days);
       const eligible=!unavailable && summary.coverage>=(task==='hourly'?.2:minimumScoreCoverage)
@@ -635,6 +645,13 @@
         }
       }
       root._forecastComparison={name:target.name,extensionEnd:extended?extensionEnd:'',rows:scenarios.progress.rows.length?scenarios.progress.rows:scenarios.parameter.rows.length?scenarios.parameter.rows:knownActualRows,progressRows:scenarios.progress.rows,parameterRows:scenarios.parameter.rows,scenarios,hourlyActual,hourlyForecast,hourly,actualRates:{net_rate:NaN,lock_rate:actualLockRate},forecastRates:endedComplete&&(!extended||today>extensionEnd)?{net_rate:NaN,lock_rate:actualLockRate}:{net_rate:parameterReference(refs.lock,'net_rate','lock').value,lock_rate:lockRate}};
+      // Capture unrounded inputs alongside the default forecast for later replay.
+      root._forecastComparison.replayFactors={
+        smallTotal:hasSmall?small:null,smallEstimated:!!linkSmall,intradayEstimate:!!partial,
+        anchorParts:{small_to_big:hasSmall?anchorSmall:null,direct:anchorDirect},
+        observedParts:{small_to_big:hasSmall?actualSmall:null,direct:actualDirect,gross:actualGross},
+        progress:{small_to_big:hasSmall?smallCompletion:null,direct:directCompletion}
+      };
       if(linkSmall){const node=root.querySelector('[data-forecast-suggestion]');node.textContent=(smallResult.error?`小订预测不可用：${smallResult.error}`:`首销方法二的总小订采用当前小订预测 ${fmt(small)} 单；该值为预测，随小订参数更新。`)+(node.textContent?' '+node.textContent:'');}
       root._syncParameterResets?.();root._steadyForecastUpdate?.();root._renderImportedForecast?.();renderScaleCheck({...target,small},scenarios);renderForecastDecisionChartV2(root,scenarios.progress.rows.length?scenarios.progress.rows:knownActualRows,'progress');renderForecastDecisionChartV2(root,scenarios.parameter.rows.length?scenarios.parameter.rows:knownActualRows,'parameter');renderForecastWeeklyV2(root,scenarios.progress.rows.length?scenarios.progress.rows:knownActualRows,'progress');renderForecastWeeklyV2(root,scenarios.parameter.rows.length?scenarios.parameter.rows:knownActualRows,'parameter');renderForecastReferenceChartV2(root,data,history);root._syncChartScrollHints?.();if(root.querySelector('[data-forecast-pane="score"].active'))renderScoreDashboard(target);
     };

@@ -561,15 +561,22 @@
     return item.total_complete!==false&&Number(item.total)>0;
   }
 
+  // Automatic candidates only. Manual selections remain available.
+  function hourlyDistance(item, start) {
+    const source=smallHourlyStart(item);
+    return start>=0 && source>=0 ? Math.abs(source-start) : Infinity;
+  }
+
   function smallHourlyCurve(item = {}, targetStart = smallHourlyStart(item)) {
     const start = smallHourlyStart(item), source = item.small_hourly_curve || [];
     if (start < 0 || targetStart < 0 || targetStart > 23) return [];
     const end = Math.min(23, start + 23 - targetStart), terminal = source[end];
-    if (!(terminal > 0)) return [];
+    const prior = start > 0 ? (source[start-1] ?? 0) : 0;
+    if (!(terminal > prior)) return [];
     return Array.from({length:24}, (_, hour) => {
       if (hour < targetStart) return null;
       const value = source[Math.min(start + hour - targetStart, 23)];
-      return Number.isFinite(value) ? Math.min(Math.max(value / terminal, 0), 1) : null;
+      return Number.isFinite(value) ? Math.min(Math.max((value-prior) / (terminal-prior), 0), 1) : null;
     });
   }
 
@@ -583,7 +590,7 @@
     if (start >= 0 && refStart >= 0) parts.push({key:'release_hour',value:Math.max(0,1-Math.abs(start-refStart)/12),weight:weights.release_hour,evidence:`${start}时 ↔ ${refStart}时`});
     const curve = smallHourlyCurve(item,start), last = hours.length ? Math.max(...hours.map(row=>row.hour)) : -1;
     const counts = Array(24).fill(0);hours.forEach(row=>counts[row.hour]+=row.orders);
-    const observed = counts.reduce((a,b)=>a+b,0), cut = curve[last];
+    const observed = counts.slice(Math.max(0,start)).reduce((a,b)=>a+b,0), cut = curve[last];
     if (start>=0 && last>start && observed>0 && cut>0 && curve.slice(start,last+1).every(Number.isFinite)) {
       let actual=0,previous=0,slopeGap=0,cumulativeGap=0;
       for(let hour=start;hour<=last;hour++) {
@@ -602,21 +609,29 @@
     return result;
   }
 
-  function smallHourlyForecast({hours=[],references=[],startHour}={}) {
+  function smallHourlyForecast({hours=[],references=[],startHour,cumulativeWeight=.5}={}) {
     const invalid=hours.some(row=>!Number.isInteger(row.hour)||row.hour<0||row.hour>23||!Number.isFinite(row.orders)||row.orders<0);
     if(invalid)return {error:'D1分时存在无效小时或数量',total:null};
     const counts=Array(24).fill(0);hours.forEach(row=>counts[row.hour]+=row.orders);
     const observed=counts.reduce((a,b)=>a+b,0),first=counts.findIndex(value=>value>0),start=Number.isInteger(startHour)&&startHour>=0&&startHour<24?startHour:first,last=hours.length?Math.max(...hours.map(row=>row.hour)):-1;
     if(start<0||observed<=0)return {error:'D1尚无正数订单，等待有效分时数据',total:null,observed};
     if(last<start)return {error:'已采集末小时早于维护的发布时段，暂不能估算D1剩余小时',total:null,observed};
-    const refs=references.map(row=>({...row,curve:smallHourlyCurve(row.item,start)})).filter(row=>row.weight>0&&row.curve[last]>0&&row.curve.slice(start).every(Number.isFinite));
+    const refs=references.map(row=>({...row,curve:smallHourlyCurve(row.item,start)}))
+      .filter(row=>row.weight>0&&row.curve[last]>0&&row.curve.slice(start).every(Number.isFinite));
     if(!refs.length)return {error:'所选参考车型缺少有效D1分时曲线',total:null};
+    // A late-opening reference running out of hours cannot prove an early close.
+    if(last<23 && refs.every(r=>smallHourlyStart(r.item)+last-start>=23))
+      return {error:'参考车型分时已到当日末小时，缺少可比的剩余时段',total:null,observed};
     const weight=refs.reduce((sum,row)=>sum+row.weight,0),curve=Array.from({length:24},(_,hour)=>hour<start?null:refs.reduce((sum,row)=>sum+row.curve[hour]*row.weight,0)/weight);
     const cut=curve[last],recentStart=Math.max(start,last-2),prior=recentStart>start?curve[recentStart-1]:0;
     const recent=counts.slice(recentStart,last+1).reduce((a,b)=>a+b,0),recentShare=cut-prior;
-    // Fit scale from both accumulated demand and the latest three observed
-    // hourly increments. Historical D1 absolute volume never enters this fit.
-    const cumulativeScale=observed/cut,scale=recentShare>0?(cumulativeScale+recent/recentShare)/2:cumulativeScale;
+    // Release-period demand excludes earlier orders, which remain in observed.
+    // With less than one expected order the recent-rate fit is unstable.
+    const cumulativeScale=counts.slice(start).reduce((a,b)=>a+b,0)/cut;
+    const expected=recentShare*cumulativeScale;
+    const support=Math.min(1,Math.max(0,(expected-1)/Math.max(1,last-recentStart)));
+    const recentWeight=(1-cumulativeWeight)*support;
+    const scale=recentWeight>0?cumulativeScale*(1-recentWeight)+recent/recentShare*recentWeight:cumulativeScale;
     const remaining=Math.max(0,Math.round(scale*(1-cut))),future=distributeInteger(remaining,curve.slice(last+1).map((value,i)=>Math.max(value-curve[last+i],0)));
     const total=observed+remaining,actual=Array(24).fill(null),forecast=Array(24).fill(null),predictedHours=Array(24).fill(null);let running=counts.slice(0,start).reduce((sum,value)=>sum+value,0);
     for(let hour=start;hour<=last;hour++){running+=counts[hour];actual[hour]=running/total;}
@@ -1330,6 +1345,7 @@
     releaseStartHour,
     releaseHourForTarget,
     smallHourlyStart,
+    hourlyDistance,
     smallReferenceAvailable,
     smallHourlyCurve,
     smallHourlyReferenceScore,

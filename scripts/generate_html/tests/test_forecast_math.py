@@ -145,6 +145,19 @@ class ForecastMathTests(unittest.TestCase):
         self.assertEqual(empty['endDate'], '')
         self.assertEqual(empty['steadyStartDate'], '')
 
+    def test_hourly_reference_priority_and_tiny_recent_share(self):
+        result = self.run_node('''(() => {
+          const item={small_start_hour:0,small_hourly_curve:Array.from({length:24},(_,i)=>
+            i<4?.2+.00001*i:.20003+.79997*(i-3)/20)};
+          const hours=[100,1,1,1].map((orders,hour)=>({hour,orders}));
+          const fit=m.smallHourlyForecast({hours,startHour:0,references:[{item,weight:1}]});
+          const late={small_start_hour:19,small_hourly_curve:Array.from({length:24},(_,i)=>i<19?0:(i-18)/5)};
+          const exhausted=m.smallHourlyForecast({hours:[{hour:13,orders:100}],startHour:9,references:[{item:late,weight:1}]});
+          return [fit.total,fit.observed,exhausted.total,
+            [9,8,11].map(h=>m.hourlyDistance({release_start_hour:h},9))];
+        })()''')
+        self.assertEqual(result, [515, 103, None, [0, 1, 2]])
+
     def test_later_publication_time_never_discards_real_observations(self):
         result = self.run_node("m.smallHourlyForecast({hours:[{hour:18,orders:40},{hour:19,orders:40},{hour:20,orders:0}],startHour:20,references:[{item:{small_start_hour:18,small_hourly_curve:[...Array(18).fill(null),.2,.4,.6,.8,.9,1]},weight:100}]})")
         self.assertEqual(result['observed'], 80)

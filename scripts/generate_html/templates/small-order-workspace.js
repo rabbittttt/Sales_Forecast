@@ -52,7 +52,9 @@
       return history.filter(item=>!sameModel(item.generation||item.model,target.name)&&window.ForecastMath.smallReferenceAvailable(item,task)&&(task!=='daily'||matchesBlind(item)))
         .map(item=>({item,...(hourly?scoreHourly(item,current):scoreResult(item,target,current))}))
         .filter(row=>row.parts.length)
-        .sort((a,b)=>(hourly?0:Number(b.eligible)-Number(a.eligible))||b.score-a.score);
+        .sort((a,b)=>(hourly
+          ? window.ForecastMath.hourlyDistance(a.item,current.startHour)-window.ForecastMath.hourlyDistance(b.item,current.startHour)
+          : Number(b.eligible)-Number(a.eligible))||b.score-a.score);
     };
     const selects=[...workspace.querySelectorAll('[data-small-ref]')],weights=[...workspace.querySelectorAll('[data-small-weight]')];
     const groups={progress:{selects,weights},daily:{selects:[...workspace.querySelectorAll('[data-small-daily-ref]')],weights:[...workspace.querySelectorAll('[data-small-daily-weight]')]},hourly:{selects:[...workspace.querySelectorAll('[data-small-hourly-ref]')],weights:[...workspace.querySelectorAll('[data-small-hourly-weight]')]}};

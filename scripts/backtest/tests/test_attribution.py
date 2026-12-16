@@ -66,7 +66,7 @@ class AttributionTests(unittest.TestCase):
         self.assertIsNone(annotate(missing)[0]['unexplained'])
 
     def test_method_version_batch_time_and_source_must_match(self):
-        for field in ['activity', 'method', 'batch', 'parameterVersion', 'source', 'cutoff', 'label']:
+        for field in ['activity', 'method', 'batch', 'parameterVersion', 'params', 'source', 'cutoff', 'label']:
             with self.subTest(field=field):
                 rows = launch()
                 for row in rows[1:]:
@@ -74,6 +74,28 @@ class AttributionTests(unittest.TestCase):
                 gross = annotate(rows)[0]
                 self.assertEqual(gross['steps'], [])
                 self.assertEqual(gross['unexplained'], 2000)
+
+    def test_intraday_estimates_use_formula_inputs_and_keep_observations(self):
+        rows = launch()
+        for row in rows:
+            row.update(intradayEstimate=True, anchorParts=row['observedParts'],
+                       observedParts=dict(small_to_big=0, direct=0))
+        gross = annotate(rows)[0]
+        self.assertEqual([s['contribution'] for s in gross['steps']], [1500, 400])
+        self.assertTrue(all('盘中估算' in s['name'] for s in gross['steps']))
+        self.assertEqual(gross['observedParts']['direct'], 0)
+
+    def test_overlapping_reservations_need_an_independently_verified_terminal(self):
+        rows = launch('参数法', predicted=(4800, 2400, 2400))
+        for row in rows:
+            row.update(smallEstimated=True, smallTotal=4000, observedParts=dict(small_to_big=0, direct=0))
+        self.assertEqual(annotate(rows)[0]['steps'], [])
+        for row in rows:
+            row['settledSmallTotal'] = 12000
+        gross = annotate(rows)[0]
+        self.assertEqual([s['after'] for s in gross['steps']], [14400, 12000, 10000])
+        self.assertEqual(gross['unexplained'], 0)
+        self.assertEqual(gross['smallTotal'], 4000)
 
     def test_similar_uses_only_prior_settled_distinct_activities_and_prefers_archive(self):
         base = launch()[0]
@@ -91,6 +113,7 @@ class AttributionTests(unittest.TestCase):
             previous('另一日', 12000, label='D2 收盘'),
             previous('另一方法', 12000, method='参数法'),
             previous('待结算', 12000, pending=True),
+            previous('异常', 12000, mismatch=True),
         ]
         annotate(rows)
         self.assertEqual(base['similar'], ['留档', '低', '正常'])
