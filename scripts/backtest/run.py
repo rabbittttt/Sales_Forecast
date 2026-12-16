@@ -215,6 +215,9 @@ def main():
     with tempfile.TemporaryDirectory(dir=batches) as temporary:
         stage = Path(temporary)
         publish(stage, rows, edition.as_of.isoformat(), signature, args.days)
+        # Report preparation also builds the comparison inputs and can span a settings change.
+        if params != study.version():
+            raise RuntimeError('报告生成期间算法或参数版本已变化，请重新运行')
         name = datetime.now().strftime('%Y%m%d-%H%M%S') + '-' + uuid4().hex[:8]
         stage.rename(batches / name)
     # Publish the index only after all of its immutable CSVs are available.

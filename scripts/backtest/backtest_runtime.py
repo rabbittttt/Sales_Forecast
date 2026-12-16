@@ -7,8 +7,11 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 PRIVATE_ROOT = ROOT
+# The standalone report renderer also reads official scoring settings.
+GENERATOR = str(ROOT / 'scripts' / 'generate_html')
+if GENERATOR not in sys.path:
+    sys.path.insert(0, GENERATOR)
 if (ROOT.parent / 'app-release.json').is_file():
-    sys.path.insert(0, str(ROOT / 'scripts' / 'generate_html'))
     from core.data_paths import project_output_directory
     PRIVATE_ROOT = project_output_directory(ROOT)
 
