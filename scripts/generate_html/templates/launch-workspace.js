@@ -70,18 +70,58 @@
     const averageCloseness=pairs=>{const values=pairs.map(([a,b,floor])=>closeness(a,b,floor)).filter(Number.isFinite);return values.length?values.reduce((sum,value)=>sum+value,0)/values.length:NaN};
     const normalizedCumulative=values=>{const known=values.map(observed);if(!known.every(Number.isFinite))return [];let running=0;const cumulative=known.map(value=>(running+=value)),terminal=cumulative.at(-1)||0;return terminal>0?cumulative.map(value=>value/terminal):[]};
     const curveShapeCloseness=(currentDaily,referenceDaily)=>{const count=Math.min(currentDaily.length,referenceDaily.length);if(count<3)return NaN;const current=normalizedCumulative(currentDaily.slice(0,count)),reference=normalizedCumulative(referenceDaily.slice(0,count));if(!current.length||!reference.length)return NaN;const values=current.slice(0,-1).map((value,index)=>closeness(value,reference[index],.05)).filter(Number.isFinite);return values.length?values.reduce((sum,value)=>sum+value,0)/values.length:NaN};
-    const scoreSpecs={hourly:[['发布时间','release_hour',.2],['小时新增归一化形状','hour_slope',.5],['观测窗口累计占比','hour_progress',.3]],small_progress:[['产品档位','tier',.1],['能源类型','energy',.06],['首销天数','days',.1],['总小订量级','size',.08],['D1可观测小转大结构','earlySmall',.16],['D2可观测小转大斜率','smallSlope',.12],['D1～当前Dn归一化斜率','dnSmallShape',.25],['历史累计曲线可用性','curve',.13]],direct_progress:[['产品档位','tier',.07],['发布类型','node',.07],['发布星期','weekday',.05],['发布时段','period',.05],['首销天数','days',.09],['D1可观测直接大结构','earlyDirect',.16],['D2可观测直接大斜率','directSlope',.14],['D1～当前Dn归一化斜率','dnDirectShape',.24],['历史累计曲线可用性','curve',.13]],conversion:[['产品档位','tier',.15],['能源类型','energy',.1],['首销天数','days',.1],['总小订量级','size',.13],['D1可观测小转大结构','earlySmall',.14],['D2可观测小转大斜率','smallSlope',.1],['D1～当前Dn归一化斜率','dnSmallShape',.18],['早期退订质量','earlyCancel',.06],['最终转化率可用','final',.04]],direct_share:[['产品档位','tier',.1],['发布类型','node',.08],['发布时段','period',.06],['首销天数','days',.08],['总小订量级','size',.16],['D1订单来源结构','earlyDirect',.17],['D2订单来源斜率','directSlope',.15],['D1～当前Dn归一化斜率','dnDirectShape',.2]],lock:[['产品档位','tier',.2],['能源类型','energy',.08],['首销天数','days',.12],['总小订量级','size',.12],['早期退订质量','earlyCancel',.18],['锁单留存数据','lock',.3]],daily:[['产品档位','tier',.1],['首销天数','days',.35],['假期与调休结构','holiday',.2],['发布星期','weekday',.1],['到天曲线完整性','curve',.25]],daily_slope:[['产品档位','tier',.15],['首销天数','days',.2],['假期与调休结构','holiday',.15],['真实日环比相似度','dailySlopeMatch',.4],['斜率曲线可用性','curve',.1]],scale:[['产品档位','tier',.4],['能源类型','energy',.1],['首销天数','days',.2],['总小订量级','size',.3]]};
+    // 直接使用最终权重，车系与年款、价格合计占其余 18%。
+    const scoreSpecs={
+      hourly:[
+        ['发布时间','release_hour',.16],['小时新增归一化形状','hour_slope',.41],['观测窗口累计占比','hour_progress',.25],
+      ],
+      small_progress:[
+        ['产品档位','tier',.04],['能源类型','energy',.024],['首销天数','days',.04],
+        ['总小订量级','size',.032],['D1可观测小转大结构','earlySmall',.074],['D2可观测小转大斜率','smallSlope',.058],
+        ['D1～当前Dn归一化斜率','dnSmallShape',.10],['历史累计曲线可用性','curve',.052],['小转大近期日环比','recentDailySlope',.40],
+      ],
+      direct_progress:[
+        ['产品档位','tier',.028],['发布类型','node',.028],['发布星期','weekday',.02],
+        ['发布时段','period',.02],['首销天数','days',.036],['D1可观测直接大结构','earlyDirect',.074],
+        ['D2可观测直接大斜率','directSlope',.066],['D1～当前Dn归一化斜率','dnDirectShape',.096],['历史累计曲线可用性','curve',.052],
+        ['直接大定近期日环比','recentDailySlope',.40],
+      ],
+      conversion:[
+        ['产品档位','tier',.06],['能源类型','energy',.04],['首销天数','days',.04],
+        ['总小订量级','size',.052],['D1可观测小转大结构','earlySmall',.066],['D2可观测小转大斜率','smallSlope',.05],
+        ['D1～当前Dn归一化斜率','dnSmallShape',.072],['早期退订质量','earlyCancel',.024],['最终转化率可用','final',.016],
+        ['小转大近期日环比','recentDailySlope',.40],
+      ],
+      direct_share:[
+        ['产品档位','tier',.04],['发布类型','node',.032],['发布时段','period',.024],
+        ['首销天数','days',.032],['总小订量级','size',.064],['D1订单来源结构','earlyDirect',.078],
+        ['D2订单来源斜率','directSlope',.07],['D1～当前Dn归一化斜率','dnDirectShape',.08],['直接大定近期日环比','recentDailySlope',.40],
+      ],
+      lock:[
+        ['产品档位','tier',.08],['能源类型','energy',.032],['首销天数','days',.048],
+        ['总小订量级','size',.048],['早期退订质量','earlyCancel',.082],['锁单留存数据','lock',.12],
+        ['总大定近期日环比','recentDailySlope',.41],
+      ],
+      daily:[
+        ['产品档位','tier',.04],['首销天数','days',.14],['假期与调休结构','holiday',.08],
+        ['发布星期','weekday',.04],['到天曲线完整性','curve',.10],['总大定近期日环比','recentDailySlope',.42],
+      ],
+      daily_slope:[
+        ['产品档位','tier',.12],['首销天数','days',.16],['假期与调休结构','holiday',.12],
+        ['真实日环比相似度','dailySlopeMatch',.34],['斜率曲线可用性','curve',.08],
+      ],
+      scale:[
+        ['产品档位','tier',.32],['能源类型','energy',.08],['首销天数','days',.16],
+        ['总小订量级','size',.26],
+      ],
+    };
     const slopeTasks={
       small_progress:['小转大','small_to_big','daily_small'], conversion:['小转大','small_to_big','daily_small'],
       direct_progress:['直接大定','direct','daily_direct'], direct_share:['直接大定','direct','daily_direct'],
       lock:['总大定','gross','daily_orders'], daily:['总大定','gross','daily_orders'],
     };
     const vehicleRules=window.ForecastMath.vehicleScoreRules;
-    for(const [task,specs] of Object.entries(scoreSpecs)){
-      const slope=slopeTasks[task];
-      const remaining=slope ? .4 : .8;
-      for(const spec of specs)spec[2]=Number((spec[2]*remaining).toFixed(4));
-      if(slope)specs.push([slope[0]+'近期日环比','recentDailySlope',.4]);
+    for(const specs of Object.values(scoreSpecs)){
       for(const {key,label,weight} of vehicleRules)specs.push([label,key,weight]);
     }
     const calendarByTarget=new WeakMap();

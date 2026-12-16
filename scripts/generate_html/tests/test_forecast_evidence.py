@@ -85,7 +85,7 @@ console.log(JSON.stringify(calculate({ForecastMath:m},payload)));
                 parts = self.score(item, current, task)
                 slope = parts['recentDailySlope']
                 self.assertAlmostEqual(slope['value'], 1)
-                self.assertAlmostEqual(slope['weight'], .4)
+                self.assertAlmostEqual(slope['weight'], {'lock': .41, 'daily': .42}.get(task, .40))
                 self.assertIn('D7', slope['current'])
                 # Flatten only this reference stream after calendar adjustment.
                 flat = {**item, field: [100 * factor for factor in reference_factors]}

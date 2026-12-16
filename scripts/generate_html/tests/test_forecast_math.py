@@ -514,6 +514,37 @@ class ForecastMathTests(unittest.TestCase):
         self.assertEqual([r['parts'][0]['value'] for r in result], [1, 1, 0, 0, .65, 0])
         self.assertEqual([p['value'] for r in result for p in r['parts'] if p['key'] == 'price'], [.9, .8])
 
+    def test_default_reference_weights_allocate_ten_percent_to_series(self):
+        script = read_template(ROOT / "templates/dashboard.js")
+        start = script.index("    const scoreSpecs=")
+        end = script.index("    const calendarByTarget=", start)
+        weights = self.run_node("(()=>{const window={ForecastMath:m};" + script[start:end] + """
+            const groups = Object.fromEntries(Object.entries(scoreSpecs).map(([task, specs]) =>
+                [task, Object.fromEntries(specs.map(([,key,w]) => [key,w]))]));
+            return {...groups, small:m.smallScoreWeights, small_hourly:m.smallHourlyScoreWeights,
+                    steady:m.steadyScoreWeights};
+        })()""")
+        expected = {
+            'small': dict(d1=.18, size=.14, slope=.40),
+            'hourly': dict(hour_slope=.41, hour_progress=.25, release_hour=.16),
+            'small_progress': dict(earlySmall=.074, smallSlope=.058),
+            'direct_progress': dict(earlyDirect=.074, directSlope=.066),
+            'conversion': dict(earlySmall=.066, smallSlope=.05),
+            'direct_share': dict(earlyDirect=.078, directSlope=.07),
+            'lock': dict(earlyCancel=.082, recentDailySlope=.41),
+            'daily': dict(recentDailySlope=.42),
+            'daily_slope': dict(dailySlopeMatch=.34),
+            'scale': dict(size=.26),
+            'steady': dict(launch_shape=.49, steady_shape=.21),
+        }
+        expected['small_hourly'] = expected['hourly']
+        self.assertEqual(weights.keys(), expected.keys())
+        for task, changes in expected.items():
+            with self.subTest(task=task):
+                self.assertAlmostEqual(sum(weights[task].values()), 1)
+                for key, value in dict(series=.10, price=.08, **changes).items():
+                    self.assertAlmostEqual(weights[task][key], value, key)
+
     def test_reference_similarity_changes_rank_with_other_evidence_equal(self):
         results = self.run_node("""(() => {
             const common = {tier:'大型SUV', energy:'增程', node:'改款', days:21,
@@ -530,7 +561,7 @@ class ForecastMathTests(unittest.TestCase):
             self.assertGreater(same['score'], near['score'])
             self.assertGreater(near['score'], far['score'])
             parts = {p['key']: p['weight'] for p in same['parts']}
-            self.assertAlmostEqual(parts['series'], .12)
+            self.assertAlmostEqual(parts['series'], .10)
             self.assertAlmostEqual(parts['price'], .08)
         self.assertIn('steady_shape', parts)
 
@@ -545,11 +576,11 @@ class ForecastMathTests(unittest.TestCase):
         self.assertEqual(baseline, future, 'Historical D3 and final total cannot affect a D2 score')
         parts = {part['key']: part for part in different_d1['parts']}
         self.assertEqual({key: part['weight'] for key, part in parts.items()},
-                         {'d1': .17, 'size': .13, 'tier': .04, 'node': .025, 'energy': .015, 'days': .02})
+                         {'d1': .18, 'size': .14, 'tier': .04, 'node': .025, 'energy': .015, 'days': .02})
         self.assertEqual(parts['d1']['value'], .5)
         self.assertEqual(parts['size']['value'], 1)
         self.assertAlmostEqual(baseline['score'], 1)
-        self.assertAlmostEqual(different_d1['score'], (.17*.5 + .23)/.40)
+        self.assertAlmostEqual(different_d1['score'], (.18*.5 + .24)/.42)
         first_keys = {part['key'] for part in first_day['parts']}
         self.assertIn('d1', first_keys)
         self.assertNotIn('size', first_keys, 'Do not count the first day twice')
