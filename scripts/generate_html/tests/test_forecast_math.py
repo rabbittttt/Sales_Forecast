@@ -527,10 +527,10 @@ class ForecastMathTests(unittest.TestCase):
         expected = {
             'small': dict(d1=.18, size=.14, slope=.40),
             'hourly': dict(hour_slope=.41, hour_progress=.25, release_hour=.16),
-            'small_progress': dict(earlySmall=.074, smallSlope=.058),
-            'direct_progress': dict(earlyDirect=.074, directSlope=.066),
-            'conversion': dict(earlySmall=.066, smallSlope=.05),
-            'direct_share': dict(earlyDirect=.078, directSlope=.07),
+            'small_progress': dict(earlySmall=.14, smallSlope=.12, dnSmallShape=.10, recentDailySlope=.30),
+            'direct_progress': dict(earlyDirect=.14, directSlope=.12, dnDirectShape=.10, recentDailySlope=.30),
+            'conversion': dict(earlySmall=.14, smallSlope=.12, dnSmallShape=.10, recentDailySlope=.30),
+            'direct_share': dict(earlyDirect=.14, directSlope=.12, dnDirectShape=.10, recentDailySlope=.30),
             'lock': dict(earlyCancel=.082, recentDailySlope=.41),
             'daily': dict(recentDailySlope=.42),
             'daily_slope': dict(dailySlopeMatch=.34),
@@ -544,6 +544,31 @@ class ForecastMathTests(unittest.TestCase):
                 self.assertAlmostEqual(sum(weights[task].values()), 1)
                 for key, value in dict(series=.10, price=.08, **changes).items():
                     self.assertAlmostEqual(weights[task][key], value, key)
+
+    def test_vehicle_contributions_are_capped_with_missing_observations(self):
+        cases = self.run_node("""(() => {
+            const target={name:'问界 M7 2027款',tier:'SUV',energy:'增程',price_yuan:300000};
+            const item={model:'问界 M7 2024款',tier:'SUV',energy:'增程',price_yuan:300000,
+                small_start_hour:18,daily_orders:[100],direct_curve:[10,5,1]};
+            return [
+                m.smallReferenceScore(item,target,{completedOrders:[100]}),
+                m.smallHourlyReferenceScore(item,{startHour:18,target,hours:[{hour:18,orders:100}]}),
+                m.steadyReferenceScore(item,target,{direct_curve:[10,5,1]}),
+                m.scoredEvidence([{key:'series',value:1,weight:.10},{key:'d1',value:NaN,weight:.40}]),
+                m.scoredEvidence([{key:'series',value:1,weight:.25},{key:'d1',value:0,weight:.75}]),
+                m.scoredEvidence([{key:'series',value:1,weight:0},{key:'d1',value:1,weight:0}]),
+            ];
+        })()""")
+        for case in cases[:3]:
+            parts = {p['key']: p for p in case['parts']}
+            self.assertAlmostEqual(parts['series']['contribution'], 10)
+            self.assertAlmostEqual(parts['price']['contribution'], 8)
+            self.assertAlmostEqual(sum(p['appliedWeight'] for p in case['parts']), 1)
+            self.assertAlmostEqual(sum(p['contribution'] for p in case['parts']), 100 * case['score'])
+        self.assertAlmostEqual(cases[3]['score'], .10)
+        self.assertAlmostEqual(cases[4]['score'], .25)
+        self.assertEqual(cases[5]['score'], 0)
+        self.assertFalse(cases[5]['eligible'])
 
     def test_reference_similarity_changes_rank_with_other_evidence_equal(self):
         results = self.run_node("""(() => {

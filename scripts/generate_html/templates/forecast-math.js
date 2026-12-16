@@ -251,18 +251,28 @@
     return Math.min(left, right) / Math.max(left, right);
   }
 
-  function scoredEvidence(parts, minimumEvidence) {
-    const usable = parts.filter(part => Number.isFinite(part.value));
-    const score = usable.length
-      ? usable.reduce((sum, part) => sum + part.value, 0) / usable.length
-      : 0;
+  // Coverage uses the original weights. Missing observations must never
+  // multiply a vehicle attribute's contribution, even early in a campaign.
+  function scoredEvidence(parts, minimumEvidence = 1) {
+    const usable = parts.filter(p => Number.isFinite(p.value) && p.weight > 0);
+    const attribute = p => p.key === 'series' || p.key === 'price';
+    let fixed = 0, other = 0;
+    for (const part of usable) {
+      if (attribute(part)) fixed += part.weight;
+      else other += part.weight;
+    }
+    const factor = other > 0 ? Math.max(0, 1 - fixed) / other : 0;
+    let score = 0;
+    const scored = usable.map(part => {
+      const appliedWeight = attribute(part) ? part.weight : part.weight * factor;
+      const points = part.value * appliedWeight;
+      score += points;
+      return {...part, appliedWeight, contribution:points * 100};
+    });
     const required = Math.max(Math.round(Number(minimumEvidence) || 0), 1);
     return {
-      parts: usable,
-      score,
-      evidenceCount: usable.length,
-      minimumEvidence: required,
-      eligible: usable.length >= required,
+      parts:scored, score, effectiveWeight:fixed + other,
+      evidenceCount:scored.length, minimumEvidence:required, eligible:scored.length >= required,
     };
   }
 
@@ -294,8 +304,8 @@
   }
 
   const vehicleScoreRules = Object.freeze([
-    {key:'series', label:'车系与年款', weight:.10, rule:'同车系不同年款 100%，同车系其他版本 65%，不同车系 0%。'},
-    {key:'price', label:'价格相似度', weight:.08, rule:'两车起售价取低价除以高价。', missing:'任一方缺价时不计分。'},
+    {key:'series', label:'车系与年款', weight:.10, rule:'按配置权重封顶。同车系不同年款 100%，同车系其他版本 65%，不同车系 0%。'},
+    {key:'price', label:'价格相似度', weight:.08, rule:'按配置权重封顶。两车起售价取低价除以高价。', missing:'任一方缺价时不计分。'},
   ]);
 
   function addVehicleEvidence(parts, target, item, weights) {
@@ -519,9 +529,7 @@
       add(key,score,`${period} ${left}单 ↔ ${period} ${Math.round(right)}单${aligned}`);
     }
     const result=scoredEvidence(parts,minimumEvidence);
-    const weight=result.parts.reduce((sum,part)=>sum+part.weight,0);
-    result.score=weight?result.parts.reduce((sum,part)=>sum+part.value*part.weight,0)/weight:0;
-    result.eligible=result.eligible && weight>0 && quantities.every(([key])=>weights[key]===0 || result.parts.some(part=>part.key===key));
+    result.eligible=result.eligible && quantities.every(([key])=>weights[key]===0 || result.parts.some(part=>part.key===key));
     return result;
   }
 
@@ -604,10 +612,7 @@
     }
     // A vehicle match alone cannot replace missing hourly observations.
     if (parts.length && current.target) addVehicleEvidence(parts, current.target, item, weights);
-    const result=scoredEvidence(parts,minimumEvidence),weight=parts.reduce((sum,part)=>sum+part.weight,0);
-    result.score=weight?parts.reduce((sum,part)=>sum+part.value*part.weight,0)/weight:0;
-    result.eligible=result.eligible && weight>0;
-    return result;
+    return scoredEvidence(parts,minimumEvidence);
   }
 
   function smallHourlyForecast({hours=[],references=[],startHour,cumulativeWeight=.5}={}) {
@@ -881,10 +886,7 @@
     add('launch_shape',normalizedShapeSimilarity(current.direct_curve||[],reference),'全首销已观测段直接大定归一化形状；不比较绝对量');
     const aligned=alignedReleaseCurves(current.release_weeks||[],item.release_weeks||[]);
     add('steady_shape',normalizedShapeSimilarity(aligned.current,aligned.reference),'发布后同龄完整周的日历还原趋势；缺失周不补0');
-    const result=scoredEvidence(parts.filter(part=>weights[part.key]>0),minimumEvidence);
-    result.parts=result.parts.map(part=>({...part,weight:weights[part.key]}));
-    const total=result.parts.reduce((sum,part)=>sum+part.weight,0);
-    result.score=total?result.parts.reduce((sum,part)=>sum+part.value*part.weight,0)/total:0;
+    const result=scoredEvidence(parts.map(part=>({...part,weight:weights[part.key]})),minimumEvidence);
     result.eligible=result.eligible&&result.parts.some(part=>part.key==='launch_shape'||part.key==='steady_shape');
     return result;
   }
@@ -1337,6 +1339,7 @@
     isKnownAttribute,
     vehicleMatch,
     vehicleScoreRules,
+    scoredEvidence,
     closeness,
     adaptSmallDailyOrders,
     smallReferenceScore,

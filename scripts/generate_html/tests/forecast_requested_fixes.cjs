@@ -26,7 +26,7 @@ const reference={model:'历史参考',tier:target.tier,energy:target.energy,node
   launch_period:'下午',days:35,small:20000,conversion:.5,direct_share:.2,
   small_progress:[.6,1],direct_progress:[.5,1],d1_small:5400,d1_small_share:.8,d1_direct_share:.2};
 const historyList=[reference,{...reference,model:'终值缺失',direct_share:null},{...reference,model:'终值异常',direct_share:1}];
-let asOf='2026-11-09',d1;
+let asOf='2026-11-09',d1,d2;
 const {scoreSummary:score,scoredForTask,rankedForTask}=new Function(
   'window','sameModel','actualSignals','absoluteStage','calendarProfile','calendarSimilarity','fmt',
   'adaptationText','rebasedForecastCompletionCurve','historyList','todayIso',
@@ -36,7 +36,7 @@ const {scoreSummary:score,scoredForTask,rankedForTask}=new Function(
   section('    const observed=window.ForecastMath.observedQuantity','    const updateWeightSummary=')+
   section('    const minimumScoreCoverage=','    const renderScoreDashboard=')+
   ';return {scoreSummary,scoredForTask,rankedForTask};')(
-  {ForecastMath},(a,b)=>a===b,()=>({days:d1?[d1]:[],d1}),
+  {ForecastMath},(a,b)=>a===b,()=>({days:[d1,d2].filter(Boolean),d1,d2}),
   candidate=>ForecastMath.launchStage(candidate,asOf),()=>({}),()=>NaN,String,
   ()=>'',(item,task)=>item[task],historyList,()=>asOf);
 
@@ -44,8 +44,8 @@ for (const date of ['2026-11-09', '2026-11-12']) {
   asOf=date;
   const beforeShare=score(reference,'direct_share',target);
   // Pre-launch: exclude the unobserved slope, unavailable price and post-launch metrics.
-  assert.equal(Math.round(beforeShare.configuredWeight*100),52);
-  assert.equal(Math.round(beforeShare.effectiveWeight*100),48);
+  assert.equal(Math.round(beforeShare.configuredWeight*100),26);
+  assert.equal(Math.round(beforeShare.effectiveWeight*100),24);
   assert(!beforeShare.parts.some(part=>part.key==='price'));
   const pricedTarget={...target,price_yuan:400000};
   const near=score({...reference,model:'智界 RX 2026款',price_yuan:380000},'direct_share',pricedTarget);
@@ -54,7 +54,7 @@ for (const date of ['2026-11-09', '2026-11-12']) {
   assert(near.score>other.score && other.score>far.score);
   assert.equal(near.parts.find(part=>part.key==='price').value,.95);
   assert.equal(near.parts.find(part=>part.key==='series').value,1);
-  assert.equal(Math.round(near.configuredWeight*100),65);
+  assert.equal(Math.round(near.configuredWeight*100),34);
   assert(beforeShare.parts.some(part=>part.key==='size'&&part.label.includes('小订预测')));
   assert.deepEqual(rankedForTask('direct_share',target).map(row=>row.item.model),[reference.model]);
   for(const task of ['small_progress','direct_progress']){
@@ -70,7 +70,7 @@ assert(conversion.parts.some(part=>part.key==='size'&&part.label.includes('小�
 assert(rankedForTask('conversion',{...target,small:NaN,smallEstimated:false}).length>0);
 
 asOf='2026-11-13';
-assert.equal(Math.round(score(reference,'direct_share',target).configuredWeight*100),52);
+assert.equal(Math.round(score(reference,'direct_share',target).configuredWeight*100),26);
 assert(rankedForTask('direct_share',{...target,small:NaN}).length>0);
 assert(rankedForTask('small_progress',target).some(row=>row.item===reference));
 asOf='2026-11-14';
@@ -89,7 +89,31 @@ console.log('PASS: stage-aware launch ranking, predicted-small scoring, brand cl
 // Size affects ranking but absence during an unfinished small-order phase does not veto references.
 assert(score(reference,'direct_share',target).score>score({...reference,small:180000},'direct_share',target).score);
 const sizeWeight=score(reference,'direct_share',target).parts.find(p=>p.key==='size').weight;
-assert(Math.abs(sizeWeight - .16 * .4 / .6) < 1e-10); // D1 has no daily slope yet.
+assert.equal(sizeWeight,.06); // Configured weight stays unchanged when the recent slope is unavailable.
+
+// Same series, different year, no price. Missing D2 and Dn must not boost the series score.
+const prior={...reference,model:'智界 RX 2024款',launch_date:'2025-01-01',d2_small_share:.8,d2_direct_share:.2};
+const byKey=(result,key)=>result.parts.find(p=>p.key===key);
+const d1Only=score(prior,'small_progress',target);
+assert.equal(byKey(d1Only,'series').weight,.10);
+assert.equal(byKey(d1Only,'series').contribution,10);
+assert.equal(byKey(d1Only,'earlySmall').weight,.14);
+assert(Math.abs(byKey(d1Only,'earlySmall').appliedWeight-.42)<1e-10);
+assert(!byKey(d1Only,'smallSlope'));
+assert(!byKey(d1Only,'recentDailySlope'));
+assert(score({...prior,model:'其他 RX 2024款'},'small_progress',target).score >
+  score({...prior,d1_small:0,d1_small_share:0},'small_progress',target).score);
+d2={gross:100,small_to_big:80,direct:20};
+asOf='2026-11-15';
+for(const task of ['small_progress','direct_progress','conversion','direct_share']){
+  const result=score({...prior,price_yuan:300000},task,{...target,price_yuan:300000});
+  const direct=task.startsWith('direct');
+  assert.equal(byKey(result,'series').contribution,10);
+  assert.equal(byKey(result,'price').contribution,8);
+  assert.equal(byKey(result,direct?'earlyDirect':'earlySmall').weight,.14);
+  assert.equal(byKey(result,direct?'directSlope':'smallSlope').weight,.12);
+  assert(Math.abs(result.parts.reduce((sum,p)=>sum+p.contribution,0)-result.score*100)<1e-9);
+}
 assert(!score(reference,'direct_share',target).parts.some(p=>p.key==='final'));
 assert(!score(reference,'direct_share',{...target,tier:'未知',node:'—'}).parts.some(p=>['tier','node'].includes(p.key)));
 for(const rate of [0,.5,1,null,'',-1,1.2])assert(!ForecastMath.steadyReferenceScore({lock_rate:rate},{},{lock_rate:rate}).parts.some(p=>p.key==='lock'));

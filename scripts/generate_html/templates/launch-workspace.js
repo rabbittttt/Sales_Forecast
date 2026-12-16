@@ -76,26 +76,26 @@
         ['发布时间','release_hour',.16],['小时新增归一化形状','hour_slope',.41],['观测窗口累计占比','hour_progress',.25],
       ],
       small_progress:[
-        ['产品档位','tier',.04],['能源类型','energy',.024],['首销天数','days',.04],
-        ['总小订量级','size',.032],['D1可观测小转大结构','earlySmall',.074],['D2可观测小转大斜率','smallSlope',.058],
-        ['D1～当前Dn归一化斜率','dnSmallShape',.10],['历史累计曲线可用性','curve',.052],['小转大近期日环比','recentDailySlope',.40],
+        ['产品档位','tier',.04],['能源类型','energy',.02],['首销天数','days',.03],
+        ['总小订量级','size',.05],['D1可观测小转大结构','earlySmall',.14],['D2可观测小转大斜率','smallSlope',.12],
+        ['D1～当前Dn归一化斜率','dnSmallShape',.10],['历史累计曲线可用性','curve',.02],['小转大近期日环比','recentDailySlope',.30],
       ],
       direct_progress:[
-        ['产品档位','tier',.028],['发布类型','node',.028],['发布星期','weekday',.02],
-        ['发布时段','period',.02],['首销天数','days',.036],['D1可观测直接大结构','earlyDirect',.074],
-        ['D2可观测直接大斜率','directSlope',.066],['D1～当前Dn归一化斜率','dnDirectShape',.096],['历史累计曲线可用性','curve',.052],
-        ['直接大定近期日环比','recentDailySlope',.40],
+        ['产品档位','tier',.03],['发布类型','node',.03],['发布星期','weekday',.02],
+        ['发布时段','period',.02],['首销天数','days',.04],['D1可观测直接大结构','earlyDirect',.14],
+        ['D2可观测直接大斜率','directSlope',.12],['D1～当前Dn归一化斜率','dnDirectShape',.10],['历史累计曲线可用性','curve',.02],
+        ['直接大定近期日环比','recentDailySlope',.30],
       ],
       conversion:[
-        ['产品档位','tier',.06],['能源类型','energy',.04],['首销天数','days',.04],
-        ['总小订量级','size',.052],['D1可观测小转大结构','earlySmall',.066],['D2可观测小转大斜率','smallSlope',.05],
-        ['D1～当前Dn归一化斜率','dnSmallShape',.072],['早期退订质量','earlyCancel',.024],['最终转化率可用','final',.016],
-        ['小转大近期日环比','recentDailySlope',.40],
+        ['产品档位','tier',.04],['能源类型','energy',.02],['首销天数','days',.02],
+        ['总小订量级','size',.05],['D1可观测小转大结构','earlySmall',.14],['D2可观测小转大斜率','smallSlope',.12],
+        ['D1～当前Dn归一化斜率','dnSmallShape',.10],['早期退订质量','earlyCancel',.02],['最终转化率可用','final',.01],
+        ['小转大近期日环比','recentDailySlope',.30],
       ],
       direct_share:[
-        ['产品档位','tier',.04],['发布类型','node',.032],['发布时段','period',.024],
-        ['首销天数','days',.032],['总小订量级','size',.064],['D1订单来源结构','earlyDirect',.078],
-        ['D2订单来源斜率','directSlope',.07],['D1～当前Dn归一化斜率','dnDirectShape',.08],['直接大定近期日环比','recentDailySlope',.40],
+        ['产品档位','tier',.03],['发布类型','node',.02],['发布时段','period',.02],
+        ['首销天数','days',.03],['总小订量级','size',.06],['D1订单来源结构','earlyDirect',.14],
+        ['D2订单来源斜率','directSlope',.12],['D1～当前Dn归一化斜率','dnDirectShape',.10],['直接大定近期日环比','recentDailySlope',.30],
       ],
       lock:[
         ['产品档位','tier',.08],['能源类型','energy',.032],['首销天数','days',.048],
@@ -168,13 +168,12 @@
     const scoreSpecsForStage=(task,stage,target)=>{
       let specs=scoreSpecs[task]||[];
       if(slopeTasks[task]&&(stage==='before'||!launchSlopeEvidence(target,null,task))){
-        const available=specs.filter(([,key])=>key!=='recentDailySlope');
-        const total=available.reduce((sum,spec)=>sum+spec[2],0);
-        specs=available.map(([label,key,weight])=>[label,key,total?weight/total:0]);
+        specs=specs.filter(([,key])=>key!=='recentDailySlope');
       }
-      if(stage!=='before')return specs;
-      if(task==='small_progress'||task==='direct_progress')return [];
-      if(['conversion','direct_share','lock'].includes(task))return specs.filter(([,key])=>!['earlySmall','smallSlope','dnSmallShape','earlyCancel','earlyDirect','directSlope','dnDirectShape'].includes(key));
+      const progress=task==='small_progress'||task==='direct_progress';
+      if(stage==='before'&&progress)return [];
+      if((progress&&!actualSignals(target).d1)||(stage==='before'&&['conversion','direct_share','lock'].includes(task)))
+        return specs.filter(([,key])=>!['earlySmall','smallSlope','dnSmallShape','earlyCancel','earlyDirect','directSlope','dnDirectShape'].includes(key));
       return specs;
     };
     const scoreRuleText={
@@ -201,7 +200,7 @@
       lock:'留存大定率和大定到锁单率每可用一项计50%，两项均可用100%。',
     };
     const scoreRuleFor=(key,task)=>key==='curve'&&task==='daily_slope'?'至少有一个有效相邻日比值100%；否则35%。':key==='curve'&&task==='hourly'?'D1分时累计曲线存在且可用100%；缺失35%。':key==='curve'&&task==='daily'?'到天大定曲线存在且可用100%；缺失35%。':scoreRuleText[key]||'采用当前任务配置的标准化相似度规则。';
-    const scoreMissingRule=key=>({curve:'缺失仍按35%计分',lock:'按可用项数计0%/50%/100%'}[key]||'任一侧未维护或缺少可比较数据时不参与，并重新归一有效权重');
+    const scoreMissingRule=key=>({curve:'缺失仍按35%计分',lock:'按可用项数计0%/50%/100%'}[key]||'任一侧缺失时不计分');
     const scoreParts=(item,task,target,specs=scoreSpecs[task]||[])=>{
       if(!specs.length||!item||sameModel(item.model,target.name))return [];
       if(task==='hourly'){
@@ -290,13 +289,12 @@
         ? 'before' : absoluteStage(target).key;
       const specs=scoreSpecsForStage(task,stage,target);
       const rawParts=scoreParts(item,task,target,specs);
-      const effectiveWeight=rawParts.reduce((sum,part)=>sum+part.weight,0);
+      const {parts,score,effectiveWeight}=window.ForecastMath.scoredEvidence(rawParts);
       // A missing vehicle price must not disqualify a previously usable reference.
       const hasPrice=rawParts.some(part=>part.key==='price');
       const configuredWeight=specs.reduce((sum,[,key,weight])=>sum+(key==='price'&&!hasPrice?0:weight),0);
-      const score=effectiveWeight?rawParts.reduce((sum,part)=>sum+part.value*part.weight,0)/effectiveWeight:-1;
-      const parts=rawParts.map(part=>({...part,contribution:effectiveWeight?part.value*part.weight/effectiveWeight*100:0})).sort((a,b)=>b.contribution-a.contribution);
-      return {score,parts,effectiveWeight,configuredWeight,coverage:configuredWeight?effectiveWeight/configuredWeight:0,text:parts.slice(0,3).map(part=>`${part.label}：${part.evidence}（贡献${part.contribution.toFixed(1)}分）`).join('；')};
+      parts.sort((a,b)=>b.contribution-a.contribution);
+      return {score:effectiveWeight?score:-1,parts,effectiveWeight,configuredWeight,coverage:configuredWeight?effectiveWeight/configuredWeight:0,text:parts.slice(0,3).map(part=>`${part.label}：${part.evidence}（贡献${part.contribution.toFixed(1)}分）`).join('；')};
     };
     const updateWeightSummary=card=>{const values=[...card.querySelectorAll('[data-forecast-ref-weight]')].map(input=>Math.max(Number(input.value||0),0)),total=values.reduce((a,b)=>a+b,0),node=card.querySelector('[data-forecast-weight-total]');if(node){node.textContent=Math.abs(total-100)<.01?'合计100%':`合计${total.toFixed(0)}% · 自动归一`;node.classList.toggle('warn',Math.abs(total-100)>=.01)}};
     const updatePickerCount=card=>{const node=card.querySelector('[data-forecast-picker-count]');if(node)node.textContent=`${card.querySelectorAll('[data-forecast-chart-ref]:checked').length}项`};
@@ -355,7 +353,7 @@
         sections.push(`<section class="forecast-score-detail" data-launch-score-task="${esc(taskKey)}" tabindex="-1"><div class="forecast-score-section-head"><div><h4>${esc(task.label)}</h4>${purpose}</div><span>TOP ${scoreCandidateLimit}</span></div>${ranking}</section>`);
       }
       const ruleRows=[...rules.values()].map(({label,weights,rule,missing})=>`<tr><td><b>${esc(label)}</b></td><td>${weights.map(esc).join(' · ')}</td><td>${esc(rule)}</td><td>${esc(missing)}</td></tr>`).join('');
-      node.innerHTML=`<div class="forecast-score-page">${sections.join('')}<section class="forecast-score-methodology"><div class="forecast-score-formula"><h3>评分规则与缺失处理</h3><span>Σ（单项打分 × 配置权重）</span><i>÷</i><span>有效权重之和</span><strong>= 有效总分</strong></div><p data-score-explanation>当前阶段 · <b>${esc(stage)}</b>。自动推荐要求有效权重达到 45%，D1 分时按发布时间和已有小时曲线初选。结构、斜率和累计曲线只比较真实已发生部分；总小订量级可引用上一阶段小订预测，并明确标注。</p><div class="forecast-score-rule-box"><p class="forecast-score-similarity-formula">数值型相似度统一为：1 − |当前值 − 历史值| ÷ max（|当前值|，|历史值|，该指标最小阈值），结果限制在0–100%。</p><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>适用任务及配置权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div><p>候选车型有效总分 = Σ（单项相似度 × 配置权重）÷ Σ有效指标权重。某项不参与时，其权重从分母移除，不按0分处理；明确规定缺失分的曲线可用性指标除外。</p></div></section></div>`;
+      node.innerHTML=`<div class="forecast-score-page">${sections.join('')}<section class="forecast-score-methodology"><div class="forecast-score-formula"><h3>评分规则与缺失处理</h3><span>各项贡献分之和</span><strong>= 有效总分</strong></div><p data-score-explanation>当前阶段 · <b>${esc(stage)}</b>。车系、价格按配置权重封顶，其余有效项按比例分配剩余权重。自动推荐要求有效权重覆盖率达到 45%，D1 分时按发布时间和已有小时曲线初选。结构、斜率和累计曲线只比较真实已发生部分；总小订量级可引用上一阶段小订预测，并明确标注。</p><div class="forecast-score-rule-box"><p class="forecast-score-similarity-formula">数值型相似度统一为：1 − |当前值 − 历史值| ÷ max（|当前值|，|历史值|，该指标最小阈值），结果限制在0–100%。</p><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>适用任务及配置权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div><p>候选车型有效总分 = Σ（单项相似度 × 配置权重）÷ Σ有效指标权重。某项不参与时，其权重从分母移除，不按0分处理；明确规定缺失分的曲线可用性指标除外。</p></div></section></div>`;
     };
     root._renderLaunchScoreDashboard=()=>renderScoreDashboard(targetState());
     const refreshCardExplanation=(card,target)=>{

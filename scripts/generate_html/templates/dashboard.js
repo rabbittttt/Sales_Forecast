@@ -1255,7 +1255,7 @@
       const role = itemKey === selected[0] ? '主参考' : itemKey === selected[1] ? '辅助参考' : '';
       const effectiveWeight = row.parts.reduce((sum, part) => sum + (weighted ? part.weight : 1), 0);
       const parts = new Map(row.parts.map(part => {
-        const detail = {...part, contribution:part.value * (weighted ? part.weight : 1) / Math.max(effectiveWeight, .001) * 100};
+        const detail = {...part, contribution:part.contribution ?? part.value * (weighted ? part.weight : 1) / Math.max(effectiveWeight, .001) * 100};
         const pair = String(part.evidence || '').split(' ↔ ');
         if (pair.length === 2 && !detail.current && !detail.reference && !part.evidence.includes('；')) {
           [detail.current, detail.reference] = pair;
@@ -1272,8 +1272,8 @@
     const table = renderForecastRankingTable({title, metrics, candidates, empty, targetName});
     const scope = referenceScope ? `<small class="forecast-score-scope">${esc(referenceScope)}</small>` : '';
     const ranking = `<section class="forecast-score-detail"><div class="forecast-score-section-head"><div><h4>${esc(title)}</h4>${scope}</div><span>TOP ${scoreCandidateLimit} · ${esc(orderLabel)}</span></div>${table}</section>`;
-    const ruleRows = rules.map((rule, index) => `<tr><td><b>${esc(rule.label)}</b></td><td>${metrics[index].weight}</td><td>${esc(rule.rule)}</td><td>${esc(rule.missing || '任一侧缺失时不参与，并按剩余有效项重新平均')}</td></tr>`).join('');
-    const methodology = `<div class="forecast-score-formula">${methodologyHeading}${ruleLabel ? `<h4>${esc(ruleLabel)}</h4>` : ''}<span>${weighted ? '有效相似度 × 对应权重之和' : '有效单项相似度之和'}</span><i>÷</i><span>${weighted ? '有效权重之和' : '有效项数'}</span><strong>= 有效总分</strong></div><p data-score-explanation>${esc(description)} 自动推荐至少需 ${minimumEvidence} 项有效证据，证据不足的车型仍可人工选择。</p><div class="forecast-score-rule-box"><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div></div>`;
+    const ruleRows = rules.map((rule, index) => `<tr><td><b>${esc(rule.label)}</b></td><td>${metrics[index].weight}</td><td>${esc(rule.rule)}</td><td>${esc(rule.missing || '任一侧缺失时不计分')}</td></tr>`).join('');
+    const methodology = `<div class="forecast-score-formula">${methodologyHeading}${ruleLabel ? `<h4>${esc(ruleLabel)}</h4>` : ''}${weighted ? '<span>各项贡献分之和</span>' : '<span>有效单项相似度之和</span><i>÷</i><span>有效项数</span>'}<strong>= 有效总分</strong></div><p data-score-explanation>${esc(description)}${weighted ? ' 车系、价格按配置权重封顶，其余有效项按比例分配剩余权重。' : ''} 自动推荐至少需 ${minimumEvidence} 项有效证据，证据不足的车型仍可人工选择。</p><div class="forecast-score-rule-box"><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div></div>`;
     return {ranking, methodology};
   }
   const observedDailyPrefix=values=>{const gap=values.findIndex(value=>value===null||value===undefined||value===''||!Number.isFinite(Number(value))||Number(value)<0);return gap<0?values:values.slice(0,gap)};
@@ -1326,7 +1326,7 @@
         const scoreTier=part?(part.value>=.8?'high':part.value<.5?'low':'mid'):'';
         const observed=part?.reference||part?.evidence||'—';
         const sample=part?.current&&!commonCurrent?rankingValue(`${part.current} ↔ ${observed}`):commonReference?'':rankingValue(observed);
-        return `<td class="forecast-ranking-reference"${roleAttr}${commonReference?' aria-label="参考值见本行指标"':''}>${sample}</td><td class="forecast-ranking-values"${roleAttr}${scoreTier?` data-score-tier="${scoreTier}"`:''} data-score-field="score">${part?(part.value*100).toFixed(1):'—'}</td><td class="forecast-ranking-values"${roleAttr} data-score-field="contribution">${part?part.contribution.toFixed(1):'—'}</td>`;
+        return `<td class="forecast-ranking-reference"${roleAttr}${commonReference?' aria-label="参考值见本行指标"':''}>${sample}</td><td class="forecast-ranking-values"${roleAttr}${scoreTier?` data-score-tier="${scoreTier}"`:''} data-score-field="score">${part?(part.value*100).toFixed(1):'—'}</td><td class="forecast-ranking-values"${roleAttr} data-score-field="contribution"${Number.isFinite(part?.appliedWeight)?` title="实际计分权重 ${Math.round(part.appliedWeight*10000)/100}%"`:''}>${part?part.contribution.toFixed(1):'—'}</td>`;
       }).join('');
       return `<tr><th scope="row">${esc(label)}${currentLabel}${referenceLabel}</th><td class="forecast-ranking-weight">${esc(weight)}</td>${values}</tr>`;
     }).join('');
