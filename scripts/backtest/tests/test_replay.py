@@ -71,6 +71,21 @@ class ReplayTests(unittest.TestCase):
         cases = list(checkpoints(e, None, {'small'}, None))
         self.assertEqual([c['day'] for c in cases if c['label'].endswith('收盘')], [1,2])
 
+    def test_full_cycle_keeps_days_after_week_one_and_excludes_today_and_terminal(self):
+        start = date(2025, 12, 1)
+        e = object.__new__(Edition)
+        e.as_of = start + 50 * DAY
+        e.masters = {'A': {'小订开始': start, '小订结束': start + 44 * DAY, '有小订': True,
+                           '首销开始': start, '首销结束': start + 69 * DAY}}
+        e.hourly = {}
+        cases = list(checkpoints(e, None, {'small', 'launch'}, None, include_open=True))
+        small = [r for r in cases if r['stage'] == 'small' and r['label'].endswith('收盘')]
+        launch = [r for r in cases if r['stage'] == 'launch']
+        self.assertEqual([r['day'] for r in small], list(range(1, 45)))
+        self.assertEqual([r['day'] for r in launch], list(range(1, 51)))
+        self.assertEqual(small[-1]['cutoff'], '2026-01-13')
+        self.assertEqual(launch[-1]['asOf'], e.as_of.isoformat())
+
     def test_missing_zero_and_signed_bias(self):
         case = {'model': 'A'}
         def one(actual, estimate):

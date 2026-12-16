@@ -254,3 +254,45 @@ button[data-entry]+button[data-review] {margin-left:10px}
   .measure button {flex:1}
   .heat-wrap {max-height:clamp(315px,54dvh,520px)}
 }
+
+/* Activity dates refer to the entire stage. Weekly and end-relative columns can overlap. */
+.heat-tools .timeline {margin-left:0; margin-right:4px}
+.timeline button[aria-pressed=true] {background:var(--primary-soft); color:var(--primary-strong)}
+.heat-tools .range select {max-width:224px}
+.matrix {--axis-width:200px}
+.matrix .axis small {display:block; font-weight:400; font-size:11px}
+.matrix .axis,.matrix .method-axis {vertical-align:middle}
+.matrix thead th.closing {color:var(--primary-strong); background:var(--primary-soft)}
+.matrix .heat[data-day]::after {content:attr(data-day); display:block; font-size:11px; font-weight:400}
+.matrix button.heat[data-day] {padding:5px 0}
+.matrix:not(.stacked) .heat {min-height:40px}
+.matrix.compact thead th:not(.axis,.method-axis) {min-width:74px; padding-inline:4px}
+.matrix.compact .heat {font-size:12px}
+.matrix tbody:last-child tr:last-child .axis {border-bottom:0}
+.matrix.stacked .axis {width:var(--axis-width); min-width:var(--axis-width); max-width:var(--axis-width); white-space:normal; overflow-wrap:anywhere}
+.matrix.stacked .method-axis {
+  position:sticky; left:var(--axis-width); z-index:1; min-width:58px; width:58px;
+  padding:3px 5px; border-right:1px solid var(--line); font-size:var(--type-note);
+}
+.matrix.stacked tbody .method-axis {background:var(--card); font-weight:500; color:var(--ink-2)}
+.matrix.stacked tbody tr:first-child .method-axis {border-bottom:0; color:var(--primary-strong)}
+.matrix.stacked tbody:hover :is(.method-axis,.axis) {background:var(--primary-soft)}
+.matrix.stacked tbody:not(:last-child) tr:last-child td {border-bottom:1px solid var(--line)}
+.matrix.stacked td {padding:2px}
+.matrix.stacked .heat {min-height:29px}
+@media(max-width:1050px) {
+  .matrix {--axis-width:155px}
+  .heat-tools .legend {order:1; flex-basis:100%}
+}
+@media(max-width:840px) {
+  .matrix {--axis-width:112px}
+  .matrix.stacked .method-axis {min-width:51px; width:51px}
+  .matrix .axis {padding:4px 6px}
+  .matrix.stacked .heat {min-height:36px}
+  .timeline button {padding:0 9px}
+}
+@media(max-width:600px) {
+  .heat-tools .timeline {margin-right:0}
+  .heat-tools .range select {max-width:none}
+  .timeline button {padding:0 5px}
+}

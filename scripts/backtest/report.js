@@ -37,6 +37,7 @@
   data.detail=rows.concat((data.archived||[]).filter(current));
   let measure=query.get('measure')==='error'?'error':'accuracy';
   let windowStart=query.get('windowStart')||'';
+  let timeline=['progress','daily'].includes(query.get('timeline'))?query.get('timeline'):'key';
   const byStage=()=>rows.filter(r=>r.stage===stage.value);
   const byMetric=()=>byStage().filter(r=>r.metric===metric.value);
   const atPoint=r=>!point.value||point.value===r.label;
@@ -54,6 +55,7 @@
     }
     const list=byMetric();
     choices(point,unique(list.map(r=>r.label)).sort(orderLabels),'全部时点');
+    if(panel==='methods'&&stage.value!=='steady'&&point.value)timeline='daily';
     const methods=panel==='tuning'?(data.tuning?.summary||[]).filter(r=>r.stage===stage.value&&r.metric===metric.value):list;
     const names=(production[stage.value]||[]).filter(m=>methods.some(r=>r.method===m));
     choices(method,names,'全部方法');
@@ -77,7 +79,7 @@
   }
   function saveFilters(){
     const values=Object.fromEntries([...document.querySelectorAll('#filters select,#filters input')].map(c=>[c.id,c.value]));
-    send('forecast:filters',{...values,panel,measure,windowStart,page:String(pageIndex),scroll:String(window.scrollY)});
+    send('forecast:filters',{...values,panel,measure,timeline,windowStart,page:String(pageIndex),scroll:String(window.scrollY)});
   }
   function reviewButton(r,text='复盘'){
     return live?'<button data-review="'+escape(r.id)+'">'+escape(text)+'</button>':'';
@@ -102,8 +104,70 @@
   const bands=[
     ['poor','<70%'],['fair','70–84.9%'],['good','85–94.9%'],['best','≥95%']
   ];
-  function heatCell(r){
-    if(!r)return '<td class="gap" title="无该时点记录">—</td>';
+  const milestones=[10,25,50,75,90];
+  const finalDays=[7,3,1];
+
+  function cycleDays(row){
+    // Calendar length belongs to the configured activity, not the last replay in this file.
+    const days=(Date.parse(row.end)-Date.parse(row.start))/86400000+1;
+    return Number.isInteger(days)&&days>0?days:null;
+  }
+  function timeColumns(list,steady){
+    const absolute=unique(list.map(r=>steady?r.asOf:r.label))
+      .sort(steady?(a,b)=>b.localeCompare(a):orderLabels);
+    const progress=!steady&&!point.value&&timeline==='progress';
+    const key=!steady&&!point.value&&timeline==='key';
+    if(progress){
+      windowStart='';
+      return {columns:milestones.map(percent=>({label:percent+'%',percent})),range:'',progress};
+    }
+    // Slices limit visible columns only. The original day selector still covers every replay.
+    const elapsed=[],regular=[];
+    for(const label of absolute){
+      if(!key)regular.push(label);
+      else if(label.includes('+'))elapsed.push(label);
+      else if(label.endsWith('收盘')){
+        const day=parseInt(label.slice(1),10);
+        if(day<=3||day%7===0)regular.push(label);
+      }
+    }
+    const size=steady?8:key?9:12;
+    const windows=[];
+    for(let i=0;i<regular.length;i+=size)windows.push(regular.slice(i,i+size));
+    const selected=windows.find(w=>w[0]===windowStart)||windows[0]||[];
+    windowStart=windows.length>1?selected[0]:'';
+    const caption=w=>steady?w.at(-1)+' 至 '+w[0]:
+      (w.length===1?w[0]:w[0]+' – '+w.at(-1)).replaceAll(' 收盘','');
+    const range=!windowStart?'':'<label class="range">'+(steady?'起报日':'时段')+'<select id="windowStart">'+
+      windows.map(w=>'<option value="'+escape(w[0])+'" '+(w===selected?'selected':'')+'>'+escape(caption(w))+'</option>').join('')+'</select></label>';
+    const labels=windowStart&&selected!==windows[0]?selected:[...elapsed,...selected];
+    const columns=labels.map(label=>({label}));
+    if(key&&list.some(r=>r.end&&r.start)){
+      for(const before of finalDays)columns.push({before,label:'结束前'+before+'天'});
+    }
+    return {columns,range,progress};
+  }
+  function lookup(group,column,method){
+    let label=column.label;
+    if(column.percent||column.before){
+      if(!group.days)return {reason:'缺活动起止日期'};
+      const day=column.before?group.days-column.before:Math.ceil(group.days*column.percent/100);
+      if(day<1)return {reason:'早于活动开始日'};
+      if(day>=group.days)return {reason:'收官日不参与预测'};
+      label='D'+day+' 收盘';
+    }
+    if(group.days&&label.endsWith('收盘')&&parseInt(label.slice(1),10)>=group.days){
+      return {reason:'已到或超过活动结束日'};
+    }
+    return {row:group.cells.get(label+'|'+method),reason:label+' 未回放'};
+  }
+  function timelineButtons(){
+    const views=[['key','关键时点'],['progress','周期进度'],['daily',stage.value==='small'?'分时与逐日':'逐日收盘']];
+    return '<div class="measure timeline" role="group" aria-label="时点口径">'+views.map(([id,label])=>
+      '<button data-timeline="'+id+'" aria-pressed="'+(timeline===id)+'">'+label+'</button>').join('')+'</div>';
+  }
+  function heatCell(r,reason,progress){
+    if(!r)return '<td class="gap" title="'+escape(reason)+'">—</td>';
     const score=accuracy(r);
     const error=r.pending?null:diff(r.prediction,r.actual);
     const status=rankStatus(r);
@@ -122,64 +186,78 @@
       '预测 '+num(r.prediction)+' 台　实绩 '+num(r.pending?null:r.actual)+' 台',
       error==null?status:'偏差 '+delta(error)+' 台'+(score==null?'':'　准确率 '+pct(score)),
       !r.pending&&r.reason].filter(Boolean).join('\n');
-    return '<td><button class="heat '+tone+'" data-entry="'+escape(r.id)+'" title="'+escape(hint)+
+    const day=progress?' data-day="D'+escape(r.day)+'"':'';
+    return '<td><button class="heat '+tone+'"'+day+' data-entry="'+escape(r.id)+'" title="'+escape(hint)+
       '" aria-label="'+escape(hint)+'">'+value+'</button></td>';
   }
-  function matrix(){
+  function methods(){
     const list=byMetric().filter(r=>atPoint(r)&&byModel(r)&&withMethod(r));
-    if(!list.length)return '<h2>车型预测表现</h2><p class="muted">当前筛选无回测记录</p>';
     const steady=stage.value==='steady';
-    const time=r=>steady?r.asOf:r.label;
+    if(!list.length)return '<h2>车型预测表现</h2>'+(steady?'':timelineButtons())+'<p class="muted">当前筛选无回测记录</p>';
     const methods=production[stage.value].filter(m=>list.some(r=>r.method===m));
-    const times=unique(list.map(time)).sort(steady?(a,b)=>b.localeCompare(a):orderLabels);
-    // Each rolling issue date has its own verification period, even for the same model and horizon.
-    const windows=[];
-    if(steady&&times.length>8){
-      for(let i=0;i<times.length;i+=8)windows.push(times.slice(i,i+8));
-    }
-    const shown=windows.find(w=>w[0]===windowStart)||windows[0]||times;
-    windowStart=windows.length?shown[0]:'';
-    const range=!windows.length?'':'<label class="range">起报日<select id="windowStart">'+windows.map(w=>
-      '<option value="'+escape(w[0])+'" '+(w===shown?'selected':'')+'>'+escape(w.at(-1)+' 至 '+w[0])+'</option>').join('')+'</select></label>';
+    const {columns,range,progress}=timeColumns(list,steady);
     const activities=new Map();
-    let scored=0,count=0;
     for(const r of list){
       const key=r.activity||r.model;
-      if(!shown.includes(time(r)))continue;
-      if(!activities.has(key))activities.set(key,{model:r.model,start:r.start||'',cells:new Map()});
-      const group=activities.get(key);
-      group.cells.set(time(r)+'|'+r.method,r);
-      count++;
-      if(measure==='error'?!r.pending&&diff(r.prediction,r.actual)!=null:accuracy(r)!=null)scored++;
+      if(!activities.has(key))activities.set(key,{model:r.model,start:r.start||'',days:cycleDays(r),cells:new Map()});
+      const label=steady?r.asOf:r.label;
+      activities.get(key).cells.set(label+'|'+r.method,r);
     }
     const groups=[...activities.values()].sort((a,b)=>
       b.start.localeCompare(a.start)||a.model.localeCompare(b.model,'zh-CN',{numeric:true}));
+    // Keep the launch method rows in the same order across all date windows.
+    const stacked=methods.length===2&&!progress&&!point.value;
+    const span=stacked?1:methods.length;
+    const seen=new Set();
+    let scored=0,displayed=0;
+    function cell(g,c,m){
+      const {row,reason}=lookup(g,c,m);
+      if(row&&!seen.has(row)){
+        // A weekly close can also be a closing milestone. Never count that forecast twice.
+        seen.add(row);
+        if(measure==='error'?!row.pending&&diff(row.prediction,row.actual)!=null:accuracy(row)!=null)scored++;
+      }
+      return heatCell(row,reason,progress);
+    }
+    const body=groups.map(g=>{
+      if(windowStart&&!columns.some(c=>!c.before&&methods.some(m=>lookup(g,c,m).row)))return '';
+      displayed++;
+      const axis='<th scope="'+(stacked?'rowgroup':'row')+'" class="axis" rowspan="'+(stacked?2:1)+'">'+escape(g.model)+
+        (!steady&&g.days?'<small>'+g.days+' 天</small>':'')+'</th>';
+      if(stacked)return '<tbody>'+methods.map((m,i)=>'<tr>'+(i?'':axis)+'<th class="method-axis" scope="row">'+escape(m)+'</th>'+
+        columns.map(c=>cell(g,c,m)).join('')+'</tr>').join('')+'</tbody>';
+      return '<tbody><tr>'+axis+columns.map(c=>methods.map(m=>cell(g,c,m)).join('')).join('')+'</tr></tbody>';
+    }).join('');
     const legend=measure==='error'?[['under','低估'],['exact','准确'],['over','高估']]:bands;
-    const tools='<div class="heat-tools">'+range+'<div class="legend">'+legend.map(([tone,label])=>
+    const tools='<div class="heat-tools">'+(steady?'':timelineButtons())+range+'<div class="legend">'+legend.map(([tone,label])=>
       '<span><i class="'+tone+'"></i>'+escape(label)+'</span>').join('')+'</div>'+
       '<div class="measure">'+[['accuracy','准确率'],['error','偏差（台）']].map(([id,label])=>
         '<button data-measure="'+id+'" aria-pressed="'+(measure===id)+'">'+label+'</button>').join('')+'</div></div>';
-    const head='<thead><tr><th class="axis" rowspan="'+methods.length+'">车型 / 活动</th>'+
-      shown.map(t=>'<th colspan="'+methods.length+'" scope="colgroup">'+escape(t)+'</th>').join('')+'</tr>'+
-      (methods.length<2?'':'<tr>'+shown.map(()=>methods.map(m=>'<th scope="col">'+escape(m)+'</th>').join('')).join('')+'</tr>')+'</thead>';
-    const body=groups.map(g=>'<tr><th scope="row" class="axis">'+escape(g.model)+'</th>'+
-      shown.map(t=>methods.map(m=>heatCell(g.cells.get(t+'|'+m))).join('')).join('')+'</tr>').join('');
+    const head='<thead><tr><th class="axis" rowspan="'+span+'">车型 / 活动</th>'+(stacked?'<th class="method-axis">方法</th>':'')+
+      columns.map(c=>'<th colspan="'+span+'" scope="colgroup"'+(c.before?' class="closing"':'')+'>'+escape(c.label)+'</th>').join('')+'</tr>'+
+      (span===1?'':'<tr>'+columns.map(()=>methods.map(m=>'<th scope="col">'+escape(m)+'</th>').join('')).join('')+'</tr>')+'</thead>';
     const title=stage.value==='small'?'小订预测':escape(data.stages[stage.value]+' · '+data.metrics[metric.value])+
       (stage.value==='launch'&&methods.length===1?' · '+escape(methods[0]):'');
-    const info=groups.length+' 个活动　'+shown.length+' 个'+(steady?'起报日':'时点')+'　有效 '+scored+' / '+count;
+    const info=displayed+' 个活动　'+columns.length+' 个'+(steady?'起报日':'时点')+'　有效记录 '+scored+' / '+seen.size;
     const foot=measure==='error'?'偏差 = 预测量 − 实绩量':'准确率 = 1 − 绝对偏差 ÷ 实绩，最低 0%';
+    const basis=progress?'周期按自然日计算，取首次达到对应比例的收盘日　·　':
+      columns.some(c=>c.before)?'同一收盘日的重复记录只计一次　·　':'';
+    const style=stacked?'stacked':span===2?'paired':'';
     return '<h2 class="heat-title">'+title+'<small>'+info+'</small></h2>'+tools+
-      '<div class="scroll heat-wrap"><table class="matrix '+(methods.length===2?'paired':'')+'" aria-label="'+title+' · '+(measure==='error'?'偏差台数':'预测准确率')+'">'+
-      head+'<tbody>'+body+'</tbody></table></div><p class="muted heat-foot">'+foot+'　·　— 无记录</p>';
+      '<div class="scroll heat-wrap"><table class="matrix '+style+(columns.length>10?' compact':'')+'" aria-label="'+title+' · '+(measure==='error'?'偏差台数':'预测准确率')+'">'+
+      head+body+'</table></div><p class="muted heat-foot">'+basis+foot+'　·　— 无记录</p>'+
+      (progress?'':pointSummary(columns));
   }
-  function methods(){
-    const chart=matrix();
-    // Older reports calculated the shared cohort against additional methods.
-    if(model.value||data.steadyPairs||windowStart)return chart;
-    const group=data.summary.filter(r=>r.stage===stage.value&&r.metric===metric.value&&atPoint(r)&&withMethod(r))
+  function pointSummary(columns){
+    // Summary rows are grouped by actual issue label, never by a relative milestone.
+    const steady=stage.value==='steady';
+    if(model.value||data.steadyPairs||(steady&&windowStart))return '';
+    const labels=new Set(columns.filter(c=>!c.before).map(c=>c.label));
+    const group=data.summary.filter(r=>r.stage===stage.value&&r.metric===metric.value&&withMethod(r)&&
+      (steady?atPoint(r):labels.has(r.label)))
       .sort((a,b)=>orderLabels(a.label,b.label)||production[a.stage].indexOf(a.method)-production[b.stage].indexOf(b.method));
-    if(!group.length)return chart;
-    return chart+'<details><summary>分时点偏差汇总'+(stage.value==='launch'?' · 两法共同样本':'')+'</summary>'+
+    if(!group.length)return '';
+    return '<details><summary>分时点偏差汇总'+(stage.value==='launch'?' · 两法共同样本':'')+'</summary>'+
       table(['时点','方法','样本数','出数覆盖','平均绝对偏差（台）','WAPE','净偏差（台）','缺实绩','待结算','实绩零','未出数','最大偏差案例','偏差（台）'],
         group.map(r=>[escape(r.label),escape(r.method),r.n,pct(r.coverage),num(r.mae),pct(r.wape),signed(r.bias),
           r.missing,r.pending,r.zero,r.noForecast,escape(r.worst),signed(r.worstError)]))+'</details>';
@@ -293,6 +371,13 @@
     if(!dialog.open)dialog.showModal();dialog.scrollTop=0;
   }
   document.addEventListener('click',event=>{
+    if(event.target.dataset.timeline){
+      timeline=event.target.dataset.timeline;
+      windowStart=point.value='';
+      render();
+      result.querySelector('[data-timeline][aria-pressed=true]').focus({preventScroll:true});
+      return;
+    }
     if(event.target.dataset.measure){
       const wrap=result.querySelector('.heat-wrap');
       const {scrollTop,scrollLeft}=wrap;
@@ -312,6 +397,7 @@
     el('case-filters').hidden=panel!=='cases';
     el('segmentFilter').hidden=panel!=='tuning';
     model.closest('label').hidden=panel==='tuning';
+    if(point.options.length)point.options[0].text=panel==='methods'&&stage.value!=='steady'?'不限':'全部时点';
     const contents=document.createElement('template');
     contents.innerHTML=panel==='methods'?methods():panel==='tuning'?tuning():panel==='timing'?timing():cases();
     const sections=document.createDocumentFragment();
@@ -339,6 +425,7 @@
     const value=query.get(control.id);
     if(!control.options||[...control.options].some(o=>o.value===value))control.value=value;
   }
+  if(panel==='methods'&&stage.value!=='steady'&&point.value)timeline='daily';
   if(panel==='tuning')choices(el('segment'),['全部活动',...parameterRows().map(r=>r.segment)],null);
   pageIndex=Math.max(0,parseInt(query.get('page'),10)||0);
   render();

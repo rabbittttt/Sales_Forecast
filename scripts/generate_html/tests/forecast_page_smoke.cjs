@@ -30,9 +30,10 @@ function reportFixture() {
   const {execFileSync}=require('node:child_process');
   const sharedPython=require('./shared_python.cjs');
   const rows=[];
-  function point(day,method,actual,prediction,pending=false) {
-    rows.push({stage:'launch',metric:'gross',model:'测试车型 A',activity:'A',id:String(rows.length+1),
-      day,label:'D'+day+' 收盘',cutoff:'2026-11-'+(day+12),source:'现有汇总回算',method,actual,prediction,pending,
+  const date=day=>new Date(Date.UTC(2026,10,12+day)).toISOString().slice(0,10);
+  function point(day,method,actual,prediction,pending=false,activity='A',length=42) {
+    rows.push({stage:'launch',metric:'gross',model:'测试车型 '+activity,activity,id:String(rows.length+1),
+      day,label:'D'+day+' 收盘',start:date(1),end:date(length),cutoff:date(day),source:'现有汇总回算',method,actual,prediction,pending,
       error:actual==null||prediction==null?null:prediction-actual,similar:[],steps:[],signals:[]});
   }
   point(1,'进度法',100,120);
@@ -44,6 +45,10 @@ function reportFixture() {
   point(7,'进度法',100,null);
   point(10,'进度法',null,15,true);
   point(11,'参数法',100,250);
+  for(const day of [5,14,21,28,32,35,38,39,41])point(day,'进度法',100,100+day);
+  for(const day of [3,6,12,23,34,41,42,44])point(day,'进度法',100,100-day,false,'B',45);
+  for(const day of [1,4,6])point(day,'进度法',100,100,false,'C',7);
+  for(const day of [1,7,14,21,28,35,42,49,56,63,66,69])point(day,'进度法',100,100,false,'D',70);
   return execFileSync(sharedPython(process.env.FORECAST_TEST_PYTHON),['-B','-X','utf8','-c',
     "import sys,report;print(report.render_view('REVISION','',sys.stdin.read()))"],{
       cwd:path.resolve(__dirname,'../../backtest'),windowsHide:true,encoding:'utf8',
@@ -91,10 +96,45 @@ async function checkResearchNav({page,frame},origin) {
       if(view==='review'){
         const cells=embedded.locator('.matrix .heat');
         assert.deepEqual(await embedded.locator('#method option').allTextContents(),['全部方法','进度法','参数法']);
-        assert.deepEqual(await cells.allTextContents(),['80%','90%','实绩为零','缺实绩','未出数','待结算','0%']);
+        const axis=embedded.locator('.matrix thead');
+        const mode=id=>embedded.locator('[data-timeline="'+id+'"]');
+        assert.equal(await mode('key').getAttribute('aria-pressed'),'true');
+        assert.match(await axis.innerText(),/D42 收盘/);
+        assert.match(await axis.innerText(),/结束前7天/);
+        await embedded.locator('#windowStart').selectOption({index:1});
+        assert.match(await axis.innerText(),/D49 收盘/);
+        assert.equal(await embedded.locator('.matrix tbody').count(),1);
+        await mode('progress').click();
+        assert.deepEqual(await axis.locator('tr:first-child th:not(.axis)').allTextContents(),['10%','25%','50%','75%','90%']);
+        const days=activity=>embedded.locator('.matrix tbody').filter({hasText:'测试车型 '+activity})
+          .locator('.heat').evaluateAll(nodes=>nodes.map(n=>n.dataset.day));
+        assert.deepEqual(await days('A'),['D5','D11','D21','D32','D38']);
+        assert.deepEqual(await days('B'),['D12','D23','D34','D41']);
+        assert.deepEqual(await days('C'),['D1','D4','D6']);
+        assert.equal(await embedded.locator('.matrix [title="收官日不参与预测"]').count(),2);
+        await embedded.locator('.matrix tbody').filter({hasText:'测试车型 B'}).locator('[data-day="D23"]').click();
+        assert.match(await embedded.locator('dialog h2').textContent(),/D23 收盘/);
+        await embedded.locator('dialog [data-close]').click();
+        await embedded.locator('#model').selectOption('测试车型 A');
+        await mode('key').click();
+        // D35 is also seven days before closing. Count the single prediction once.
+        assert.equal(await embedded.locator('.matrix .heat[title*="D35 收盘"]').count(),2);
+        assert.match(await embedded.locator('.heat-title').innerText(),/有效记录 8 \/ 11/);
+        await mode('daily').click();
+        assert.match(await axis.innerText(),/D10 收盘/);
+        for(const state of ['实绩为零','未出数','待结算','缺实绩','0%'])assert((await cells.allTextContents()).includes(state));
+        await embedded.locator('#point').selectOption('D2 收盘');
+        assert.deepEqual(await cells.allTextContents(),['实绩为零']);
+        await mode('key').click();
+        assert.equal(await embedded.locator('#point').inputValue(),'');
+        await embedded.locator('#point').selectOption('D1 收盘');
+        assert.deepEqual(await cells.allTextContents(),['80%','90%']);
         assert(await embedded.locator('body').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
         await embedded.locator('[data-measure=error]').click();
-        assert.deepEqual((await cells.allTextContents()).slice(0,3),['+20','-10','+5']);
+        assert.deepEqual(await cells.allTextContents(),['+20','-10']);
+        await embedded.locator('#point').selectOption('D2 收盘');
+        assert.deepEqual(await cells.allTextContents(),['+5']);
+        await embedded.locator('#point').selectOption('D1 收盘');
         await cells.first().click();
         await embedded.locator('dialog').filter({hasText:'准确率 80%'}).waitFor();
         await embedded.getByRole('button',{name:'进入单车复盘'}).click();

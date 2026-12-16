@@ -45,6 +45,17 @@ class ReportViewTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), updated.encode())
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
+    def test_all_days_label_does_not_relabel_a_partial_replay(self):
+        full = self.old.replace('收盘日序 1,2,3', '收盘日序 all')
+        self.path.write_bytes(full.encode())
+        report.refresh_view()
+        view = self.path.read_bytes().decode()
+        self.assertIn('全周期逐日收盘', view)
+        self.assertIn(report.DATA_TAG + self.payload + '</script>', view)
+        self.path.write_bytes(self.old.encode())
+        report.refresh_view()
+        self.assertIn('收盘日序 1,2,3', self.path.read_bytes().decode())
+
     def test_refresh_separates_old_guide_from_frozen_results(self):
         old = self.old.replace('旧口径', '择优规则<code>batch-id</code>').replace(
             self.links, '<details><summary>原分时点汇总与敏感度</summary>典型进度</details>' + self.links)

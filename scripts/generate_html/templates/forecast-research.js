@@ -76,7 +76,7 @@
     const pick = keys => Object.fromEntries(keys.filter(k=>typeof values[k]==='string').map(k=>[k,values[k]]));
     if (type === 'forecast:filters') {
       reportFilters.set(researchView,pick(['panel','stage','metric','point','method','model','segment',
-        'direction','minimum','measure','windowStart','source','page','scroll']));
+        'direction','minimum','measure','timeline','windowStart','source','page','scroll']));
     } else if (type==='forecast:original' && researchView==='review' && !blindReview &&
                values.entry && values.entry===reviewPoint?.entry) {
       const saved=reportFilters.get('overview');

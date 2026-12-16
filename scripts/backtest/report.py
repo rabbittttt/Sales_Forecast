@@ -112,6 +112,7 @@ DATA_TAG = '<script type="application/json" id="study-data">'
 def render_view(meta, appendix, payload):
     """Render only presentation around an already computed report."""
     from tuning import ORIGINAL
+    meta = meta.replace('收盘日序 all', '全周期逐日收盘')
     source = Path(__file__).parent
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>预测研究 · 整体回测</title>
     <meta name="viewport" content="width=device-width,initial-scale=1"><style>{(source/'report.css').read_text(encoding='utf-8')}</style></head>
