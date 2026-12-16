@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 import re
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -83,15 +84,55 @@ def stage_name(record: dict) -> str:
 
 LAUNCH_PRICE = "起售价（元）"
 PRESALE_PRICE = "预售起售价（元）"
+PRICE_TIER = "价格档位"
+_TIER_AMOUNT = r"(?:人民币|rmb|cny|¥)?\s*(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\s*(万元?|元|w)?"
+_TIER_RANGE = re.compile(
+    rf"(?:(?:起售价?|起步价|指导价|售价|价格)\s*:?\s*)?(?:(?:>=?|≥|不低于)\s*)?{_TIER_AMOUNT}"
+    rf"(?:\s*(?:[-~–—−至到]|--)\s*{_TIER_AMOUNT})?"
+    r"\s*(?:起售?|起步|起价|及?以上|\+|档|级)?"
+)
+
+
+def price_tier_yuan(raw, header_unit="") -> int | None:
+    """车型配置的价格档位可填单价或区间。只有上限时无法确定起售价。"""
+    text = unicodedata.normalize("NFKC", str(raw)).strip().lower()
+    match = _TIER_RANGE.fullmatch(text)
+    if not match:
+        return None
+
+    def yuan(whole, fraction, unit):
+        amount = Decimal(whole.replace(",", "") + (fraction or ""))
+        unit = unit or header_unit
+        if not unit:
+            # 只有价格档位允许省略单位，四位数的口径不明确。
+            if 1000 <= amount < 10000:
+                return None
+            unit = "万" if amount < 1000 else "元"
+        if unit != "元":
+            amount *= 10_000
+        if 0 < amount <= 2**53 - 1 and amount == int(amount):
+            return int(amount)
+        return None
+
+    low = yuan(match[1], match[2], match[3])
+    if low and match[4]:
+        high = yuan(match[4], match[5], match[6])
+        if high is None or high < low:
+            return None
+    return low
 
 
 def vehicle_prices(record: dict) -> dict[str, int]:
-    """Normalize maintained whole-vehicle prices. Never infer units from magnitude."""
+    """优先使用车型配置的价格档位。旧版的起售价和指导价仍要求明确单位。"""
     prices = {}
     for header, raw in record.items():
         if raw is None or "价" not in str(header):
             continue
-        label = re.sub(r"[\s()（）/]", "", str(header))
+        label = re.sub(r"[\s()/]", "", unicodedata.normalize("NFKC", str(header)))
+        tier = re.fullmatch(rf"{PRICE_TIER}(万元?|元|[wW])?", label)
+        if tier and str(raw).strip():
+            price = price_tier_yuan(raw, tier[1])
+            return {LAUNCH_PRICE: price} if price else {}
         column = re.fullmatch(r"(预售起售价|预售价|小订起售价|官方起售价|整车起售价|起售价|官方指导价|厂商指导价|指导价)(万?元|万)?", label)
         if not column:
             continue

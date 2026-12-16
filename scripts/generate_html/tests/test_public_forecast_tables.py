@@ -18,6 +18,47 @@ from modules.sales_forecast import _attach_reference_attributes, _history_item, 
 
 
 class PublicForecastTablesTests(TestCase):
+    def test_config_price_tiers_accept_amounts_ranges_and_lower_bounds(self):
+        from core.model_identity import LAUNCH_PRICE, vehicle_prices
+
+        for value in (25.98, 259800, '25.98万元', '25.98 W', '２５．９８万起', '￥259，800元',
+                      '人民币 25.98 万', '25.98–30万', '25.98万至30万元', '25.98 ~ 30',
+                      '25.98万—300000元', '259800-300000', '起售价：25.98万', '≥25.98万元',
+                      '25.98万及以上', '25.98w+', '25.98万档'):
+            with self.subTest(value=value):
+                for row in ({'指导价（元）': 333000, '价格档位': value},
+                            {'价格档位': value, '起售价（元）': 333000}):
+                    self.assertEqual(vehicle_prices(row), {LAUNCH_PRICE: 259800})
+        self.assertEqual(vehicle_prices({'价格档位（万元）': '25.98到30'}), {LAUNCH_PRICE: 259800})
+        self.assertEqual(vehicle_prices({'价格档位': ' ', '起售价（元）': 319800}), {LAUNCH_PRICE: 319800})
+
+    def test_price_tiers_do_not_use_caps_or_ambiguous_values(self):
+        from core.model_identity import vehicle_prices
+
+        for value in (None, '', False, 0, -1, '20万以下', '≤20万', '30万以内', '30-25万', '25-',
+                      '20~30~40', '20万/30万', '1,23万', '2026款', 'T2', '待定', '2980', '25.99888万'):
+            with self.subTest(value=value):
+                self.assertEqual(vehicle_prices({'价格档位': value}), {})
+        self.assertEqual(vehicle_prices({'价格档位': '20万以下', '起售价（元）': 300000}), {})
+
+    def test_config_price_tier_reaches_scoring_and_respects_replay_date(self):
+        from core.forecast_summary import summary_scope
+        from core.models import Subject
+        from modules.sales_forecast import SalesForecastModule
+
+        book = self.make_public(master_periods={'价格档位': '25–30万'})
+        self.addCleanup(book.close)
+        self.assertEqual(table_records(book, MASTER_SHEET)[0]['起售价（元）'], 250000)
+        module = SalesForecastModule()
+        with summary_scope(module.summary_path, book):
+            for replay, day, expected in ((False, '2026-01-02', 250000), (True, '2026-01-03', None),
+                                          (True, '2026-01-04', 250000)):
+                module.set_config({'forecast_as_of_date': day, 'sandbox_replay': replay})
+                dashboard = module.build(None, Subject('all', '全部', 'group'))
+                data = dashboard.views['week']['pages']['预测方案']['workspace']['data']
+                for item in [data['target'], *data['targets'], *data['history'], *data['small_order_history']]:
+                    self.assertEqual(item['price_yuan'], expected, (day, item.get('model')))
+
     def test_whole_vehicle_prices_keep_units_and_publication_dates(self):
         from core.forecast_summary import summary_scope
         from core.models import Subject

@@ -1,4 +1,6 @@
   function bindVehiclePrices(root, data) {
+    // 正式预测只用已发布的价格，旧浏览器草稿不能覆盖车型配置。
+    if (!sandboxMode) return;
     const storageKey = forecastStorageKey + ':vehicle-prices';
     const records = [data.target, ...data.targets || [], ...data.steady_targets || [],
       ...data.history || [], ...data.small_order_history || [], ...data.steady_history || []].filter(Boolean);
