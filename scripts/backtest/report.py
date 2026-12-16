@@ -12,7 +12,7 @@ from backtest_runtime import REPORT
 
 STAGE = {'small': '小订', 'launch': '首销', 'steady': '平销'}
 METRIC = {'small_orders': '总小订', 'small_to_big': '小转大', 'direct': '直接大定', 'gross': '总大定',
-          'W1': '第1周锁单', 'W2': '第2周锁单', 'W3': '第3周锁单', 'W4': '第4周锁单', '4W': '四周锁单'}
+          'W1': '起报当周锁单', 'W2': '下周锁单', 'W3': '两周后锁单', 'W4': '三周后锁单', '4W': '四周锁单合计'}
 
 
 def metrics(rows):
@@ -38,11 +38,19 @@ def publish(out, rows, as_of, signature, days):
     import tuning
     import study
     rows = [r for r in rows if tuning.original(r)]
-    parameters = tuning.report(rows, as_of)
-    parameters['testBatch'] = study.test_batch(signature)
+    from core.data_paths import forecast_summary_path, forecast_database_path
+    from core.summary_sqlite import open_workbook
+    from replay import Edition
+    import lab_inputs
+    source = forecast_summary_path()
+    with open_workbook(forecast_database_path(), source_path=source, signature=signature) as book:
+        edition = Edition(book)
+        edition.signature = book.signature
+    inputs = lab_inputs.build(edition, source, rows)
+    curves = lab_inputs.actual_curves(edition, rows)
+    parameters = {'testBatch': study.test_batch(signature)}
     import intervals
     intervals.annotate(rows)
-    temporal = intervals.timing(rows)
     import attribution
     from records import archived_rows, assign_ids
     archived = archived_rows(rows)
@@ -50,7 +58,7 @@ def publish(out, rows, as_of, signature, days):
     assign_ids(detail_rows)
     attribution.annotate(detail_rows)
     rows.sort(key=lambda r: (r['stage'], r['model'], r['cutoff'], r.get('hourEnd') or 0, r['label'], r['method'], r['metric']))
-    detail = {'stage':'阶段', 'model':'车型或活动', 'label':'判定时点', 'day':'阶段日序', 'asOf':'计算业务日期', 'cutoff':'观测截止日期',
+    detail = {'stage':'阶段', 'model':'车型或活动', 'label':'判定时点', 'day':'阶段日序','week':'平销起报周序', 'asOf':'计算业务日期', 'cutoff':'观测截止日期',
               'hourEnd':'含截至小时', 'hourBasis':'分时口径', 'method':'预测方法', 'metric':'指标', 'periodStart':'验真开始',
               'periodEnd':'验真结束', 'prediction':'预测量', 'actual':'实际量', 'error':'预测减实际', 'status':'状态', 'reason':'原因',
               'direct_share':'直接大定占比', 'gross_minus_5pp':'占比下调5个百分点总大定', 'gross_plus_5pp':'占比上调5个百分点总大定',
@@ -65,6 +73,7 @@ def publish(out, rows, as_of, signature, days):
                   signals='可见信号',similar='相似记录ID',refs='参考及权重')
     def detail_value(r, key):
         value = r.get(key)
+        if key == 'day' and r['stage'] == 'steady': return ''
         if key == 'stage': return STAGE[value]
         if key == 'metric': return METRIC[value]
         if isinstance(value, (dict,list)) and key in ('steps','refs'): return json.dumps(value, ensure_ascii=False)
@@ -89,7 +98,7 @@ def publish(out, rows, as_of, signature, days):
     summary = summarize(rows)
     if summary:
         csv_file(out / '方法对比.csv', list(summary[0]), ([item.get(k) for k in summary[0]] for item in summary))
-    content = {'tuning':parameters, 'archived':archived, 'timing':temporal, 'rows':rows, 'summary':summary, 'stages':STAGE, 'metrics':METRIC}
+    content = {'tuning':parameters, 'archived':archived, 'inputs':inputs, 'curves':curves, 'rows':rows, 'summary':summary, 'stages':STAGE, 'metrics':METRIC}
     payload = json.dumps(content, ensure_ascii=False, allow_nan=False, separators=(',', ':')).replace('<', r'\u003c')
     meta = f"数据判定日 {escape(as_of)}　·　现有汇总回算　·　收盘日序 {escape(days)}　·　平销按锁单验真，不代表交付"
     if parameters['testBatch']:
@@ -103,7 +112,7 @@ def publish(out, rows, as_of, signature, days):
 
 BASIS = """<p>活动日程按当前配置重建，历史补录、人工改参和延期版本不可恢复。开订时刻缺失时，分时从首笔正数所在小时起算。未收官的活动不计入已结算样本。</p>
     <p>单次准确率为 1 减去绝对偏差与实绩之比，最低为 0%。实绩为零时只计台数偏差。净偏差为预测减实绩之和，正数为高估，负数为低估。WAPE 为绝对偏差总和除以实绩总和，实绩合计为零时留空。</p>
-    <p>出数覆盖按有实绩的记录计算。共同样本要求同一时点各方法同时有数。留档按发布时的默认状态复现，可能早于收盘，仅列入逐活动明细。</p>"""
+    <p>平销从开始日到首个周日为 W1，之后每周一递增。起报当周含开周短周。方案整体准确率为 1 减 WAPE，最低为 0%，只比较该列同一方法且所有方案均出数的已结算活动。单车曲线固定同一起报时点。</p>\n    <p>出数覆盖按有实绩的记录计算。共同样本要求同一时点各方法同时有数。留档按发布时的默认状态复现，可能早于收盘，仅列入逐活动明细。</p>"""
 
 
 DATA_TAG = '<script type="application/json" id="study-data">'
@@ -112,7 +121,9 @@ DATA_TAG = '<script type="application/json" id="study-data">'
 def render_view(meta, appendix, payload):
     """Render only presentation around an already computed report."""
     from tuning import ORIGINAL
-    meta = meta.replace('收盘日序 all', '全周期逐日收盘')
+    from lab_engine import bundle
+    import study
+    meta = meta.replace('收盘日序 all', '全周期逐日收盘 · 平销逐周起报')
     source = Path(__file__).parent
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>预测研究 · 整体回测</title>
     <meta name="viewport" content="width=device-width,initial-scale=1"><style>{(source/'report.css').read_text(encoding='utf-8')}</style></head>
@@ -120,15 +131,18 @@ def render_view(meta, appendix, payload):
     <section id="filters">
       <label>阶段<select id="stage"></select></label><label>目标<select id="metric"></select></label>
       <label>时点<select id="point"></select></label><label>方法<select id="method"></select></label>
-      <label>车型或活动<select id="model"></select></label><label id="segmentFilter" hidden>发布场景<select id="segment"></select></label><div id="case-filters" hidden><label>偏差方向<select id="direction"><option value="">全部</option><option>高估</option><option>低估</option><option>准确</option><option value="正常">正常（±10% 内）</option><option>未出数</option><option>待结算</option><option>缺实绩</option></select></label>
+      <label>车型或活动<select id="model"></select></label><div id="case-filters" hidden><label>偏差方向<select id="direction"><option value="">全部</option><option>高估</option><option>低估</option><option>准确</option><option value="正常">正常（±10% 内）</option><option>未出数</option><option>待结算</option><option>缺实绩</option></select></label>
       <label>绝对偏差下限（台）<input type="number" id="minimum" min="0" placeholder="不限"></label>
       <label>记录来源<select id="source"><option value="">全部来源</option><option>当日留档</option><option>现有汇总回算</option></select></label></div>
     </section>
-    <nav><button data-panel="methods">预测准确率</button><button data-panel="timing">分时与收盘结果</button><button data-panel="cases">逐活动明细</button><button data-panel="tuning">参数优化</button><p class="report-meta">{meta}</p></nav>
+    <nav><button data-panel="methods">预测准确率</button><button data-panel="cases">逐活动明细</button><p class="report-meta">{meta}</p></nav>
     <main id="results"></main><dialog id="detail"></dialog>
+    <dialog id="parameters" aria-labelledby="editTitle"></dialog>
     {appendix}
     {DATA_TAG}{payload}</script>
-    <script>const production={json.dumps(ORIGINAL, ensure_ascii=False)};
+    <script>{bundle()}</script>
+    <script>{(source/'comparison.js').read_text(encoding='utf-8')}</script>
+    <script>const engineVersion={json.dumps(study.version())};\n    const production={json.dumps(ORIGINAL, ensure_ascii=False)};
     {(source/'report.js').read_text(encoding='utf-8')}</script></body></html>"""
 
 
@@ -150,9 +164,8 @@ def refresh_view():
     data = json.loads(payload)
     if (not isinstance(data, dict)
             or not all(isinstance(data.get(k), list) for k in ('archived', 'rows', 'summary'))
-            or not all(isinstance(data.get(k), dict) for k in ('stages', 'metrics', 'timing'))
-            or not all(isinstance(data['timing'].get(k), list)
-                       for k in ('rules', 'points', 'comparisons', 'decisions', 'cases'))):
+            or not all(isinstance(data.get(k), dict) for k in ('stages', 'metrics'))
+            or not (isinstance(data.get('timing'), dict) or isinstance(data.get('inputs'), dict))):
         raise ValueError('回测数据结构不兼容，未覆盖原报告')
     if 'steadyPairs' in data and '<code>' in appendix:
         # Keep the immutable payload and links, but retire the old decision notes and tables.

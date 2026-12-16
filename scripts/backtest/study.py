@@ -26,14 +26,14 @@ def engine_version():
     # Report decoration is not a model input. The workspace, replay and all
     # executable scoring templates, including defaults, define one method set.
     return digest([*HERE.glob('*.cjs'), *HERE.glob('tune_*.js'), HERE / 'replay.py', HERE / 'run.py',
-                   *(p for p in source.glob('core/*.py') if p.name not in {'live_server.py','live_versions.py'}),
+                   *(p for p in source.glob('core/*.py') if p.name not in {'live_server.py','live_versions.py','release.py'}),
                    *source.glob('modules/*.py'),
                    *(p for p in source.glob('templates/*.js') if p.name not in {'forecast-research.js', 'forecast-live.js'}),
                    source / 'templates/dashboard.html'])
 
 
 def version():
-    analysis = ('selection.py', 'tune_validation.py', 'tuning.py', 'study.py',
+    analysis = ('lab_inputs.py', 'lab_engine.py', 'lab_replay.js', 'selection.py', 'tune_validation.py', 'tuning.py', 'study.py',
                 'intervals.py', 'attribution.py', 'records.py', 'archive.js')
     return digest([HERE / name for name in analysis])[:12] + '-' + engine_version()[:12]
 

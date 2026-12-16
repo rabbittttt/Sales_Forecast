@@ -2,19 +2,19 @@
   // so a blind trial never shares a document with results or CSV exports.
   const localReport = location.protocol === 'file:' && /\/output_file\/static\/[^/]+$/i.test(location.pathname);
   const baseWorkspace = sandboxMode ? 'weights' : 'forecast';
-  const researchLabels = {overview:'整体回测',review:'单车复盘',tuning:'参数优化',weights:'权重试算'};
+  const researchLabels = {overview:'整体回测',review:'历史盲测',weights:'权重试算'};
   const reportFilters = new Map();
   let researchNav, researchPanel, sandboxLink, researchView = baseWorkspace;
-  let reviewPoint, blindReview = false;
+  let reviewPoint, blindReview = true;
 
   function researchTarget(view) {
     const current = document.querySelector('.forecast-workspace')?._forecastComparison?.name;
     const original = current || state.forecastCampaign || subject()?.name || '';
     const overview = reportFilters.get('overview');
-    const tuning = view==='weights' && reportFilters.get('tuning');
+    const tuning = view==='weights' && overview;
     const model = reviewPoint?.model || overview?.model || original;
     const stage = tuning?.stage || reviewPoint?.stage || overview?.stage || state.forecastStage || 'launch';
-    if (view === 'overview' || view === 'tuning' || (view === 'review' && localReport)) {
+    if (view === 'overview' || (view === 'review' && localReport)) {
       const url = new URL(localReport ? '../../analysis_outputs/预测回测/回测报告.html' : 'backtest/',location.href);
       const defaults = {stage,metric:reviewPoint?.metric||overview?.metric||'',
         point:overview?.point||'',method:overview?.method||''};
@@ -60,10 +60,10 @@
     const tabs = researchNav.querySelector('.forecast-research-tabs');
     tabs.hidden = active !== 'research';
     for (const item of tabs.querySelectorAll('[data-research-view]')) {
-      item.setAttribute('aria-pressed',String(item.dataset.researchView === (view === 'weights' ? 'tuning' : view)));
+      item.setAttribute('aria-pressed',String(item.dataset.researchView === (view === 'weights' ? 'overview' : view)));
     }
     const editor = tabs.querySelector('[data-weight-editor]');
-    editor.hidden = !['tuning','weights'].includes(view);
+    editor.hidden = view!=='weights';
     editor.textContent = view === 'weights' ? '方案对比' : '权重试算';
   }
 
@@ -96,7 +96,7 @@
   let removeReportTools;
   function mountReportTools(frame, view) {
     const doc = frame.contentDocument;
-    if (localReport || !['overview','tuning'].includes(view) || !doc?.querySelector('.report-page')) return;
+    if (localReport || view!=='overview' || !doc?.querySelector('.report-page')) return;
     const tools = document.createElement('div');
     tools.className = 'forecast-report-tools';
     tools.innerHTML = '<div><span data-report-generated></span><span data-report-cutoff></span></div>' +
@@ -182,7 +182,7 @@
   function syncResearchView(requestedView) {
     if (!researchNav) return false;
     const key = requestedView || new URLSearchParams(location.search).get('workspace');
-    const aliases = {backtest:'overview',research:'overview',trial:'review',blind:'review',sandbox:'review'};
+    const aliases = {tuning:'overview',backtest:'overview',research:'overview',trial:'review',blind:'review',sandbox:'review'};
     const view = Object.hasOwn(aliases,key) ? aliases[key] : Object.hasOwn(researchLabels,key) ? key : baseWorkspace;
     if (view === researchView) return view !== baseWorkspace;
     if (key === 'blind' || key === 'trial') blindReview = key === 'blind';
@@ -243,7 +243,7 @@
       if (researchView !== 'forecast') return;
       view = 'overview';
       reviewPoint = null;
-      blindReview = false;
+      blindReview = true;
       reportFilters.clear();
     }
     if (view === researchView) return;
@@ -292,10 +292,11 @@
     for (const [view,label] of Object.entries(researchLabels)) {
       const button = document.createElement('button');
       button.type = 'button';
+      if (view==='review' && localReport) continue;
       button.textContent = label;
       if (view === 'weights') button.dataset.weightEditor = '';
       else button.dataset.researchView = view;
-      button.onclick = () => navigateResearch(view==='weights' && researchView==='weights' ? 'tuning' : view);
+      button.onclick = () => {if(view==='review'){blindReview=true;reviewPoint=null;}navigateResearch(view==='weights' ? 'overview' : view)};
       tabs.append(button);
     }
     researchNav.append(tabs);

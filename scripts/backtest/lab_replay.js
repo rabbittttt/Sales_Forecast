@@ -1,0 +1,132 @@
+// Each mount has a detached document and empty draft/price stores. Only inputs
+// prepared at the exact cutoff enter the calculator. Truth stays in the view.
+const ComparisonReplay=(()=>{
+  'use strict';
+  function mathFor(mix){
+    const globalThis={};
+    /* @math */
+    return globalThis.ForecastMath;
+  }
+  /* @workspace */
+  const iso=(date,i)=>new Date(Date.parse(date)+86400000*i).toISOString().slice(0,10);
+  const dateKey=r=>r.cutoff+(Number.isInteger(r.hourEnd)?'@'+r.hourEnd:'');
+  const pointKey=r=>JSON.stringify([r.stage,r.activity,r.asOf,dateKey(r)]);
+  const metricKey=r=>r.method+'/'+r.metric;
+  function extract(root,point){
+    const entries={};
+    const set=(method,metric,amount,rows,field,reason)=>{
+      const prediction=Number.isSafeInteger(amount)&&amount>=0?amount:null;
+      const series=prediction===null?[]:(rows||[]).filter(row=>!row.actual&&row.date>=point.asOf)
+        .map(row=>[row.date,Number.isFinite(row[field])?row[field]:null]);
+      entries[method+'/'+metric]={prediction,series,reason:prediction===null?(reason||'当前参数未出数'):''};
+    };
+    if(point.stage==='small'){
+      const f=root._smallForecastResult;
+      if(f?.name!==point.model||f.date!==point.asOf)throw Error('小订日期与回放不符');
+      set('小订预测','small_orders',f.error||f.stage==='ended'?null:f.total,f.rows,'orders',f.error);
+    }else if(point.stage==='launch'){
+      if(root._forecastComparison?.name!==point.model)throw Error('首销回放对象不一致');
+      for(const [id,method] of [['progress','进度法'],['parameter','参数法']]){
+        const f=root._forecastComparison.scenarios[id];
+        for(const [metric,key] of Object.entries({gross:'gross',small_to_big:'small',direct:'direct'})){
+          const missing=metric==='small_to_big'&&!point.hasSmall;
+          set(method,metric,!missing&&f.available&&!f.bridgeError?f[key]:null,f.rows,metric,
+            missing?'无小订阶段':f.bridgeError||root.querySelector('[data-forecast-method-status="'+id+'"]')?.textContent);
+        }
+      }
+    }else{
+      const ws=root.querySelector('[data-steady-workspace]');
+      const byDate=new Map();
+      for(const r of ws?._steadyDaily||[])byDate.set(r.date,byDate.has(r.date)?null:r.lock);
+      const weeks=[];
+      let start=point.asOf;
+      for(let i=1;i<=4;i++){
+        const end=iso(start,(7-new Date(start).getUTCDay())%7);
+        let sum=0;
+        for(let d=start;d<=end;d=iso(d,1)){
+          const q=byDate.get(d);
+          if(!Number.isSafeInteger(q)||q<0){sum=null;break}
+          sum+=q;
+        }
+        weeks.push([start,sum]);
+        start=iso(end,1);
+      }
+      const reason=ws?.querySelector('[data-steady-source]')?.textContent||'缺少可还原的周锁单';
+      const total=weeks.every(([,v])=>v!==null)?weeks.reduce((s,[,v])=>s+v,0):null;
+      for(const [i,metric] of ['W1','W2','W3','W4','4W'].entries()){
+        const prediction=i<4?weeks[i][1]:total;
+        entries['滚动平销/'+metric]={prediction,series:weeks,reason:prediction===null?reason:''};
+      }
+    }
+    return entries;
+  }
+
+  function create(bundle){
+    const memory=new Map(),models=new Map(),schemas=new Map();
+    const rankings=new Map();
+    function memo(fn){
+      const values=new Map();
+      return (a,b)=>{
+        const k=JSON.stringify([a,b]);
+        if(!values.has(k))values.set(k,fn(a,b));
+        return values.get(k);
+      };
+    }
+    function ranker(point,config){
+      const key=pointKey(point);
+      const calendar=JSON.stringify(['workday','weekend','holiday'].map((k,i)=>config.calendar?.[k]??[1,1.15,1.3][i]));
+      return (task,history,compute)=>{
+        const group=task.startsWith('small.')&&task!=='small.hourly'?'small':task;
+        const k=JSON.stringify([key,task,calendar,config.scores?.[group]]);
+        const prior=rankings.get(k);
+        if(prior)return prior.map(([i,eligible,score])=>({item:history[i],eligible,score}));
+        const ranked=compute();
+        const indexes=ranked.map(row=>[history.indexOf(row.item),row.eligible,row.score]);
+        if(indexes.every(([i])=>i>=0))rankings.set(k,indexes);
+        if(rankings.size>18000)rankings.delete(rankings.keys().next().value);
+        return ranked;
+      };
+    }
+    async function load(id){
+      if(!memory.has(id)){
+        const bytes=Uint8Array.from(atob(bundle.pool[id]),c=>c.charCodeAt(0));
+        const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+        memory.set(id,new Response(stream).json());
+        if(memory.size>1400)memory.delete(memory.keys().next().value);
+      }
+      return memory.get(id);
+    }
+    async function calculate(row,config){
+      const snapshot=bundle?.points[dateKey(row)];
+      if(!snapshot||row.skip)throw Error(row.skip||'缺少该截点的回放输入');
+      const {stage,model,asOf,cutoff,hourEnd}=row;
+      const input={target:{}};
+      await Promise.all(Object.entries(snapshot).map(async ([key,index])=>{
+        input[key]=Array.isArray(index)?await Promise.all(index.map(load)):await load(index);
+      }));
+      const target=(stage==='steady'?input.steady_targets:[])?.find(t=>t.name===model)||input.targets?.find(t=>t.name===model);
+      if(!target)throw Error('截点无可用预测对象');
+      input.small_order_history=(input.small_order_history||[]).filter(item=>
+        item.model===model||item.generation===model||(item.small_end_date&&item.small_end_date<asOf&&item.total_complete));
+      const owner={id:'replay',name:target.primary_generation||target.name,type:'generation',modules:['sales_forecast']};
+      const stamp=asOf+'T'+(Number.isInteger(hourEnd)?String(hourEnd).padStart(2,'0')+':59:59':'00:00:00');
+      const data={app_mode:'forecast',subjects:[owner],meta:{generated_at:stamp},
+        config:{forecast_as_of_date:asOf,module_labels:{sales_forecast:'销量预测'}}};
+      const mix=(config.cumulative??50)/100;
+      if(!models.has(mix))models.set(mix,mathFor(mix));
+      const isolated={ForecastMath:models.get(mix),memo,ranks:ranker(row,config),
+        addEventListener(){},removeEventListener(){}};
+      // Some launch campaigns overlap reservations. The launch parameter
+      // method must then consume the reservation forecast visible at that cutoff.
+      const includeSmall=stage==='small'||(stage==='launch'&&target.has_small!==false&&target.small_end_date>=asOf);
+      const point={stage,model,asOf,cutoff,hourEnd,includeSmall,hasSmall:target.has_small!==false};
+      const doc=document.implementation.createHTMLDocument();
+      const workspace=structuredClone(input);
+      if(stage==='small')workspace.tasks=[];
+      const root=evaluateWorkspace(doc,data,workspace,point,config,schemas,isolated);
+      return extract(root,point);
+    }
+    return {calculate,schemas};
+  }
+  return {create,dateKey,metricKey,pointKey};
+})();

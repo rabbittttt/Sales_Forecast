@@ -69,9 +69,7 @@ async function checkResearchNav({page,frame},origin) {
       generated_at:'2026-11-14T02:03:04',cutoff:'2026-11-13'}});
   });
   await page.route(origin + '/forecast/backtest/**', route => {
-    const params = new URL(route.request().url()).searchParams;
-    return route.fulfill({contentType:'text/html; charset=utf-8',body:params.get('section')==='tuning'?
-      '<body class="report-page"><main>参数建议</main>':report.replace('REVISION',revision)});
+    return route.fulfill({contentType:'text/html; charset=utf-8',body:report.replace('REVISION',revision)});
   });
   await page.route(origin + '/forecast/?*', route => {
     const query = new URL(route.request().url()).searchParams;
@@ -83,7 +81,7 @@ async function checkResearchNav({page,frame},origin) {
   const before = await frame.locator('#subjectSelect').inputValue();
   const section = view => frame.locator('[data-research-view="'+view+'"]');
   assert.deepEqual(await frame.locator('.forecast-main-nav > button').allTextContents(),['销量预测','预测研究']);
-  assert.deepEqual(await frame.locator('[data-research-view]').allTextContents(),['整体回测','单车复盘','参数优化']);
+  assert.deepEqual(await frame.locator('[data-research-view]').allTextContents(),['整体回测','历史盲测']);
   assert.equal(await frame.locator('#forecastSandboxActions a').count(),0);
   for (const width of [390,1440]) {
     await page.setViewportSize({width,height:900});
@@ -91,7 +89,7 @@ async function checkResearchNav({page,frame},origin) {
     assert(!await section('overview').isVisible());
     await tab('research').click();
     assert.equal(await nav.locator('.brand-mark').count(),0);
-    for (const [view,text] of [['overview','首销 · 总大定'],['review','trial'],['tuning','参数建议']]) {
+    for (const [view,text] of [['overview','首销 · 总大定'],['review','blind']]) {
       const control=section(view);
       if(view==='review'){
         const cells=embedded.locator('.matrix .heat');
@@ -113,13 +111,15 @@ async function checkResearchNav({page,frame},origin) {
         assert.deepEqual(await days('C'),['D1','D4','D6']);
         assert.equal(await embedded.locator('.matrix [title="收官日不参与预测"]').count(),2);
         await embedded.locator('.matrix tbody').filter({hasText:'测试车型 B'}).locator('[data-day="D23"]').click();
-        assert.match(await embedded.locator('dialog h2').textContent(),/D23 收盘/);
-        await embedded.locator('dialog [data-close]').click();
+        assert.match(await embedded.locator('#single h2').textContent(),/D23 收盘/);
+        await embedded.locator('#single [data-entry]').click();
+        assert.match(await embedded.locator('#detail h2').textContent(),/D23 收盘/);
+        await embedded.locator('#detail [data-close]').click();
         await embedded.locator('#model').selectOption('测试车型 A');
         await mode('key').click();
         // D35 is also seven days before closing. Count the single prediction once.
         assert.equal(await embedded.locator('.matrix .heat[title*="D35 收盘"]').count(),2);
-        assert.match(await embedded.locator('.heat-title').innerText(),/有效记录 8 \/ 11/);
+        assert.match(await embedded.locator('.heat-title').first().innerText(),/有效记录 8 \/ 11/);
         await mode('daily').click();
         assert.match(await axis.innerText(),/D10 收盘/);
         for(const state of ['实绩为零','未出数','待结算','缺实绩','0%'])assert((await cells.allTextContents()).includes(state));
@@ -136,10 +136,16 @@ async function checkResearchNav({page,frame},origin) {
         assert.deepEqual(await cells.allTextContents(),['+5']);
         await embedded.locator('#point').selectOption('D1 收盘');
         await cells.first().click();
-        await embedded.locator('dialog').filter({hasText:'准确率 80%'}).waitFor();
-        await embedded.getByRole('button',{name:'进入单车复盘'}).click();
+        await embedded.locator('#single').filter({hasText:'80%'}).waitFor();
+        await embedded.locator('#single [data-entry]').click();
+        await embedded.locator('#detail').filter({hasText:'准确率 80%'}).waitFor();
+        await embedded.locator('#detail [data-close]').click();
+        assert.deepEqual(await embedded.locator('[data-panel]').allTextContents(),['预测准确率','逐活动明细']);
+        await embedded.locator('[data-panel="cases"]').click();
+        await embedded.locator('[data-entry]').first().click();
+        await embedded.locator('#detail [data-close]').click();
+        await control.click();
       }
-      if(view==='tuning')await control.click();
       await embedded.locator('main').filter({hasText:text}).waitFor();
       const tools=frame.locator('.forecast-report-tools');
       if(view==='review') assert.equal(await tools.count(),0);
@@ -164,16 +170,12 @@ async function checkResearchNav({page,frame},origin) {
       assert(!await frame.locator('.app-shell').isVisible());
       const query=new URL(await frame.locator('#forecastStudyFrame').getAttribute('src')).searchParams;
       if(view==='review'){
-        assert.deepEqual(['sandbox','study','stage','day','label','metric'].map(k=>query.get(k)),
-          ['1','trial','launch','2026-11-13','D1 收盘','gross']);
+        assert.equal(query.get('study'),'blind');
+        assert.equal(query.get('sandbox'),'1');
+        assert.equal(query.get('stage'),'launch');
       }
     }
-    const weights=frame.locator('[data-weight-editor]');
-    await weights.click();
-    await embedded.locator('#forecastSandboxActions button').waitFor();
-    assert.equal(await embedded.locator('.forecast-main-nav').count(),0);
-    await weights.click();
-    await embedded.locator('main').filter({hasText:'参数建议'}).waitFor();
+    assert.equal(await frame.locator('[data-weight-editor]:visible').count(),0);
     if (width === 390) await frame.evaluate(() => history.back());
     else await tab('forecast').click();
     await frame.locator('.topbar').waitFor();
@@ -705,7 +707,7 @@ async function checkSharedImport(writer, reader) {
       await checkResearchNav(writer, server.origin);
       if(process.argv.includes('--research-only')){
         assert.deepEqual(errors, []);
-        console.log('PASS integrated forecast research and isolated weights');
+        console.log('PASS integrated comparison and isolated blind test');
         return;
       }
       await checkLayout(writer.page, writer.frame, {singleCampaign:true});

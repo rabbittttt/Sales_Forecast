@@ -16,6 +16,7 @@ FILES = ("dynamic/serve.py", "requirements.txt", "scripts/generate_html/main.py"
          "scripts/generate_html/server.py", "scripts/generate_html/config.json")
 # Only source files required by the research workspace. Never ship private reports.
 RESEARCH_FILES = (
+    "lab_inputs.py", "lab_engine.py", "lab_replay.js", "comparison.js",
     "archive.js", "attribution.py", "backtest_runtime.py", "intervals.py", "launch.cjs",
     "pending.html", "records.py", "replay.py", "report.css", "report.js", "report.py",
     "report_job.py", "run.py", "sandbox.html", "sandbox.js", "sandbox.py", "score.cjs",

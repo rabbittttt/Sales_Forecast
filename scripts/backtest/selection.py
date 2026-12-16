@@ -47,6 +47,11 @@ def _observed(edition, row, model, start):
     return _complete(observations.get(start + i * DAY) for i in range(row['day']))
 
 
+def relative_week(start, origin):
+    # Opening day through Sunday is W1, even when it is a partial week.
+    return 1 + ((origin - start).days + start.weekday()) // 7
+
+
 def enrich(edition, rows):
     """Return new records. Missing outcomes must not prevent computing a point forecast."""
     starts = defaultdict(list)
@@ -75,6 +80,9 @@ def enrich(edition, rows):
         metadata = dict(activity=row.get('activity') or f"{stage}|{model}|{start or ''}",
                         settled=end.isoformat() if end else None, pending=bool(end and end >= edition.as_of),
                         observed=observed)
+        if stage == 'steady' and start and row.get('asOf'):
+            metadata['week'] = relative_week(start, as_date(row['asOf']))
+            metadata['label'] = f"W{metadata['week']}"
         results.extend(dict(r, **metadata) for r in raw)
     return results
 
