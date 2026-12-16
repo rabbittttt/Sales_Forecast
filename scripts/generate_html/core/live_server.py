@@ -4,6 +4,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timezone
 import hashlib
+import hmac
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
@@ -22,6 +24,7 @@ from core.release import calculation_revision
 from core.live_versions import previous_published_page
 from core.external_imports import ImportConflict, ImportStore, valid_text
 from core.config import SUMMARY_REUSE_UNAVAILABLE, load_config
+from core.score_weights import publish_weights, read_weights, WeightConflict, weights_path
 from core.campaign_source import CampaignNotPublished, LEGACY_NAME, edition_signature, published_path
 from core.data_paths import (
     FORECAST_SUMMARY_NAME, PROJECT_ROOT, forecast_reference_directory,
@@ -76,6 +79,7 @@ def scan_inputs(input_dir: Path, project_root: Path = PROJECT_ROOT) -> InputSnap
     workbooks[edition] = (revision, int(digest, 16))
     config_path = Path(project_root) / "scripts" / "generate_html" / "config.json"
     config = load_config(config_path)
+    config["score_weights"] = read_weights(weights_path(project_root))["groups"]
     # The release directory/mtime can change on deployment with identical config.
     # The parsed settings are also the values used for the business-day decision.
     settings = json.dumps(config, sort_keys=True, ensure_ascii=False).encode("utf-8")
@@ -377,7 +381,7 @@ class ForecastServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def __init__(self, address, monitor: LiveMonitor, asset_dir: Path | None = None, instance_id="", public_prefix="/", *, import_db=None, source_templates=None, replay=None):
+    def __init__(self, address, monitor: LiveMonitor, asset_dir: Path | None = None, instance_id="", public_prefix="/", *, import_db=None, source_templates=None, replay=None, score_db=None):
         self.public_prefix = normalize_prefix(public_prefix)
         self.source_page = SourcePage(source_templates) if source_templates is not None else None
         self.monitor = monitor
@@ -386,6 +390,8 @@ class ForecastServer(ThreadingHTTPServer):
         self.replay_lock = threading.Lock()
         self.instance_id = instance_id
         self.imports = ImportStore(import_db) if import_db is not None else None
+        self.score_db = score_db
+        self.forecast_secret = os.environ.get("SALES_FORECAST_PROXY_SECRET", "")
         self.asset_dir = asset_dir
         super().__init__(address, ForecastHandler)
 
@@ -427,9 +433,45 @@ class ForecastHandler(BaseHTTPRequestHandler):
             LOGGER.exception("读写共享导入失败")
             reply({"error": "共享导入存储暂不可用"}, 503)
 
+    def _weight_admin(self):
+        secret = self.server.forecast_secret
+        keys = self.headers.get_all("X-PlanHub-Forecast-Key", [])
+        actors = self.headers.get_all("X-PlanHub-Forecast-Admin", [])
+        if (len(keys) == len(actors) == 1 and re.fullmatch(r"[a-f0-9]{64}", secret)
+                and keys[0].isascii() and hmac.compare_digest(keys[0], secret)
+                and re.fullmatch(r"[a-zA-Z0-9_.+@\\-]{1,100}", actors[0])):
+            return actors[0]
+        return None
+
+    def _save_weights(self):
+        def reply(code, **payload):
+            self._send(json.dumps(payload, ensure_ascii=False).encode(), "application/json; charset=utf-8", code)
+
+        actor = self._weight_admin()
+        if not actor:
+            return reply(403, error="仅工作台管理员可修改正式评分权重")
+        if (self.headers.get_content_type() != "application/json" or self.headers.get("X-Forecast-Weights") != "1"
+                or self.headers.get("Sec-Fetch-Site", "same-origin") not in {"same-origin", "none"}):
+            return reply(403, error="请求来源或格式无效")
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 16384:
+                return reply(413, error="评分设置大小无效")
+            data = json.loads(self.rfile.read(length))
+            reply(200, revision=publish_weights(self.server.score_db, actor, data)["revision"])
+        except WeightConflict:
+            reply(409, error="权重已被其他管理员更新，请刷新后重新核对")
+        except (ValueError, RecursionError, OverflowError):
+            reply(400, error="评分设置无效，请核对指标和权重合计")
+        except (OSError, sqlite3.Error):
+            LOGGER.exception("正式评分权重写入失败")
+            reply(503, error="评分权重暂时无法保存")
+
     def do_POST(self):
         path = urlsplit(self.path).path
-        if self.server.imports and path in ("/api/imports", self.server.public_prefix + "api/imports"):
+        if self.server.score_db and path in ("/api/score-weights", self.server.public_prefix + "api/score-weights"):
+            self._save_weights()
+        elif self.server.imports and path in ("/api/imports", self.server.public_prefix + "api/imports"):
             self._import_api()
         elif self.server.report_job and path in ("/api/backtest", self.server.public_prefix + "api/backtest"):
             action = self.headers.get("X-Forecast-Report")
@@ -565,6 +607,14 @@ class ForecastHandler(BaseHTTPRequestHandler):
             status = self.server.monitor.status()
             if status["error"]:
                 status["error"] = "后台读取或生成失败，详情见服务日志"
+            if self.server.score_db:
+                try:
+                    revision = read_weights(self.server.score_db)["revision"]
+                except (sqlite3.Error, OSError, ValueError):
+                    LOGGER.exception("正式评分权重读取失败")
+                    self.send_error(503, "Score settings unavailable")
+                    return
+                status = {**status, "weight_revision": revision, "weight_admin": bool(self._weight_admin())}
             data = json.dumps({**status, "instance": self.server.instance_id},
                               ensure_ascii=False).encode("utf-8")
             self._send(data, "application/json; charset=utf-8", head=head)
@@ -633,6 +683,17 @@ class ForecastHandler(BaseHTTPRequestHandler):
                 return
             if self.server.source_page:
                 content = self.server.source_page.render(content, revision)
+            if self.server.score_db:
+                try:
+                    settings = read_weights(self.server.score_db)
+                except (sqlite3.Error, OSError, ValueError):
+                    LOGGER.exception("正式评分权重读取失败")
+                    self.send_error(503, "Score settings unavailable")
+                    return
+                encoded = escape(json.dumps(settings, separators=(",", ":")))
+                admin = ' data-admin="1"' if not sandbox and self._weight_admin() else ''
+                meta = f'<meta name="forecast-weights" content="{encoded}"{admin}>'
+                content = content.replace(b"</head>", meta.encode() + b"</head>", 1)
             if folder is not None:
                 content = content.replace(b"</head>", b'<meta name="forecast-slices" content="api/slices"></head>', 1)
             if sandbox:

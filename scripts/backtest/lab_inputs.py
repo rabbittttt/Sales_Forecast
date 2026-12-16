@@ -18,7 +18,8 @@ def build(edition, summary, rows):
     """Share identical objects, preserving the candidate order and the mask at each cutoff."""
     points = sorted({snapshot_key(r['cutoff'], r.get('hourEnd')) for r in rows if not r.get('skip')})
     version = study.digest([Path(__file__)])
-    key = sha256(study.json_text([version, study.engine_version(), edition.signature, points]).encode()).hexdigest()
+    engine = study.engine_version(getattr(edition, 'weight_settings', None))
+    key = sha256(study.json_text([version, engine, edition.signature, points]).encode()).hexdigest()
     path = study.STORE / 'comparison' / (key + '.json')
     if path.is_file():
         try:

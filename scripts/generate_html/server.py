@@ -29,6 +29,7 @@ from core.live_server import (
 from core.live_versions import pin_version, prune_published_versions
 from core.release import page_revision, runtime_revision
 from core.renderer import FORECAST_PAGE_NAME
+from core.score_weights import weights_path
 
 
 ROOT = Path(__file__).resolve().parent
@@ -99,7 +100,7 @@ def main() -> int:
                           build_from_current_summary=lambda: build_page(input_dir, live_dir, reuse_summary_only=True))
     try:
         server = ForecastServer((args.host, args.port), monitor, live_dir / "forecast_assets", instance_id, args.public_prefix,
-                                import_db=import_db, replay=lambda day: build_page(input_dir, live_dir, reuse_summary_only=True, replay_day=day),
+                                import_db=import_db, score_db=weights_path(), replay=lambda day: build_page(input_dir, live_dir, reuse_summary_only=True, replay_day=day),
                                 source_templates=None if packaged else ROOT / "templates")
     except OSError:
         # Reopening the launcher should open the existing local service.

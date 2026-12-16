@@ -1330,6 +1330,16 @@
 .forecast-ranking-table details {display:inline-block; vertical-align:top; max-width:100%; text-align:start}
 .forecast-ranking-table summary {cursor:pointer; color:var(--score-accent)}
 
+.forecast-score-section-head .forecast-edit-weight {
+  display:inline-flex; align-items:center; margin-inline-start:10px; padding:3px 9px;
+  border:1px solid #b6cde4; border-radius:6px; background:var(--card); color:#14589f;
+  font:500 13px/1.45 var(--ui-font,sans-serif); cursor:pointer; white-space:nowrap;
+}
+.forecast-edit-weight:hover {background:#edf5fe}
+.forecast-edit-weight:focus-visible {outline:2px solid var(--primary); outline-offset:2px}
+.forecast-sandbox-dialog[data-official-weights] {width:min(42rem,94vw); max-height:92dvh}
+.forecast-sandbox-dialog[data-official-weights] input[type=number] {width:6em; flex-basis:6em}
+.forecast-sandbox-dialog[data-official-weights] select:disabled {color:var(--ink); opacity:1; appearance:none; border:0; background:none; text-align:right}
 .forecast-sandbox-dialog {
   box-sizing:border-box; width:min(36rem,94vw); max-height:86dvh; overflow:auto;
   padding:18px 20px; border:1px solid var(--line); border-radius:14px;

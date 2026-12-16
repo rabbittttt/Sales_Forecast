@@ -1243,7 +1243,7 @@
     return `<div class="forecast-score-page">${rankings}<section class="forecast-score-methodology">${single ? '' : title}${rules}</section></div>`;
   }
   const scoreCandidateLimit = 5;
-  function lifecycleScoreMarkup({title,targetName,ruleLabel='',referenceScope='',orderLabel='按有效总分降序',description,rules,rows,selected,empty,minimumEvidence=3,weighted=false}, methodologyHeading) {
+  function lifecycleScoreMarkup({title,weightGroup,targetName,ruleLabel='',referenceScope='',orderLabel='按有效总分降序',description,rules,rows,selected,empty,minimumEvidence=3,weighted=false}, methodologyHeading) {
     const metrics = rules.map(rule => ({
       key:rule.key,
       label:rule.label,
@@ -1271,7 +1271,7 @@
     });
     const table = renderForecastRankingTable({title, metrics, candidates, empty, targetName});
     const scope = referenceScope ? `<small class="forecast-score-scope">${esc(referenceScope)}</small>` : '';
-    const ranking = `<section class="forecast-score-detail"><div class="forecast-score-section-head"><div><h4>${esc(title)}</h4>${scope}</div><span>TOP ${scoreCandidateLimit} · ${esc(orderLabel)}</span></div>${table}</section>`;
+    const ranking = `<section class="forecast-score-detail"><div class="forecast-score-section-head"><div><h4>${esc(title)}</h4>${weightGroup?weightButton(weightGroup):''}${scope}</div><span>TOP ${scoreCandidateLimit} · ${esc(orderLabel)}</span></div>${table}</section>`;
     const ruleRows = rules.map((rule, index) => `<tr><td><b>${esc(rule.label)}</b></td><td>${metrics[index].weight}</td><td>${esc(rule.rule)}</td><td>${esc(rule.missing || '任一侧缺失时不计分')}</td></tr>`).join('');
     const methodology = `<div class="forecast-score-formula">${methodologyHeading}${ruleLabel ? `<h4>${esc(ruleLabel)}</h4>` : ''}${weighted ? '<span>各项贡献分之和</span>' : '<span>有效单项相似度之和</span><i>÷</i><span>有效项数</span>'}<strong>= 有效总分</strong></div><p data-score-explanation>${esc(description)}${weighted ? ' 车系、价格按配置权重封顶，其余有效项按比例分配剩余权重。' : ''} 自动推荐至少需 ${minimumEvidence} 项有效证据，证据不足的车型仍可人工选择。</p><div class="forecast-score-rule-box"><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div></div>`;
     return {ranking, methodology};

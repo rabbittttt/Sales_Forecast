@@ -138,7 +138,7 @@ const ComparisonReplay=(()=>{
       const owner={id:'replay',name:target.primary_generation||target.name,type:'generation',modules:['sales_forecast']};
       const stamp=asOf+'T'+(Number.isInteger(hourEnd)?String(hourEnd).padStart(2,'0')+':59:59':'00:00:00');
       const data={app_mode:'forecast',subjects:[owner],meta:{generated_at:stamp},
-        config:{forecast_as_of_date:asOf,module_labels:{sales_forecast:'销量预测'}}};
+        config:{score_weights:input.score_weights,forecast_as_of_date:asOf,module_labels:{sales_forecast:'销量预测'}}};
       const mix=(config.cumulative??50)/100;
       if(!models.has(mix))models.set(mix,mathFor(mix));
       // Some launch campaigns overlap reservations. The launch parameter

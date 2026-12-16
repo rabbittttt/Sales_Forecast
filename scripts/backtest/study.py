@@ -22,21 +22,25 @@ def digest(files):
     return h.hexdigest()
 
 
-def engine_version():
+def engine_version(weight_settings=None):
+    if weight_settings is None:
+        from core.score_weights import read_weights
+        weight_settings = read_weights()
     source = ROOT / 'scripts' / 'generate_html'
     # Report decoration is not a model input. The workspace, replay and all
     # executable scoring templates, including defaults, define one method set.
-    return digest([*HERE.glob('*.cjs'), HERE / 'replay.py', HERE / 'run.py',
+    code = digest([*HERE.glob('*.cjs'), HERE / 'replay.py', HERE / 'run.py',
                    *(p for p in source.glob('core/*.py') if p.name not in {'live_server.py','live_versions.py','release.py'}),
                    *source.glob('modules/*.py'),
                    *(p for p in source.glob('templates/*.js') if p.name not in {'forecast-research.js', 'forecast-live.js'}),
                    source / 'templates/dashboard.html'])
+    return hashlib.sha256((code + json.dumps(weight_settings, sort_keys=True)).encode()).hexdigest()
 
 
-def version():
+def version(weight_settings=None):
     analysis = ('lab_inputs.py', 'lab_engine.py', 'lab_replay.js', 'selection.py', 'study.py',
                 'intervals.py', 'attribution.py', 'records.py', 'archive.js', 'verify.js')
-    return digest([HERE / name for name in analysis])[:12] + '-' + engine_version()[:12]
+    return digest([HERE / name for name in analysis])[:12] + '-' + engine_version(weight_settings)[:12]
 
 
 def json_text(value):

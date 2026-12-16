@@ -126,7 +126,11 @@
       const status = await response.json();
       latestStatus = status;
       renderDiagnostic();
-      if (status.revision && status.revision !== revision) {
+      const settings=document.querySelector('meta[name="forecast-weights"]');
+      const weightsChanged=settings && (JSON.parse(settings.content).revision!==status.weight_revision ||
+        (settings.dataset.admin==='1')!==status.weight_admin);
+      if(document.querySelector('dialog[data-official-weights][open]'))return;
+      if (weightsChanged || (status.revision && status.revision !== revision)) {
         // The dashboard saves the current model and manual inputs on pagehide.
         location.reload();
       } else {

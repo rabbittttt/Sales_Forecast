@@ -12,6 +12,7 @@ from core.forecast_summary import (
 from core.model_identity import stage_name, has_reservation, PRESALE_PRICE
 from core.models import Subject
 from core.summary_sqlite import Cell
+from core.score_weights import read_weights
 from modules.sales_forecast import SalesForecastModule
 
 
@@ -53,6 +54,7 @@ class Sheet:
 
 class Edition:
     def __init__(self, workbook):
+        self.weight_settings = read_weights()
         sheets = []
         for sheet in workbook.worksheets:
             rows = sheet.iter_rows(values_only=True)
@@ -163,7 +165,9 @@ class Edition:
             dashboard = module.build(None, Subject('backtest', '全部车型', 'group'))
         if dashboard is None:
             return None
-        return dashboard.views['week']['pages']['预测方案']['workspace']['data']
+        data = dashboard.views['week']['pages']['预测方案']['workspace']['data']
+        data["score_weights"] = self.weight_settings["groups"]
+        return data
 
     def small_hour(self, model, start, count):
         return self.elapsed_hour(model, start, count, '小订')

@@ -89,7 +89,7 @@ function replayPage({data, target, checkpoint}) {
   const main = {
     app_mode: 'forecast', subjects: [owner], raw_files: [], chart_assets: {},
     meta: {generated_at: timestamp(checkpoint)},
-    config: {forecast_as_of_date: checkpoint.asOf, module_order: ['sales_forecast'],
+    config: {score_weights:data.score_weights, forecast_as_of_date: checkpoint.asOf, module_order: ['sales_forecast'],
       module_labels: {sales_forecast: '销量预测'}, grain_labels: {week: '周'}},
   };
   // Always select the campaign through linkedForecastData(). The generic landing

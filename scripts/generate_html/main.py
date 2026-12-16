@@ -30,6 +30,7 @@ from core.models import Subject
 from core.campaign_source import campaign_batch, preferred_source, published_path
 from core.model_identity import FORECAST_SOURCE_PATH
 from core.renderer import render_dashboard, forecast_manifest
+from core.score_weights import read_weights
 from core.summary_sqlite import SummaryDatabaseError, open_workbook
 from core.validation import validate_manifest
 from modules.registry import MODULES
@@ -389,7 +390,7 @@ def _build(input_dir, output_file, *, disable_sales_forecast=False, campaign_rev
                 "generated_at": replay_day.isoformat() + "T23:59:59" if replay_day else datetime.now().isoformat(timespec="seconds"),
                 "input_dir": str(input_dir),
             },
-            "config": config,
+            "config": {**config, "score_weights": read_weights()["groups"]},
             "subjects": [subject.to_dict() for subject in subjects],
             "dashboards": dashboards,
         }, forecast_disabled=disable_sales_forecast)

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from core.score_weights import FIELDS
 from core.template_assets import read_template
 
 import json
@@ -539,6 +540,9 @@ class ForecastMathTests(unittest.TestCase):
         }
         expected['small_hourly'] = expected['hourly']
         self.assertEqual(weights.keys(), expected.keys())
+        field_sets = {k if k in {"small", "steady"} else "small.hourly" if k == "small_hourly"
+                      else "launch." + k: set(v) for k, v in weights.items()}
+        self.assertEqual(field_sets, FIELDS)
         for task, changes in expected.items():
             with self.subTest(task=task):
                 self.assertAlmostEqual(sum(weights[task].values()), 1)

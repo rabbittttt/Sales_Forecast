@@ -57,11 +57,11 @@ def score(case, truth, predictions):
                'status': status, 'reason': reason}
 
 
-def cache_directory(summary, edition_signature=''):
+def cache_directory(summary, edition_signature='', weight_settings=None):
     # Each result belongs to the exact data edition and production/replay code.
     digest = hashlib.sha256(summary.read_bytes())
     digest.update(str(edition_signature).encode())
-    digest.update(study.engine_version().encode())
+    digest.update(study.engine_version(weight_settings).encode())
     folder = study.STORE / digest.hexdigest()
     folder.mkdir(parents=True, exist_ok=True)
     return folder
@@ -74,7 +74,7 @@ def cache_path(folder, case):
 
 def evaluate(edition, summary, cases, workers=1):
     grouped, rows = defaultdict(list), []
-    cache = cache_directory(summary, getattr(edition, 'signature', ''))
+    cache = cache_directory(summary, getattr(edition, 'signature', ''), getattr(edition, 'weight_settings', None))
     for case in cases:
         truth = expected(case, edition)
         # Schedule work only. Never pass future coverage or truth to the calculator.
@@ -109,7 +109,7 @@ def run_batches(edition, summary, batches, number, cache):
     """Reuse only predictions with identical replay inputs, never actuals or scores."""
     rows = []
     worker = None
-    engine = study.engine_version().encode()
+    engine = study.engine_version(getattr(edition, 'weight_settings', None)).encode()
     reused = computed = 0
     try:
         for i, ((cutoff, hour), items) in enumerate(batches, 1):
@@ -197,7 +197,7 @@ def main():
     cases = list(checkpoints(edition, days, args.stage or ('small', 'launch', 'steady'), args.model, include_open=True))
     if not cases:
         parser.error('指定条件未找到可回测的历史活动')
-    params = study.version()
+    params = study.version(edition.weight_settings)
     raw = evaluate(edition, summary, cases, args.workers)
     # Reject an edition change between loading, browser evaluation and publication.
     with open_workbook(forecast_database_path(), source_path=summary, signature=signature):

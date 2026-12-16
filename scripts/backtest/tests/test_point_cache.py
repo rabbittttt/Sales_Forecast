@@ -52,6 +52,21 @@ class PointTests(TestCase):
             evaluate('third')
             self.assertEqual(worker.stdin.write.call_count, 5)
 
+    def test_official_weights_partition_caches_and_pin_the_running_edition(self):
+        initial = {'revision': 0, 'groups': {}}
+        changed = {'revision': 1, 'groups': {'small.hourly': {
+            'hour_slope': .42, 'hour_progress': .24, 'release_hour': .16, 'series': .1, 'price': .08}}}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(run.study, 'STORE', Path(tmp)):
+            summary = Path(tmp) / 'summary'
+            summary.write_bytes(b'unchanged')
+            before = run.cache_directory(summary, 'batch', initial)
+            pinned = run.study.version(initial)
+            with patch('core.score_weights.read_weights', return_value=changed):
+                self.assertNotEqual(run.cache_directory(summary, 'batch'), before)
+                self.assertNotEqual(run.study.version(), pinned)
+                self.assertEqual(run.cache_directory(summary, 'batch', initial), before)
+                self.assertEqual(run.study.version(initial), pinned)
+
     def test_style_and_research_navigation_are_not_engine_inputs(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(run.study, 'ROOT', Path(tmp)):
             ui = Path(tmp) / 'scripts/generate_html/templates'

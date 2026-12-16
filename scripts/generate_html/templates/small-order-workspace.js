@@ -129,14 +129,14 @@
 
 
       const dailyScore={
-        targetName:target.name,
+        weightGroup:'small',targetName:target.name,
         title:'小订参考车型排名与逐项得分',ruleLabel:'小订逐日',orderLabel:'评分达标优先，组内按得分降序',
         referenceScope:'用于小订累计完成度、小订到天基础曲线、每日斜率（仅展示）。本榜主辅标记对应累计完成度。',
         description:'小订量相似度取同期量的较小值÷较大值，双方为零计100%，仅一方为零计0%。当前有同期实绩而候选缺失时，该候选不自动推荐。',
         rules:smallScoreRules,rows:ranked().slice(0,scoreCandidateLimit),selected:selects.map(select=>select.value),
         empty:'暂无同时具备历史最终小订和可评分字段的候选车型',minimumEvidence,weighted:true
       };
-      const hourlyScore={targetName:target.name,ruleLabel:'D1 分时',title:'按发布时间与分时曲线选择参考',referenceScope:'用于 D1 小订分时预测。',description:'按发布后的相对小时比较。',rules:hourlyRules,rows:ranked('hourly').slice(0,scoreCandidateLimit),selected:groups.hourly.selects.map(select=>select.value),empty:'暂无可比较的真实分时曲线',minimumEvidence:1,weighted:true};
+      const hourlyScore={weightGroup:'small.hourly',targetName:target.name,ruleLabel:'D1 分时',title:'按发布时间与分时曲线选择参考',referenceScope:'用于 D1 小订分时预测。',description:'按发布后的相对小时比较。',rules:hourlyRules,rows:ranked('hourly').slice(0,scoreCandidateLimit),selected:groups.hourly.selects.map(select=>select.value),empty:'暂无可比较的真实分时曲线',minimumEvidence:1,weighted:true};
       workspace.querySelector('[data-small-score]').innerHTML=renderLifecycleScorePage(dailyScore,hourlyScore);
     };
     const enforceDistinctRefs=()=>{const used=new Set();selects.forEach(select=>{if(select.value&&used.has(select.value))select.value='';if(select.value)used.add(select.value)});selects.forEach(select=>{for(const option of select.options)option.disabled=!!option.value&&(sameModel(option.dataset.model||option.textContent,targetState().name)||selects.some(other=>other!==select&&other.value===option.value))})};
