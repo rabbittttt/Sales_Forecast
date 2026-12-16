@@ -60,3 +60,53 @@ class ComparisonTests(TestCase):
         row = dict(stage='small', model='A', activity='campaign', start='2026-04-01', end='2026-04-08')
         self.assertEqual(lab_inputs.actual_curves(edition, [row, row]),
                          {'campaign': {'small_orders': [0, None, 5]}})
+
+    def test_verified_defaults_for_all_stages_exclude_mismatch_and_cache_only_predictions(self):
+        import lab_engine
+        with tempfile.TemporaryDirectory() as tmp, patch.object(study, 'STORE', Path(tmp)):
+            records = [
+                ('small', '小订预测', 'small_orders', 0, None), ('small', '小订预测', 'small_orders', 93, 9),
+                ('launch', '进度法', 'gross', None, 12), ('launch', '参数法', 'gross', 50, 12),
+                ('steady', '滚动平销', 'W2', 300, None)]
+            rows = [dict(stage=k, method=m, activity=k, model=k, asOf='2026-05-02',
+                         cutoff='2026-05-01' if h is None else '2026-05-02', metric=t, hourEnd=h,
+                         actual=100, prediction=q) for k,m,t,q,h in records]
+            def compute(inputs, points):
+                self.assertEqual(len(points), 4)
+                self.assertTrue(all('actual' not in p and 'prediction' not in p for p in points))
+                return [{m+'/'+t:q for k,m,t,q,h in records if k==p['stage'] and h==p['hourEnd']} for p in points]
+            with patch.object(lab_engine,'_run_checks',side_effect=compute) as check:
+                lab_engine.verify({'key':'A'}, rows)
+                self.assertTrue(all(r['check']=='一致' for r in rows))
+                self.assertEqual([r['baseline'] for r in rows],[0,93,None,50,300])
+                rows[3]['prediction']=51
+                lab_engine.verify({'key':'A'}, rows)
+                self.assertTrue(rows[3]['mismatch'])
+                self.assertEqual(check.call_count,1)
+                lab_engine.verify({'key':'B'},rows)
+                self.assertEqual(check.call_count,2)
+
+    def test_empty_steady_window_skipped_without_losing_partial_pending_or_zero(self):
+        import run
+        with tempfile.TemporaryDirectory() as tmp, patch.object(study,'STORE',Path(tmp)):
+            summary=Path(tmp)/'data'
+            summary.write_text('summary')
+            cases=[dict(model=k, stage='steady', day=1, asOf='2026-01-05',cutoff='2026-01-04')
+                   for k in ('missing','real zero','one week')]
+            def actual(model, begin, end):
+                if begin==date(2026,1,12) and end==date(2026,1,18):
+                    return {'real zero':0,'one week':10}.get(model)
+            edition=SimpleNamespace(as_of=date(2026,2,2),steady_actual=actual)
+            def run_selected():
+                with patch.object(run,'run_batches',return_value=[]) as calculate:
+                    skipped=run.evaluate(edition,summary,cases)
+                    items=calculate.call_args.args[2][0][1]
+                    return skipped, [c['model'] for c,truth in items]
+            skipped,covered=run_selected()
+            self.assertEqual(len(skipped),5)
+            self.assertTrue(all(row['status']=='缺实绩' for row in skipped))
+            self.assertEqual(covered,['real zero','one week'])
+            edition.as_of=date(2026,2,1)
+            skipped,covered=run_selected()
+            self.assertEqual(len(skipped),0)
+            self.assertEqual(len(covered),3)

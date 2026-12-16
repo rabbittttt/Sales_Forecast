@@ -35,9 +35,9 @@ def csv_file(path, header, rows):
 
 def publish(out, rows, as_of, signature, days):
     from selection import summarize
-    import tuning
+    from selection import original
     import study
-    rows = [r for r in rows if tuning.original(r)]
+    rows = [r for r in rows if original(r)]
     from core.data_paths import forecast_summary_path, forecast_database_path
     from core.summary_sqlite import open_workbook
     from replay import Edition
@@ -47,6 +47,8 @@ def publish(out, rows, as_of, signature, days):
         edition = Edition(book)
         edition.signature = book.signature
     inputs = lab_inputs.build(edition, source, rows)
+    from lab_engine import verify
+    verify(inputs, rows)
     curves = lab_inputs.actual_curves(edition, rows)
     parameters = {'testBatch': study.test_batch(signature)}
     import intervals
@@ -61,7 +63,7 @@ def publish(out, rows, as_of, signature, days):
     detail = {'stage':'阶段', 'model':'车型或活动', 'label':'判定时点', 'day':'阶段日序','week':'平销起报周序', 'asOf':'计算业务日期', 'cutoff':'观测截止日期',
               'hourEnd':'含截至小时', 'hourBasis':'分时口径', 'method':'预测方法', 'metric':'指标', 'periodStart':'验真开始',
               'periodEnd':'验真结束', 'prediction':'预测量', 'actual':'实际量', 'error':'预测减实际', 'status':'状态', 'reason':'原因',
-              'direct_share':'直接大定占比', 'gross_minus_5pp':'占比下调5个百分点总大定', 'gross_plus_5pp':'占比上调5个百分点总大定',
+              'direct_share':'直接大定占比', 'baseline':'方案A复算量', 'check':'方案A核对',
               'conversion':'小订转化率', 'path':'生效的平销趋势来源', 'ownWeight':'自身权重', 'weeklyRatio':'周倍率',
               'blind':'盲订标签', 'progressRefs':'小订进度参考', 'hourlyRefs':'小订分时参考', 'conversion_refs':'转化率参考',
               'direct_share_refs':'占比参考', 'references':'平销参考'}
@@ -83,6 +85,8 @@ def publish(out, rows, as_of, signature, days):
 
     groups, paired = defaultdict(list), defaultdict(list)
     for r in rows:
+        if r.get('mismatch'):
+            continue
         groups[(r['stage'], r['label'], r['method'], r['metric'], '全部')].append(r)
         if r['stage'] == 'launch' and r['method'] in {'参数法','进度法'}:
             paired[r['model'], r['label'], r['cutoff'], r['metric']].append(r)
@@ -110,9 +114,9 @@ def publish(out, rows, as_of, signature, days):
     (out / '回测报告.html').write_text(render_view(meta, appendix, payload), encoding='utf-8')
 
 
-BASIS = """<p>活动日程按当前配置重建，历史补录、人工改参和延期版本不可恢复。开订时刻缺失时，分时从首笔正数所在小时起算。未收官的活动不计入已结算样本。</p>
+BASIS = """<p>活动日程按当前配置重建，历史补录、人工改参和延期版本不可恢复。开订前和首销前截至前一日收盘。开始时刻缺失时，分时从首笔正数所在小时起算。未收官的活动不计入已结算样本。</p>
     <p>单次准确率为 1 减去绝对偏差与实绩之比，最低为 0%。实绩为零时只计台数偏差。净偏差为预测减实绩之和，正数为高估，负数为低估。WAPE 为绝对偏差总和除以实绩总和，实绩合计为零时留空。</p>
-    <p>平销从开始日到首个周日为 W1，之后每周一递增。起报当周含开周短周。方案整体准确率为 1 减 WAPE，最低为 0%，只比较该列同一方法且所有方案均出数的已结算活动。单车曲线固定同一起报时点。</p>\n    <p>出数覆盖按有实绩的记录计算。共同样本要求同一时点各方法同时有数。留档按发布时的默认状态复现，可能早于收盘，仅列入逐活动明细。</p>"""
+    <p>平销从开始日到首个周日为 W1，之后每周一递增。起报当周含开周短周。方案整体准确率为 1 减 WAPE，最低为 0%，只比较该列同一方法且所有方案均出数的已结算活动。单车曲线固定同一起报时点。改善按各活动的绝对偏差比较，近期取结算日期最近的 5 个共同活动。稳定性逐个剔除活动后比较 WAPE。</p>\n    <p>出数覆盖按有实绩的记录计算。共同样本要求同一时点各方法同时有数。留档按发布时的默认状态复现，可能早于收盘，仅列入逐活动明细。</p>"""
 
 
 DATA_TAG = '<script type="application/json" id="study-data">'
@@ -120,7 +124,7 @@ DATA_TAG = '<script type="application/json" id="study-data">'
 
 def render_view(meta, appendix, payload):
     """Render only presentation around an already computed report."""
-    from tuning import ORIGINAL
+    from study import ORIGINAL
     from lab_engine import bundle
     import study
     meta = meta.replace('收盘日序 all', '全周期逐日收盘 · 平销逐周起报')
@@ -131,12 +135,17 @@ def render_view(meta, appendix, payload):
     <section id="filters">
       <label>阶段<select id="stage"></select></label><label>目标<select id="metric"></select></label>
       <label>时点<select id="point"></select></label><label>方法<select id="method"></select></label>
-      <label>车型或活动<select id="model"></select></label><div id="case-filters" hidden><label>偏差方向<select id="direction"><option value="">全部</option><option>高估</option><option>低估</option><option>准确</option><option value="正常">正常（±10% 内）</option><option>未出数</option><option>待结算</option><option>缺实绩</option></select></label>
+      <label>车型或活动<select id="model"></select></label>
+    </section>
+    <div class="report-status"><strong>预测准确率</strong><p class="report-meta">{meta}</p></div>
+    <main id="results"></main>
+    <details id="case-list"><summary>逐活动明细</summary>
+      <div id="case-filters"><label>偏差方向<select id="direction"><option value="">全部</option><option>高估</option><option>低估</option><option>准确</option><option value="正常">正常（±10% 内）</option><option>未出数</option><option>待结算</option><option>缺实绩</option><option>核对异常</option></select></label>
       <label>绝对偏差下限（台）<input type="number" id="minimum" min="0" placeholder="不限"></label>
       <label>记录来源<select id="source"><option value="">全部来源</option><option>当日留档</option><option>现有汇总回算</option></select></label></div>
-    </section>
-    <nav><button data-panel="methods">预测准确率</button><button data-panel="cases">逐活动明细</button><p class="report-meta">{meta}</p></nav>
-    <main id="results"></main><dialog id="detail"></dialog>
+      <div id="case-table"></div>
+    </details>
+    <dialog id="detail"></dialog>
     <dialog id="parameters" aria-labelledby="editTitle"></dialog>
     {appendix}
     {DATA_TAG}{payload}</script>

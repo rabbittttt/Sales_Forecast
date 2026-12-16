@@ -537,25 +537,12 @@ class ForecastHandler(BaseHTTPRequestHandler):
                        status=200 if path == "/healthz" or healthy else 503, head=head)
         elif path == "/api/imports" and self.server.imports:
             self._import_api(head)
-        elif (path == "/api/research" or
-              (path in ("/", "/" + FORECAST_PAGE_NAME) and
-               parse_qs(urlsplit(self.path).query).get("sandbox") == ["1"] and
-               "study" in parse_qs(urlsplit(self.path).query))):
-            reader = getattr(self.server, "research", None)
-            if not reader:
-                self.send_error(404)
-                return
-            query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
-            try:
-                content, mime = reader(query, path == "/api/research")
-            except (ValueError, KeyError, IndexError, OverflowError):
-                self.send_error(400, "Invalid forecast checkpoint")
-                return
-            except (OSError, RuntimeError):
-                LOGGER.exception("历史回放批次不可用")
-                self.send_error(503, "Forecast edition unavailable")
-                return
-            self._send(content, mime + "; charset=utf-8", head=head)
+        elif path == "/api/research":
+            self.send_error(404)
+        elif path in ("/", "/" + FORECAST_PAGE_NAME) and "study" in parse_qs(urlsplit(self.path).query):
+            self.send_response(302)
+            self.send_header("Location", "./?workspace=overview")
+            self.end_headers()
         elif path == "/api/slices" and self.server.monitor.slices_dir is not None:
             folder = self.server.monitor.slices_dir
             days = sorted((p.stem for p in folder.glob("????-??-??.html")

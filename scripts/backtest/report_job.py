@@ -153,6 +153,9 @@ class ReportJob:
                     if match := re.search(r'已计算 (\d+/\d+) 个数据截点', line):
                         with self.lock:
                             self.progress = match[1]
+                    elif match := re.search(r'方案 A 核对 (\d+/\d+)', line):
+                        with self.lock:
+                            self.progress = '核对 A ' + match[1]
                     if 'playwright' in line.lower() or 'browserType.launch' in line:
                         message = '回测浏览器环境不可用'
                     elif '未找到可回测的历史活动' in line:

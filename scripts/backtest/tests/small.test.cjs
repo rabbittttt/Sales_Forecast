@@ -44,3 +44,9 @@ test('分时缺测与结束后回填均记录原因，缺测不记为零单', ()
   assert.equal(closed.prediction, null);
   assert.match(closed.reason, /已结束/);
 });
+
+test('pre-opening estimates can only use the pre-opening stage', ()=>{
+  const c={asOf:d1,preOpen:true};
+  assert.equal(read(c,{stage:'before',total:480}).prediction,480);
+  assert.throws(()=>read(c,{stage:'d1',total:480}),/时点不匹配/);
+});

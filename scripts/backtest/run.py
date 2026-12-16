@@ -30,7 +30,7 @@ def expected(case, edition):
     if stage == 'steady':
         return {('滚动平销', key): (edition.steady_actual(model, a, b), a.isoformat(), b.isoformat())
                 for key, (a, b) in steady_periods(as_date(case['asOf'])).items()}
-    methods = ['小订预测'] if stage == 'small' else ['进度法', '参数法']
+    methods = ['小订预测'] if stage == 'small' else ['参数法'] if case.get('preOpen') else ['进度法', '参数法']
     metrics = ['small_orders'] if stage == 'small' else ['small_to_big', 'direct', 'gross']
     return {(method, metric): (edition.terminal(model, metric), '', '') for method in methods for metric in metrics}
 
@@ -77,9 +77,13 @@ def evaluate(edition, summary, cases, workers=1):
     cache = cache_directory(summary, getattr(edition, 'signature', ''))
     for case in cases:
         truth = expected(case, edition)
+        # Schedule work only. Never pass future coverage or truth to the calculator.
+        if (case['stage'] == 'steady' and as_date(truth['滚动平销', '4W'][2]) < edition.as_of
+                and all(value is None for value, _, _ in truth.values())):
+            case = dict(case, skip='四个目标周均缺完整锁单实绩')
         # The production steady page refuses to bridge any missing elapsed
         # day, even if a weekly total is available. Check only the visible prefix.
-        if case['stage'] == 'steady' and case['day'] > 1:
+        if case['stage'] == 'steady' and not case.get('skip') and case['day'] > 1:
             locks = edition.daily.get(case['model'], {})
             cutoff = as_date(case['cutoff'])
             if any(not quantity(locks.get(cutoff - i * DAY)) for i in range(case['day'] - 1)):
@@ -153,7 +157,6 @@ def run_batches(edition, summary, batches, number, cache):
             for index, (case, truth) in enumerate(items):
                 predictions = results[index]
                 rows.extend(score(case, truth, predictions))
-                # The sandbox must still see only the current edition's cache.
                 study.atomic(cache_path(cache, case), predictions)
                 if index in pending:
                     study.atomic(cache_path(study.STORE / 'points', case),
@@ -205,7 +208,7 @@ def main():
     rows = enrich(edition, raw)
     for row in rows:
         row.update(batch=signature, params=params, source='现有汇总回算')
-    study.remember(rows, signature, params)
+    study.mark_test_batch(signature)
     destination.mkdir(parents=True, exist_ok=True)
     batches = destination / '批次'
     batches.mkdir(exist_ok=True)

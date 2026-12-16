@@ -40,28 +40,27 @@ function workspace(share, directFloor) {
   return {root, applied};
 }
 
-test('valid zero share, out-of-range stress, and observed direct-order floor', async () => {
+test('zero share retains observed floor without rewriting forecast controls', async () => {
   const {root, applied} = workspace(0, 20);
   const rows = await readLaunch(root, {hasSmall: true});
   const gross = rows.find(r => r.method === '参数法' && r.metric === 'gross');
   assert.equal(gross.prediction, 120);
   assert.equal(gross.direct_share, 0);
-  assert.equal(gross.gross_minus_5pp, null);
-  assert.equal(gross.gross_plus_5pp, 120);
-  assert.deepEqual(applied, [.05]);
+  assert.equal('gross_minus_5pp' in gross, false);
+  assert.equal('gross_plus_5pp' in gross, false);
+  assert.deepEqual(applied, []);
   assert.equal(gross.direct_share_refs, '历史车型甲');
   assert.ok(rows.filter(r => r.method === '进度法').every(r =>
     r.prediction === null && r.reason === 'D1参考累计完成率不足'));
 });
 
-test('100% is excluded and an observed zero remains a scoreable prediction', async () => {
+test('high share is left unchanged and a real zero remains scoreable', async () => {
   const {root, applied} = workspace(.95, 0);
   root._forecastComparison.scenarios.progress = {available: true, small: 0, direct: 7, gross: 7};
   const rows = await readLaunch(root, {hasSmall: true});
   const gross = rows.find(r => r.method === '参数法' && r.metric === 'gross');
-  assert.equal(gross.gross_plus_5pp, null);
-  assert.equal(gross.gross_minus_5pp, 1000);
-  assert.deepEqual(applied, [.9]);
+  assert.equal(gross.direct_share, .95);
+  assert.deepEqual(applied, []);
   assert.deepEqual(rows[0], {method: '进度法', metric: 'small_to_big', prediction: 0, predictedParts: {small_to_big: 0, direct: 7, gross: 7}, reason: ''});
 });
 

@@ -9,7 +9,7 @@
   --type-table:13px; --type-body:14px; --type-note:12px;
 }
 * { box-sizing:border-box }
-[hidden],#engine,.embedded>h1,.embedded>header,#outcome:empty,#error:empty,p:empty {display:none}
+[hidden],.embedded>h1,p:empty {display:none}
 body {
   margin:0; padding:0 0 24px; background:var(--page); color:var(--ink);
   font:var(--type-table)/1.5 var(--ui-font); font-variant-numeric:tabular-nums;
@@ -50,12 +50,11 @@ button.main:focus-visible {outline-color:var(--ink); outline-offset:2px}
 #filters [hidden] {display:none}
 .report-page #filters {grid-template-columns:1fr 1.2fr 1.35fr 1.35fr 1.9fr}
 #case-filters {grid-template-columns:repeat(3,minmax(0,1fr)); grid-column:1/-1; padding-bottom:4px}
-.report-page nav {
-  display:flex; align-items:center; flex-wrap:wrap; gap:0 6px; padding:0 var(--navigation-gutter);
-  min-height:56px; background:var(--card); border-bottom:1px solid var(--line);
-}
-nav [data-panel] {min-height:56px; padding:0 16px; border:0; border-radius:0; color:var(--muted); font-weight:500}
-nav [data-panel][aria-pressed=true] {background:var(--primary-soft); color:var(--primary-strong); font-weight:600; box-shadow:inset 0 -2px var(--primary)}
+.report-status {display:flex; flex-wrap:wrap; align-items:center; padding:4px var(--navigation-gutter) 8px; background:var(--card); gap:8px}
+.report-status strong {font-size:13px}
+#case-list summary {cursor:pointer}
+#case-filters {margin:10px 0}
+#case-list .scroll {max-height:52vh}
 .report-meta {margin:4px 0 4px auto; color:var(--muted); font-size:var(--type-note)}
 main {padding:var(--dashboard-gap) var(--navigation-gutter) 0; min-width:0}
 .panel,body>details,dialog {
@@ -73,7 +72,6 @@ summary {font-weight:600; padding:4px 0}
 .report-note {margin:0 0 12px; color:var(--ink-2)}
 .report-note b {color:var(--primary-strong)}
 .report-note p {margin:0 0 4px}
-#results>.panel h2:has(+ p button[data-move]) {display:flex; align-items:center}
 .pagination {display:flex; justify-content:flex-end; align-items:center; margin:0 0 10px}
 .scroll {overflow:auto; border:1px solid var(--line); border-radius:10px; max-height:60vh}
 table {border-collapse:separate; border-spacing:0; min-width:100%; font-size:var(--type-table)}
@@ -90,57 +88,17 @@ dialog button[data-close] {float:right; margin-left:8px}
 dialog h2 {font-size:16px}
 dialog details {margin-top:14px}
 
-/* The two sides share one cut-off. Only blind mode adds locking and reveal actions. */
-.sandbox-page #filters {grid-template-columns:1.6fr 1.6fr 1fr 1.1fr 1.65fr auto; border-bottom:1px solid var(--line)}
-.sandbox-page #filters:has(#activityFilter[hidden]) {grid-template-columns:1.6fr 1fr 1.1fr 1.65fr auto}
-.blind-switch {display:flex; align-items:center; gap:8px; align-self:center; min-height:44px; padding-inline:12px 4px; font-size:14px; font-weight:600; cursor:pointer}
-.blind-switch input {
-  appearance:none; position:relative; margin:0; padding:0; width:38px; min-height:22px; border:0;
-  background:#8b96a9; border-radius:20px; cursor:pointer;
-}
-.blind-switch input:checked {background:var(--primary)}
-.blind-switch input:focus-visible {outline-offset:3px}
-.blind-switch input::after {content:""; position:absolute; top:3px; left:3px; width:16px; height:16px; border-radius:50%; background:#fff}
-.blind-switch input:checked::after {left:19px}
-#error {padding:6px 0; color:var(--ink-2)}
-.sandbox-page main {padding-top:0}
-.checkpoint {
-  display:flex; flex-wrap:wrap; align-items:center; gap:2px 20px; padding:8px var(--navigation-gutter);
-  margin:0 calc(-1 * var(--navigation-gutter)) var(--dashboard-gap); background:var(--card); border-bottom:1px solid var(--line);
-}
-#observed,#refs {display:flex; align-items:center; gap:8px; color:var(--ink-2); font-size:var(--type-note)}
-#observed {white-space:nowrap}
-#refs span {white-space:nowrap; color:var(--muted)}
-.amount {font-size:22px; line-height:1.4; color:var(--primary-strong)}
-#source {margin:0 0 0 auto}
-.trial-grid {display:grid; gap:12px; grid-template-columns:repeat(2,minmax(0,1fr))}
-.trial-grid .panel {margin:0}
-#alternatives .scroll {max-height:none}
-.row:not([hidden]),#actions {display:flex; align-items:end; gap:10px; flex-wrap:wrap}
-#tuning:not([hidden]) {display:contents}
-.edit-inputs label {flex:1 1 130px}
-.edit-controls {margin:12px 0}
-#actions {border-top:1px solid var(--line); padding-top:12px}
-#quote {flex:0 1 180px}
-#amount {font-size:19px; font-weight:650; color:var(--primary-strong); font-variant-numeric:tabular-nums}
-#outcome {margin-top:var(--dashboard-gap)}
 @media(max-width:1050px) {
-  .trial-grid {grid-template-columns:minmax(0,1fr)}
-  .report-meta,#source {margin-left:0}
+  .report-meta {margin-left:0}
   .report-meta {flex-basis:100%; padding-bottom:4px}
 }
 @media(max-width:840px) {
   :root {--navigation-gutter:12px; --dashboard-gap:12px}
-  .sandbox-page #filters,.sandbox-page #filters:has(#activityFilter[hidden]),.report-page #filters,#case-filters {
+  .report-page #filters,#case-filters {
     grid-template-columns:repeat(2,minmax(0,1fr)); padding-block:8px;
   }
   #case-filters {padding-block:0}
-  #filters label:has(#day),.report-page #filters label:has(#model) {grid-column:1/-1}
-  .sandbox-page #filters:has(#activityFilter:not([hidden])) label:has(#day) {grid-column:1/-1}
-  .sandbox-page #filters:has(#activityFilter[hidden]) .blind-switch {grid-column:2; grid-row:2; padding:0}
-  .sandbox-page #filters:has(#activityFilter:not([hidden])) .blind-switch {grid-column:1/-1; padding:0}
-  nav [data-panel] {min-height:44px; padding-inline:8px; font-size:13px}
-  .report-page nav {gap:0 2px}
+  .report-page #filters label:has(#model) {grid-column:1/-1}
   .panel>h2 {font-size:13px}
   td,th {padding:8px 9px}
   button[data-entry] {min-height:40px}
@@ -148,31 +106,8 @@ dialog details {margin-top:14px}
 @media(max-width:640px) {
   :root {--control-height:44px; --type-table:12px}
   .panel {border-radius:14px}
-  .checkpoint {padding-block:6px; gap:4px 12px}
-  #quote {flex-basis:100%}
-  .edit-inputs label {flex-basis:120px}
-  .report-page nav [data-panel] {padding-inline:5px; font-size:12px; flex:auto}
   .report-meta {padding-bottom:3px}
-  #alternatives td:last-child,#alternatives th:last-child {white-space:normal; min-width:92px}
-  #alternatives td,#alternatives th {padding:7px 5px}
 }
-
-.adjust {color:var(--primary-strong)}
-#parameterStudy {margin-top:12px; border-top:1px solid var(--line); padding-top:10px; margin-bottom:12px}
-#parameterStudy .row {align-items:center}
-#parameterStudy select {flex:1 1 175px}
-#parameterHint {font-size:var(--type-note); color:var(--ink-2); overflow-wrap:anywhere}
-#parameterHint b {color:var(--primary-strong)}
-#parameterDelta {font-size:var(--type-table); color:var(--primary-strong)}
-@media(max-width:1150px) {
-  .report-page .report-meta {margin-left:0; flex-basis:100%}
-}
-@media(max-width:460px) {
-  .report-page nav {display:grid; grid-template-columns:1fr 1fr}
-  .report-page nav .report-meta,#segmentFilter {grid-column:1/-1}
-}
-
-#outcome [data-original] {float:right; min-height:26px; color:var(--primary-strong); font-size:var(--type-note)}
 
 /* One column per issue time, with the two launch methods grouped under it. */
 .report-page #filters:has(label[hidden] #method) {grid-template-columns:1fr 1.2fr 1.35fr 1.9fr}
@@ -294,7 +229,14 @@ dialog details {margin-top:14px}
   white-space:normal; text-align:left; font-size:13px;
 }
 .plan-row b {font-size:20px; letter-spacing:-.4px}
-.plan-row small {font-weight:400; margin-left:auto}
+.plan-row small {font-weight:400; flex-basis:100%; color:var(--ink-2); font-size:12px}
+.plan-delta {font-size:12px; font-weight:500}
+.plan-row small span {display:inline-block;white-space:nowrap}
+.plan-counts {display:flex;gap:2px 12px;flex-wrap:wrap}
+.stability {margin:-4px 0 10px; font-size:12px; color:var(--ink-2)}
+.stability summary {cursor:pointer; color:var(--primary-strong)}
+.stability p {margin:6px 0}
+.stability span {font-weight:600}
 .plan-row [aria-pressed=true] {border-color:var(--primary); background:var(--primary-soft); color:var(--primary-strong)}
 .plan-row .add-plan {border-style:dashed; color:var(--muted); font-weight:500; justify-content:center}
 .plan-dot,.curve-head i {display:inline-block; background:var(--ink-plan); width:9px; height:9px; border-radius:50%; margin-right:6px}
@@ -347,6 +289,10 @@ dialog details {margin-top:14px}
   .plan-row {gap:6px}
   .plan-row button {padding:8px 6px; gap:5px; font-size:12px; flex-direction:column;align-items:start}
   .plan-row b {font-size:16px}
+  .plan-delta {font-size:11px}
+  .plan-counts {gap:1px 8px}
+  .plan-row button[data-plan] {align-content:flex-start}
+  .plan-row .add-plan {align-items:center}
   .plan-row small {font-size:11px;flex-basis:auto;overflow-wrap:anywhere}
   .single-grid td,.single-grid th {padding:8px 4px}
   .run-controls {width:100%; gap:6px}

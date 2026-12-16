@@ -6,7 +6,13 @@ from unittest.mock import patch
 
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]),str(Path(__file__).resolve().parents[2]/'generate_html')]
 import records
-from sandbox import pack
+import base64
+import json
+import gzip
+
+
+def pack(value):
+    return base64.b64encode(gzip.compress(json.dumps(value).encode())).decode()
 
 
 class SnapshotTests(unittest.TestCase):

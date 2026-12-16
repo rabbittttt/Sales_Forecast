@@ -26,7 +26,7 @@ class ReleaseTests(TestCase):
             self.assertEqual(runtime_revision(PROJECT_ROOT), before)
             self.assertEqual(set(p.name for p in destination.iterdir()), {"payload", "app-release.json"})
             paths = {item["path"] for item in manifest["files"]}
-            for name in ("run.py", "sandbox.py", "report_job.py", "pending.html", "score.cjs", "report.js"):
+            for name in ("run.py", "verify.js", "report_job.py", "pending.html", "score.cjs", "report.js"):
                 self.assertIn("scripts/backtest/" + name, paths)
             for entry in manifest["files"]:
                 path = destination / "payload" / entry["path"]

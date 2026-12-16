@@ -78,13 +78,42 @@ class ReplayTests(unittest.TestCase):
         e.masters = {'A': {'小订开始': start, '小订结束': start + 44 * DAY, '有小订': True,
                            '首销开始': start, '首销结束': start + 69 * DAY}}
         e.hourly = {}
+        e.launch_hours = {}
         cases = list(checkpoints(e, None, {'small', 'launch'}, None, include_open=True))
         small = [r for r in cases if r['stage'] == 'small' and r['label'].endswith('收盘')]
-        launch = [r for r in cases if r['stage'] == 'launch']
+        launch = [r for r in cases if r['stage'] == 'launch' and r['label'].endswith('收盘')]
         self.assertEqual([r['day'] for r in small], list(range(1, 45)))
         self.assertEqual([r['day'] for r in launch], list(range(1, 51)))
         self.assertEqual(small[-1]['cutoff'], '2026-01-13')
         self.assertEqual(launch[-1]['asOf'], e.as_of.isoformat())
+
+    def test_pre_open_and_launch_hour_inputs_and_components(self):
+        from run import expected
+        from selection import enrich
+        start = date(2026, 1, 6)
+        e = object.__new__(Edition)
+        e.masters = {'A': {'首销开始': start, '首销结束': start + DAY, '首销开始小时': 9,
+                            '小订开始': start - 2*DAY, '小订结束': start, '有小订': True}}
+        e.terminal_days, e.hourly = {}, {}
+        e.launch_hours = {('A', start, 'gross'): {9: 0, 10: 1, 11: 3, 13: 5, 14: 80},
+                          ('A', start, 'direct'): {9: 0, 10: 1}}
+        e.as_of = start + 2*DAY
+        points = list(checkpoints(e, None, ['small','launch'], None))
+        before = [c for c in points if c.get('preOpen')]
+        self.assertEqual([c['label'] for c in before], ['开订前', '首销前'])
+        self.assertEqual(before[1]['cutoff'], '2026-01-05')
+        self.assertEqual(set(method for method, metric in expected(before[1], e)), {'参数法'})
+        self.assertIsNone(enrich(e, [dict(before[1], method='参数法', metric='gross')])[0]['observed'])
+        times = [c for c in points if c['stage']=='launch' and c.get('hours')]
+        self.assertEqual([c['hourEnd'] for c in times], [9, 11, None])
+        self.assertTrue(times[2]['skip'])
+        def obs(c, metric):
+            return enrich(e, [dict(c, method='进度法', metric=metric)])[0]['observed']
+        self.assertEqual(obs(times[0], 'gross'), 0)
+        self.assertEqual(obs(times[1], 'gross'), 4)
+        self.assertIsNone(obs(times[1], 'direct'))
+        e.launch_hours['A', start, 'gross'][13] = 700
+        self.assertEqual(obs(times[1], 'gross'), 4)
 
     def test_missing_zero_and_signed_bias(self):
         case = {'model': 'A'}

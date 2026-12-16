@@ -63,6 +63,7 @@ class Edition:
         self.daily = defaultdict(dict)
         self.weekly = defaultdict(dict)
         self.hourly = defaultdict(dict)
+        self.launch_hours = defaultdict(dict)
         for r in table_records(self.book, DAILY_SHEET):
             model, day = stage_name(r), as_date(r['日期'])
             stage = str(r.get('订单阶段'))
@@ -79,6 +80,10 @@ class Edition:
         for r in table_records(self.book, SMALL_HOURLY_SHEET):
             point = self.hourly[stage_name(r), as_date(r['日期'])]
             self._put(point, r['小时'], r['小时小订'] if r.get('分时口径状态') == '有效' else None)
+        for r in table_records(self.book, LAUNCH_HOURLY_SHEET):
+            model, stamp = stage_name(r), as_date(r['日期'])
+            for metric, field in [('gross', '小时大定'), ('small_to_big', '小时小转大'), ('direct', '小时直接大定')]:
+                self._put(self.launch_hours[model, stamp, metric], r['小时'], r.get(field))
         guide = table_records(self.book, GUIDE_SHEET)
         self.as_of = next(as_date(r.get('内容') or r.get('数据开始')) for r in guide if r.get('项目') == '数据判定日期')
 
@@ -156,15 +161,19 @@ class Edition:
         return dashboard.views['week']['pages']['预测方案']['workspace']['data']
 
     def small_hour(self, model, start, count):
+        return self.elapsed_hour(model, start, count, '小订')
+
+    def elapsed_hour(self, model, start, count, prefix):
         master = self.masters[model]
-        points = self.hourly.get((model, start), {})
-        origin = master.get('小订开始小时')
-        basis = '维护的开订小时'
-        if origin is None or '首个正数' in str(master.get('小订开始小时来源') or ''):
+        points = (self.hourly.get((model, start), {}) if prefix == '小订'
+                  else self.launch_hours.get((model, start, 'gross'), {}))
+        origin = master.get(prefix + '开始小时')
+        basis = '维护的开始小时'
+        if origin is None or '首个正数' in str(master.get(prefix + '开始小时来源') or ''):
             origin = min((h for h, v in points.items() if type(h) is int and quantity(v) and v > 0), default=None)
             basis = '首笔正数所在小时'
         if type(origin) is not int or not 0 <= origin < 24:
-            return None, basis, '缺少可定位的开订小时或首笔分时'
+            return None, basis, '缺少可定位的开始小时或首笔分时'
         last = origin + count - 1
         if last >= 24 or not all(quantity(points.get(h)) for h in range(origin, last + 1)):
             return None, basis, '同日分时窗口不完整'
@@ -229,9 +238,18 @@ def checkpoints(edition, days, stages, models, *, include_open=False):
             if (stage not in stages or not start or not end or end < start or start >= edition.as_of
                     or (not include_open and end >= edition.as_of)):
                 continue
+            if stage == 'small' and has_reservation(record) is False:
+                continue
+            yield case(model, stage, '开订前' if stage == 'small' else '首销前',
+                       0, start, start - DAY, preOpen=True)
+            if stage == 'launch':
+                for count in (1, 3, 6):
+                    hour, basis, reason = edition.elapsed_hour(model, start, count, prefix)
+                    if start == end and hour == 23:
+                        reason = '已到收官时点'
+                    yield case(model, stage, f'D1 +{count}h', 1, start, start, hours=count,
+                               hourEnd=hour, hourBasis=basis, skip=reason)
             if stage == 'small':
-                if has_reservation(record) is False:
-                    continue
                 for count in (1, 3, 6):
                     hour, basis, reason = edition.small_hour(model, start, count)
                     yield case(model, stage, f'D1 +{count}h', 1, start, start, hours=count, hourEnd=hour, hourBasis=basis, skip=reason)

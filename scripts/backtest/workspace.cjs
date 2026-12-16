@@ -20,27 +20,18 @@ function observeInputs() {
     };
   }
 }
-// Only the isolated replay bundle can see these closures. The captured
-// workspace still runs its normal ranking and formulas without any edits.
-function expose(source, anchor, expression) {
-  if (source.split(anchor).length !== 2) throw Error('回测输入位置已变化：' + anchor);
-  return source.replace(anchor, expression + anchor);
+// The business date advances after close. Only the unopened target stage
+// uses the preceding date, so completed reservations remain visible.
+function openingClock() {
+  const stage = new URLSearchParams(location.search).get('preOpen');
+  if (!stage) return;
+  const key = stage === 'small' ? 'smallStage' : 'launchStage';
+  const original = window.ForecastMath[key];
+  const cutoff = new URLSearchParams(location.search).get('cutoff');
+  window.ForecastMath[key] = target => original(target, cutoff);
 }
-function instrument(source) {
-  source = expose(source, 'renderEvidence(target,displayStage,{total,actualRows,targetDays,rows,d1,hourly,error:message,displayDays:extended&&!message?rows.length:targetDays});',
-    'root._tuneSmallInputs={ranked,selectedRefs,hourlyContext,stageEligible,target,targetDays,actualTotal,checked,hourly,extended,rebasedForecastCompletion,rebasedForecastCompletionCurve};');
-  source = expose(source, 'root._steadyForecastUpdate=update;', 'root._tuneSteady={ranked,weights,selects,update,itemKey};');
-  return expose(source, 'root._forecastComparison={name:target.name,',
-    'root._tuneLaunch=()=>({target,rankedForTask,scoredForTask,scoreEligibility,scoreSpecsForStage,actualSignals,absoluteStage,rebasedForecastCompletion,slotWeight,refs,adaptedDailyOrders,stageInfo,rawDataError,historyComplete,endedComplete,d1Unavailable,componentsReady,effectiveDays,hasSmall,small,baseConversion,baseShare,directD1,d1Ratio,actualSmall,actualDirect,actualGross,anchorSmall,anchorDirect,partial,smallCompletion,directCompletion});');
-}
-const tuners = ['small','launch'].map(stage => path.join(__dirname,'tune_'+stage+'.js'))
-  .map(file=>fs.readFileSync(file,'utf8'));
-const scripts = [read('forecast-import.js'), read('forecast-math.js'), '(' + observeInputs + ')();', ...tuners, instrument(bundle)].join('\n');
-
-function evaluateVariations(root, checkpoint) {
-  const tune = {small:window.tuneSmall,launch:window.tuneLaunch}[checkpoint.stage];
-  return tune ? tune(root, checkpoint) : {};
-}
+const scripts = [read('forecast-import.js'), read('forecast-math.js'), '(' + observeInputs + ')();',
+  '(' + openingClock + ')();', bundle].join('\n');
 
 function readSignals(root, stage) {
   const refs = {};
@@ -148,6 +139,10 @@ async function visit(input, reader, args) {
   // A distinct URL forces a new document for identical model/date combinations.
   const params = new URLSearchParams({subject: 'replay', forecastStage: checkpoint.stage,
     forecastCampaign: target.name, replay: String(++session.visits)});
+  if (checkpoint.preOpen) {
+    params.set('preOpen', checkpoint.stage);
+    params.set('cutoff', checkpoint.cutoff);
+  }
   let onError;
   const failed = new Promise((_, reject) => { onError = reject; });
   page.once('pageerror', onError);
@@ -158,15 +153,12 @@ async function visit(input, reader, args) {
       const root = page.locator('.forecast-workspace.forecast-v2');
       const mounted = await root.evaluate(el => el._forecastComparison?.name);
       if (mounted !== target.name) throw new Error('回测车型选择不一致 ' + mounted + ' / ' + target.name);
-      // Capture the untouched baseline before sensitivity scenarios edit inputs.
       const signals = await root.evaluate(readSignals, checkpoint.stage);
-      const {stage,model,cutoff,asOf,label,day,hourEnd} = checkpoint;
-      const variants = await root.evaluate(evaluateVariations,{stage,model,cutoff,asOf,label,day,hourEnd});
       const result = await root.evaluate(reader,args);
       const context = {node:target.node,hasPrice:Number.isFinite(target.price_yuan)&&target.price_yuan>0,
         blindFlag:typeof target.blind_order==='boolean'?target.blind_order:null};
       if (!Array.isArray(result)) return {...signals,...context,...result};
-      return result.map(row => ({...signals,...context,...row,variants:variants?.[row.method]?.[row.metric] || {}}));
+      return result.map(row => ({...signals,...context,...row}));
     };
     return await Promise.race([ready(), failed]);
   } finally {

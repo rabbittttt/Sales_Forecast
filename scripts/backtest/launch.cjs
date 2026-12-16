@@ -32,32 +32,15 @@ async function readLaunch(root, {hasSmall}) {
   gross.conversion = base.requestedConversion;
   gross.conversion_refs = chosen('conversion');
   gross.direct_share_refs = chosen('direct_share');
-  // Run each one-factor scenario through the editable page input. This includes
-  // its actual-count floors, rounding, and daily allocation checks.
-  const control = root.querySelector('[data-forecast-input="direct"]');
-  async function atShare(share) {
-    if (!(share >= 0 && share < 1)) return null;
-    const previous = root._forecastComparison;
-    control.value = (share * 100).toFixed(6);
-    control.dispatchEvent(new Event('input', {bubbles: true}));
-    const expires = Date.now() + 5000;
-    while (root._forecastComparison === previous) {
-      if (Date.now() >= expires) throw new Error('直接大定占比场景计算超时');
-      await new Promise(resolve => setTimeout(resolve, 30));
-    }
-    const scenario = root._forecastComparison.scenarios.parameter;
-    return scenario.available && !scenario.bridgeError && Number.isFinite(scenario.gross) ? scenario.gross : null;
-  }
-  gross.gross_minus_5pp = await atShare(base.requestedShare - .05);
-  gross.gross_plus_5pp = await atShare(base.requestedShare + .05);
   return results;
 }
 
 async function run({data, target, checkpoint}) {
-  if (!checkpoint.cutoff || !target.end_date || checkpoint.cutoff >= target.end_date) {
+  if (!checkpoint.cutoff || !target.end_date || (checkpoint.cutoff >= target.end_date && !(Number.isInteger(checkpoint.hourEnd) && checkpoint.cutoff === target.end_date && checkpoint.hourEnd < 23))) {
     throw new Error('首销回测必须早于首销结束日，避免将收官实绩算入预测');
   }
-  return evaluate({data, target, checkpoint}, readLaunch, {hasSmall: target.has_small !== false});
+  const rows = await evaluate({data, target, checkpoint}, readLaunch, {hasSmall: target.has_small !== false});
+  return checkpoint.preOpen ? rows.filter(r => r.method === '参数法') : rows;
 }
 
 module.exports = {run, readLaunch};

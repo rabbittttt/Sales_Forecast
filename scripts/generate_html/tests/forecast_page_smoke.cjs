@@ -71,17 +71,12 @@ async function checkResearchNav({page,frame},origin) {
   await page.route(origin + '/forecast/backtest/**', route => {
     return route.fulfill({contentType:'text/html; charset=utf-8',body:report.replace('REVISION',revision)});
   });
-  await page.route(origin + '/forecast/?*', route => {
-    const query = new URL(route.request().url()).searchParams;
-    if (!query.has('study')) return route.continue();
-    return route.fulfill({contentType:'text/html',body:'<main>' + query.get('study') + '</main>'});
-  });
   const tab = mode => frame.locator('[data-workspace-view="' + mode + '"]');
   const embedded = frame.frameLocator('#forecastStudyFrame');
   const before = await frame.locator('#subjectSelect').inputValue();
   const section = view => frame.locator('[data-research-view="'+view+'"]');
   assert.deepEqual(await frame.locator('.forecast-main-nav > button').allTextContents(),['销量预测','预测研究']);
-  assert.deepEqual(await frame.locator('[data-research-view]').allTextContents(),['整体回测','历史盲测']);
+  assert.deepEqual(await frame.locator('[data-research-view]').allTextContents(),['整体回测']);
   assert.equal(await frame.locator('#forecastSandboxActions a').count(),0);
   for (const width of [390,1440]) {
     await page.setViewportSize({width,height:900});
@@ -89,9 +84,21 @@ async function checkResearchNav({page,frame},origin) {
     assert(!await section('overview').isVisible());
     await tab('research').click();
     assert.equal(await nav.locator('.brand-mark').count(),0);
-    for (const [view,text] of [['overview','首销 · 总大定'],['review','blind']]) {
-      const control=section(view);
-      if(view==='review'){
+    {
+      const control=section('overview');
+      await embedded.locator('main').filter({hasText:'首销 · 总大定'}).waitFor();
+      const tools=frame.locator('.forecast-report-tools');
+      await tools.getByText('数据截止 2026-11-13').waitFor();
+      assert(await tools.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      if(width===390){
+        await tools.getByRole('button',{name:'更新报告'}).click();
+        await tools.getByText('更新中 1/2').waitFor();
+        assert.equal(await embedded.locator('.report-meta').textContent(),'initial');
+        revision='updated';
+        building=false;
+        await embedded.locator('.report-meta').filter({hasText:'updated'}).waitFor();
+      }
+      {
         const cells=embedded.locator('.matrix .heat');
         assert.deepEqual(await embedded.locator('#method option').allTextContents(),['全部方法','进度法','参数法']);
         const axis=embedded.locator('.matrix thead');
@@ -140,26 +147,13 @@ async function checkResearchNav({page,frame},origin) {
         await embedded.locator('#single [data-entry]').click();
         await embedded.locator('#detail').filter({hasText:'准确率 80%'}).waitFor();
         await embedded.locator('#detail [data-close]').click();
-        assert.deepEqual(await embedded.locator('[data-panel]').allTextContents(),['预测准确率','逐活动明细']);
-        await embedded.locator('[data-panel="cases"]').click();
-        await embedded.locator('[data-entry]').first().click();
+        const ledger=embedded.locator('#case-list');
+        assert.equal(await ledger.evaluate(d=>d.open),false);
+        await ledger.locator('summary').click();
+        await ledger.locator('[data-entry]').first().click();
         await embedded.locator('#detail [data-close]').click();
-        await control.click();
-      }
-      await embedded.locator('main').filter({hasText:text}).waitFor();
-      const tools=frame.locator('.forecast-report-tools');
-      if(view==='review') assert.equal(await tools.count(),0);
-      else {
-        await tools.getByText('数据截止 2026-11-13').waitFor();
-        assert(await tools.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
-        if(width===390 && view==='overview'){
-          await tools.getByRole('button',{name:'更新报告'}).click();
-          await tools.getByText('更新中 1/2').waitFor();
-          assert.equal(await embedded.locator('.report-meta').textContent(),'initial');
-          revision='updated';
-          building=false;
-          await embedded.locator('.report-meta').filter({hasText:'updated'}).waitFor();
-        }
+        await ledger.locator('summary').click();
+        assert.equal(await embedded.locator('#single').count(),1);
       }
       const bounds=await control.boundingBox();
       assert(bounds.x>=0 && bounds.x+bounds.width<=width && bounds.height>=36);
@@ -169,11 +163,8 @@ async function checkResearchNav({page,frame},origin) {
       assert(!await frame.locator('.topbar').isVisible());
       assert(!await frame.locator('.app-shell').isVisible());
       const query=new URL(await frame.locator('#forecastStudyFrame').getAttribute('src')).searchParams;
-      if(view==='review'){
-        assert.equal(query.get('study'),'blind');
-        assert.equal(query.get('sandbox'),'1');
-        assert.equal(query.get('stage'),'launch');
-      }
+      assert.equal(query.has('study'),false);
+      assert.equal(query.get('section'),'overview');
     }
     assert.equal(await frame.locator('[data-weight-editor]:visible').count(),0);
     if (width === 390) await frame.evaluate(() => history.back());
@@ -707,7 +698,7 @@ async function checkSharedImport(writer, reader) {
       await checkResearchNav(writer, server.origin);
       if(process.argv.includes('--research-only')){
         assert.deepEqual(errors, []);
-        console.log('PASS integrated comparison and isolated blind test');
+        console.log('PASS integrated comparison, report refresh and return to forecast');
         return;
       }
       await checkLayout(writer.page, writer.frame, {singleCampaign:true});

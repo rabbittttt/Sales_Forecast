@@ -1,26 +1,23 @@
-  // The forecast stays mounted. One research view at a time owns the frame,
-  // so a blind trial never shares a document with results or CSV exports.
+  // Keep the formal forecast mounted while the report is open.
   const localReport = location.protocol === 'file:' && /\/output_file\/static\/[^/]+$/i.test(location.pathname);
   const baseWorkspace = sandboxMode ? 'weights' : 'forecast';
-  const researchLabels = {overview:'整体回测',review:'历史盲测',weights:'权重试算'};
+  const researchLabels = {overview:'整体回测',weights:'权重试算'};
   const reportFilters = new Map();
   let researchNav, researchPanel, sandboxLink, researchView = baseWorkspace;
-  let reviewPoint, blindReview = true;
 
   function researchTarget(view) {
     const current = document.querySelector('.forecast-workspace')?._forecastComparison?.name;
     const original = current || state.forecastCampaign || subject()?.name || '';
     const overview = reportFilters.get('overview');
     const tuning = view==='weights' && overview;
-    const model = reviewPoint?.model || overview?.model || original;
-    const stage = tuning?.stage || reviewPoint?.stage || overview?.stage || state.forecastStage || 'launch';
-    if (view === 'overview' || (view === 'review' && localReport)) {
+    const model = overview?.model || original;
+    const stage = tuning?.stage || overview?.stage || state.forecastStage || 'launch';
+    if (view === 'overview') {
       const url = new URL(localReport ? '../../analysis_outputs/预测回测/回测报告.html' : 'backtest/',location.href);
-      const defaults = {stage,metric:reviewPoint?.metric||overview?.metric||'',
+      const defaults = {stage,metric:overview?.metric||'',
         point:overview?.point||'',method:overview?.method||''};
       const saved = reportFilters.get(view);
       url.search = new URLSearchParams({...defaults,...saved,section:view});
-      if (view==='review' && !saved) url.searchParams.set('model',model);
       if (saved) delete saved.entry;
       return url;
     }
@@ -28,22 +25,11 @@
     const params = url.searchParams;
     for (const key of ['workspace','slice','replay','study','editor']) params.delete(key);
     params.set('sandbox','1');
-    const point = reviewPoint || {stage,model,metric:overview?.metric,method:overview?.method,label:overview?.point};
-    const owner = DATA.subjects.find(item=>item.name===(point.primary||model))?.id;
-    if (view === 'weights') {
-      params.set('editor','1');
-      params.set('subject',owner || state.subject);
-      params.set('forecastStage',stage);
-      params.set('forecastCampaign',model);
-      return url;
-    }
-    params.set('study',blindReview?'blind':'trial');
-    for (const key of ['model','stage','checkpoint','activity','label','day','metric','method','batch','entry']) {
-      if (point[key]) params.set(key,point[key]);
-    }
-    if (!point.day && sandboxSlice) params.set('day',sandboxSlice);
-    if (model === original) params.set('owner',sandboxWeightKey());
-    else if (owner) params.set('owner','forecast-sandbox-weights:'+location.pathname+':'+JSON.stringify([owner,model]));
+    const owner = DATA.subjects.find(item=>item.name===model)?.id;
+    params.set('editor','1');
+    params.set('subject',owner || state.subject);
+    params.set('forecastStage',stage);
+    params.set('forecastCampaign',model);
     return url;
   }
 
@@ -77,22 +63,10 @@
     if (type === 'forecast:filters') {
       reportFilters.set(researchView,pick(['panel','stage','metric','point','method','model','segment',
         'direction','minimum','measure','timeline','windowStart','source','page','scroll']));
-    } else if (type==='forecast:original' && researchView==='review' && !blindReview &&
-               values.entry && values.entry===reviewPoint?.entry) {
-      const saved=reportFilters.get('overview');
-      if (saved) saved.entry=values.entry;
-      navigateResearch('overview');
-    } else if (type === 'forecast:review' || type === 'forecast:point') {
-      reviewPoint = pick(['stage','metric','model','primary','activity','label','day','checkpoint','method','batch','entry']);
-      if (type === 'forecast:review') {
-        blindReview = false;
-        navigateResearch('review');
-      }
     }
   }
 
-  // Keep controls outside the report so a previously published HTML can be
-  // refreshed too. Never query results in the blind review or weights views.
+  // Keep update controls outside the report, including for older reports.
   let removeReportTools;
   function mountReportTools(frame, view) {
     const doc = frame.contentDocument;
@@ -182,10 +156,9 @@
   function syncResearchView(requestedView) {
     if (!researchNav) return false;
     const key = requestedView || new URLSearchParams(location.search).get('workspace');
-    const aliases = {tuning:'overview',backtest:'overview',research:'overview',trial:'review',blind:'review',sandbox:'review'};
+    const aliases = {tuning:'overview',backtest:'overview',research:'overview',trial:'overview',blind:'overview',review:'overview',sandbox:'overview'};
     const view = Object.hasOwn(aliases,key) ? aliases[key] : Object.hasOwn(researchLabels,key) ? key : baseWorkspace;
     if (view === researchView) return view !== baseWorkspace;
-    if (key === 'blind' || key === 'trial') blindReview = key === 'blind';
     researchView = view;
     markWorkspace(view);
     const embedded = view !== baseWorkspace;
@@ -225,13 +198,6 @@
       mountReportTools(frame,view);
       const back = doc.querySelector('a[href="../"]');
       if (back) back.onclick = event => {event.preventDefault();navigateResearch('forecast')};
-      doc.getElementById('studySwitch')?.addEventListener('change', event => {
-        if (!frame.isConnected) return;
-        blindReview = event.target.checked;
-        const url = new URL(location.href);
-        url.searchParams.set('workspace',blindReview?'blind':'review');
-        history.replaceState(history.state,'',url);
-      });
     };
     frame.src = researchTarget(view).href;
     researchPanel.append(loading,frame);
@@ -242,8 +208,6 @@
     if (view === 'research') {
       if (researchView !== 'forecast') return;
       view = 'overview';
-      reviewPoint = null;
-      blindReview = true;
       reportFilters.clear();
     }
     if (view === researchView) return;
@@ -254,7 +218,7 @@
       if (history.state?.fromForecast) return history.back();
       url.searchParams.delete('workspace');
     } else {
-      url.searchParams.set('workspace',view === 'review' && blindReview ? 'blind' : view);
+      url.searchParams.set('workspace',view);
     }
     if (researchView === baseWorkspace) history.pushState({...history.state,fromForecast:true},'',url);
     else history.replaceState(history.state,'',url);
@@ -292,11 +256,10 @@
     for (const [view,label] of Object.entries(researchLabels)) {
       const button = document.createElement('button');
       button.type = 'button';
-      if (view==='review' && localReport) continue;
       button.textContent = label;
       if (view === 'weights') button.dataset.weightEditor = '';
       else button.dataset.researchView = view;
-      button.onclick = () => {if(view==='review'){blindReview=true;reviewPoint=null;}navigateResearch(view==='weights' ? 'overview' : view)};
+      button.onclick = () => navigateResearch(view==='weights' ? 'overview' : view);
       tabs.append(button);
     }
     researchNav.append(tabs);

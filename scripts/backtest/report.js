@@ -52,7 +52,7 @@
   const withMethod=r=>!method.value||r.method===method.value;
   const byModel=r=>!model.value||model.value===r.model;
   const businessLabel={small:'small_orders',launch:'gross',steady:'4W'};
-  const order=s=>/^W\d+$/.test(s)?Number(s.slice(1)):s.includes('收盘')?1000+parseInt(s.slice(1)):s.includes('+')?parseInt(s.slice(4)):s.includes(':')?50+parseInt(s.slice(3)):s==='起始日'?0:1;
+  const order=s=>['开订前','首销前'].includes(s)?-1:/^W\d+$/.test(s)?Number(s.slice(1)):s.includes('收盘')?1000+parseInt(s.slice(1)):s.includes('+')?parseInt(s.slice(4)):s.includes(':')?50+parseInt(s.slice(3)):s==='起始日'?0:1;
   const orderLabels=(a,b)=>order(a)-order(b);
   choices(stage,['small','launch','steady'].filter(k=>rows.some(r=>r.stage===k)),null,data.stages,query.get('stage')||'launch');
   function sync(change){
@@ -63,22 +63,25 @@
     }
     const list=byMetric();
     choices(point,unique(list.map(r=>r.label)).sort(orderLabels),'全部时点');
-    if(panel==='methods'&&stage.value!=='steady'&&point.value)timeline='daily';
-    const names=(production[stage.value]||[]).filter(m=>list.some(r=>r.method===m));
+    if(stage.value!=='steady'&&point.value)timeline='daily';
+    const names=(production[stage.value]||[]).filter(m=>list.some(r=>r.method===m&&atPoint(r)));
     choices(method,names,'全部方法');
     method.closest('label').hidden=names.length<2;
-    if(change!=='restore'&&change!=='panel')windowStart='';
+    if(change!=='restore')windowStart='';
     choices(model,list.map(r=>r.model),'全部活动');
     if(!restoring)render();
   }
-  let panel=query.get('panel')==='cases'?'cases':'methods';
+  const ledger=el('case-list');
+  ledger.open=query.get('panel')==='cases';
+  const controls='#filters select,#filters input,#case-filters select,#case-filters input';
   let pageIndex=0;
   if(integrated)document.body.classList.add('integrated','overview');
   function saveFilters(){
-    const values=Object.fromEntries([...document.querySelectorAll('#filters select,#filters input')].map(c=>[c.id,c.value]));
-    send('forecast:filters',{...values,panel,measure,timeline,windowStart,page:String(pageIndex),scroll:String(window.scrollY)});
+    const values=Object.fromEntries([...document.querySelectorAll(controls)].map(c=>[c.id,c.value]));
+    send('forecast:filters',{...values,panel:ledger.open?'cases':'methods',measure,timeline,windowStart,page:String(pageIndex),scroll:String(window.scrollY)});
   }
   function rankStatus(r){
+    if(r.mismatch)return '核对异常';
     if(r.pending)return '待结算';
     if(!Number.isFinite(r.actual))return '缺实绩';
     if(!Number.isFinite(r.prediction))return '未出数';
@@ -112,7 +115,7 @@
     const elapsed=[],regular=[];
     for(const label of absolute){
       if(!key)regular.push(label);
-      else if(label.includes('+'))elapsed.push(label);
+      else if(label.includes('+')||['开订前','首销前'].includes(label))elapsed.push(label);
       else if(label.endsWith('收盘')){
         const day=parseInt(label.slice(1),10);
         if(day<=3||day%7===0)regular.push(label);
@@ -146,10 +149,10 @@
     if(group.days&&label.endsWith('收盘')&&parseInt(label.slice(1),10)>=group.days){
       return {reason:'已到或超过活动结束日'};
     }
-    return {row:group.cells.get(label+'|'+method),reason:label+' 未回放'};
+    return {row:group.cells.get(label+'|'+method),reason:label==='首销前'&&method==='进度法'?'首销前尚无大定进度':label+' 未回放'};
   }
   function timelineButtons(){
-    const views=[['key','关键时点'],['progress','周期进度'],['daily',stage.value==='small'?'分时与逐日':'逐日收盘']];
+    const views=[['key','关键时点'],['progress','周期进度'],['daily','分时与逐日']];
     return '<div class="measure timeline" role="group" aria-label="时点口径">'+views.map(([id,label])=>
       '<button data-timeline="'+id+'" aria-pressed="'+(timeline===id)+'">'+label+'</button>').join('')+'</div>';
   }
@@ -161,7 +164,7 @@
     const error=r.pending?null:diff(r.prediction,r.actual);
     const status=rankStatus(r);
     let tone='missing',value=status;
-    if(r.waiting){tone='waiting';value='待试算'}else if(error!=null){
+    if(r.mismatch)value='核对异常';else if(r.waiting){tone='waiting';value='待试算'}else if(error!=null){
       if(measure==='error'){
         tone=error>0?'over':error<0?'under':'exact';
         value=delta(error);
@@ -265,12 +268,13 @@
       .filter(r=>!direction||rankStatus(r)===direction||direction==='正常'&&r.error!=null&&Math.abs(r.error)<=r.actual*.1)
       .sort((a,b)=>(Math.abs(b.error??0)||0)-(Math.abs(a.error??0)||0)||b.cutoff.localeCompare(a.cutoff));
     const pageSize=100;
-    const start=Math.min(pageIndex*pageSize,Math.max(0,list.length-1));
-    return '<h2>逐活动明细 · '+list.length+' 条</h2>'+
-      (list.length<=pageSize?'':'<p class="pagination"><button data-move="-1" '+(start?'':'disabled')+'>上一页</button>　'+(start+1)+'–'+Math.min(start+pageSize,list.length)+'　<button data-move="1" '+(start+pageSize>=list.length?'disabled':'')+'>下一页</button></p>')+
+    pageIndex=Math.min(pageIndex,Math.max(0,Math.ceil(list.length/pageSize)-1));
+    const start=pageIndex*pageSize;
+    ledger.querySelector('summary').textContent='逐活动明细 · '+list.length+' 条';
+    return (list.length<=pageSize?'':'<p class="pagination"><button data-move="-1" '+(start?'':'disabled')+'>上一页</button>　'+(start+1)+'–'+Math.min(start+pageSize,list.length)+'　<button data-move="1" '+(start+pageSize>=list.length?'disabled':'')+'>下一页</button></p>')+
       table(['车型或活动','来源','截止日','时点','方法','预测','实绩','净偏差','准确率','方向','未解释','原因'],
         list.slice(start,start+pageSize).map(r=>[detailButton(r),escape(r.source),r.cutoff,escape(r.label),escape(r.method),
-          num(r.prediction),num(r.actual),signed(r.error),pct(accuracy(r)),rankStatus(r),signed(r.unexplained),escape(r.reason||'')]));
+          num(r.prediction),num(r.actual),signed(r.error),pct(accuracy(r)),rankStatus(r),signed(r.unexplained),escape(r.mismatch?r.check:r.reason||'')]));
   }
   const recordIndex=new Map(data.detail.map(r=>[r.id,r]));
   function drill(r){
@@ -285,7 +289,7 @@
     dialog.innerHTML='<button data-close>关闭</button>'+'<h2>'+escape(r.model)+' · '+escape(r.label)+' · '+escape(r.method)+'</h2>'+
       '<p>'+escape(r.source)+'　'+escape(r.stamp||r.cutoff)+'　'+escape(data.metrics[r.metric])+'　'+rankStatus(r)+'</p>'+
       '<p>预测 '+num(r.prediction)+'　实绩 '+num(r.actual)+'　净偏差 '+signed(r.error)+' 台　准确率 '+(r.actual===0?'实绩为零':pct(accuracy(r)))+'</p>'+
-      '<p class="muted">'+escape(r.pending?'验真期未结束':r.reason||'')+'</p><h3>当时可见</h3><p>'+escape(r.signals.join('　·　')||'没有可还原的输入')+'</p>'+
+      '<p class="muted">'+escape(r.mismatch?r.check:r.pending?'验真期未结束':r.reason||'')+'</p><h3>当时可见</h3><p>'+escape(r.signals.join('　·　')||'没有可还原的输入')+'</p>'+
       (note?'<h3>逐项替换 · 台</h3><p>'+note+'。后一步包含交互影响，替换次序会影响分摊。</p>':'')+
       (r.steps.length?table(['替换项','替换前','替换后','偏差贡献'],r.steps.map(s=>[escape(s.name),num(s.before),num(s.after),signed(s.contribution)])):'')+
       (r.error==null?'':'<p>已解释 '+signed(total)+'　未解释 '+signed(r.unexplained)+'　合计 '+signed(total+r.unexplained)+' 台</p>')+
@@ -310,16 +314,20 @@
       result.querySelector('[data-measure][aria-pressed=true]').focus({preventScroll:true});
       return;
     }
-    if(event.target.dataset.move){pageIndex+=Number(event.target.dataset.move);render();return}
+    if(event.target.dataset.move){pageIndex+=Number(event.target.dataset.move);renderCases();saveFilters();return}
     if(event.target.hasAttribute('data-close'))el('detail').close();
     if(event.target.dataset.entry&&!event.target.classList.contains('heat'))drill(recordIndex.get(event.target.dataset.entry));
   });
+  function renderCases(){
+    if(ledger.open)el('case-table').innerHTML=cases();
+    else ledger.querySelector('summary').textContent='逐活动明细';
+  }
+  ledger.ontoggle=()=>{renderCases();saveFilters()};
   function render(){
-    for(const b of document.querySelectorAll('[data-panel]'))b.setAttribute('aria-pressed',String(b.dataset.panel===panel));
-    el('case-filters').hidden=panel!=='cases';
-    if(point.options.length)point.options[0].text=panel==='methods'&&stage.value!=='steady'?'不限':'全部时点';
+    if(point.options.length)point.options[0].text=stage.value!=='steady'?'不限':'全部时点';
+    renderCases();
     const contents=document.createElement('template');
-    contents.innerHTML=panel==='methods'?methods():cases();
+    contents.innerHTML=methods();
     const sections=document.createDocumentFragment();
     let section;
     for (const item of Array.from(contents.content.children)) {
@@ -336,21 +344,24 @@
     if(range)range.onchange=()=>{windowStart=range.value;render()};
     if(!restoring)saveFilters();
   }
-  for(const b of document.querySelectorAll('[data-panel]'))b.onclick=()=>{panel=b.dataset.panel;sync('panel')};
-  for(const filter of document.querySelectorAll('#filters select,#filters input'))filter.onchange=()=>sync(filter.id);
+  for(const filter of document.querySelectorAll(controls))filter.onchange=()=>{
+    if(filter.closest('#case-filters')){pageIndex=0;renderCases();saveFilters()}
+    else sync(filter.id);
+  };
   let restoring=true;
   choices(metric,byStage().map(r=>r.metric),null,data.metrics,query.get('metric')||businessLabel[stage.value]);
   sync('restore');
-  for(const control of document.querySelectorAll('#filters input,#filters select')){
+  for(const control of document.querySelectorAll(controls)){
     if(!query.has(control.id))continue;
     const value=query.get(control.id);
     if(!control.options||[...control.options].some(o=>o.value===value))control.value=value;
   }
-  if(panel==='methods'&&stage.value!=='steady'&&point.value)timeline='daily';
+  if(stage.value!=='steady'&&point.value){timeline='daily';sync('restore')}
   pageIndex=Math.max(0,parseInt(query.get('page'),10)||0);
   render();
   const scroll=Number(query.get('scroll'));
   if(scroll>0)window.scrollTo(0,scroll);
+  else if(ledger.open)ledger.scrollIntoView();
   restoring=false;
   saveFilters();
   if(live&&query.has('entry')){

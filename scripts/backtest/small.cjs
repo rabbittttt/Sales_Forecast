@@ -20,7 +20,7 @@ function readSmallResult(root, checkpoint) {
   };
   if (forecast.stage === 'ended') return [{...row, reason: '小订已结束，不把真实终值计入回测'}];
   if (forecast.error) return [{...row, reason: forecast.error}];
-  const expectedStage = intraday ? 'd1' : 'active';
+  const expectedStage = checkpoint.preOpen ? 'before' : intraday ? 'd1' : 'active';
   if (forecast.stage !== expectedStage) throw new Error(`小订回测时点不匹配：${forecast.stage} / ${expectedStage}`);
   if (!Number.isSafeInteger(forecast.total) || forecast.total < 0) {
     throw new Error('小订工作区未返回有效的预测数量');

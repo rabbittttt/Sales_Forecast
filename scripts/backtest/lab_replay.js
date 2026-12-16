@@ -61,6 +61,13 @@ const ComparisonReplay=(()=>{
     return entries;
   }
 
+  // The production horizon for level and trend is still 14 days. Only the
+  // mix uses all validated days (including a partial first week).
+  function ownWeight(days, weeks, elapsed, blendWeeks=2){
+    if(blendWeeks===2)return Math.min((days||weeks*7)/14,1);
+    return Math.min((days?elapsed:weeks*7)/(7*blendWeeks),1);
+  }
+
   function create(bundle){
     const memory=new Map(),models=new Map(),schemas=new Map();
     const rankings=new Map();
@@ -72,12 +79,14 @@ const ComparisonReplay=(()=>{
         return values.get(k);
       };
     }
-    function ranker(point,config){
+    function ranker(point,config,includeSmall){
       const key=pointKey(point);
       const calendar=JSON.stringify(['workday','weekend','holiday'].map((k,i)=>config.calendar?.[k]??[1,1.15,1.3][i]));
-      return (task,history,compute)=>{
+      return (task,history,compute,target)=>{
         const group=task.startsWith('small.')&&task!=='small.hourly'?'small':task;
-        const k=JSON.stringify([key,task,calendar,config.scores?.[group]]);
+        const upstream=includeSmall&&task.startsWith('launch.')?
+          [target?.small,target?.smallEstimated,config.cumulative,config.scores?.small,config.scores?.['small.hourly']]:null;
+        const k=JSON.stringify([key,task,calendar,config.scores?.[group],upstream]);
         const prior=rankings.get(k);
         if(prior)return prior.map(([i,eligible,score])=>({item:history[i],eligible,score}));
         const ranked=compute();
@@ -114,11 +123,16 @@ const ComparisonReplay=(()=>{
         config:{forecast_as_of_date:asOf,module_labels:{sales_forecast:'销量预测'}}};
       const mix=(config.cumulative??50)/100;
       if(!models.has(mix))models.set(mix,mathFor(mix));
-      const isolated={ForecastMath:models.get(mix),memo,ranks:ranker(row,config),
-        addEventListener(){},removeEventListener(){}};
       // Some launch campaigns overlap reservations. The launch parameter
       // method must then consume the reservation forecast visible at that cutoff.
       const includeSmall=stage==='small'||(stage==='launch'&&target.has_small!==false&&target.small_end_date>=asOf);
+      const isolated={ForecastMath:models.get(mix),memo,ranks:ranker(row,config,includeSmall),
+        addEventListener(){},removeEventListener(){}};
+      if(row.preOpen){
+        const field=stage==='small'?'smallStage':'launchStage';
+        const original=isolated.ForecastMath[field];
+        isolated.ForecastMath={...isolated.ForecastMath,[field]:target=>original(target,cutoff)};
+      }
       const point={stage,model,asOf,cutoff,hourEnd,includeSmall,hasSmall:target.has_small!==false};
       const doc=document.implementation.createHTMLDocument();
       const workspace=structuredClone(input);
@@ -128,5 +142,5 @@ const ComparisonReplay=(()=>{
     }
     return {calculate,schemas};
   }
-  return {create,dateKey,metricKey,pointKey};
+  return {create,dateKey,metricKey,pointKey,ownWeight};
 })();

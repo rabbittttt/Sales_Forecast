@@ -127,13 +127,11 @@ def main() -> int:
         LOGGER.exception("无法启动服务，请检查地址或端口 %s", args.port)
         return 1
     backtest = ROOT.parent / "backtest"
-    if (backtest / "sandbox.py").is_file():
+    if (backtest / "report_job.py").is_file():
         sys.path.insert(0, str(backtest))
         from report_job import ReportJob
-        from sandbox import Research
         server.report_job = ReportJob()
         LOGGER.info("预测回测报告=%s，存在=%s", server.report_job.report, server.report_job.report.is_file())
-        server.research = Research(monitor)
         from records import preserve
         def keep_inputs(day, content):
             from core.summary_sqlite import open_workbook

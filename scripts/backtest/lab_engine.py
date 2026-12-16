@@ -1,6 +1,12 @@
 """Bundle the project's actual calculator for an isolated, offline replay document."""
+from hashlib import sha256
+import json
 from pathlib import Path
 import re
+import subprocess
+
+import study
+from backtest_runtime import browser_runtime
 
 HERE = Path(__file__).parent
 TEMPLATES = HERE.parent / 'generate_html' / 'templates'
@@ -42,14 +48,14 @@ def bundle():
     }
     weights[0].value = boost ? '80' : '70';""")
     source = _adapt(source, 'Math.min((ownDaily.days||actualWeeks.length*7)/14,1)',
-                    'Math.min((ownDaily.days||actualWeeks.length*7)/(config.blendDays??14),1)')
+                    'ownWeight(ownDaily.days,actualWeeks.length,steadyElapsedDays,config.blendWeeks)')
     source = _adapt(source, 'const smallOrderWorkspace=renderSmallOrderWorkspace(data),steadyWorkspace=renderSteadyWorkspace(data);',
                     "const smallOrderWorkspace=point.includeSmall?renderSmallOrderWorkspace(data):'',steadyWorkspace=point.stage==='steady'?renderSteadyWorkspace(data):'';")
     # Reuse ranks only for identical as-of evidence and task weights. A different
     # reference split reuses the same candidates. Never retain DOM nodes or targets.
     source = _adapt(source, "const rankedForTask=(task,target,limit=historyList.length)=>",
                     "const rankedForTask=(task,target,limit=historyList.length)=>"
-                    "window.ranks('launch.'+task,historyList,()=>rankLaunch(task,target,limit));"
+                    "window.ranks('launch.'+task,historyList,()=>rankLaunch(task,target,limit),target);"
                     "const rankLaunch=(task,target,limit)=>")
     source = _adapt(source, "const ranked=(task='progress')=>{",
                     "const ranked=task=>window.ranks('small.'+task,history,()=>rankSmall(task));"
@@ -92,3 +98,55 @@ def bundle():
     code = _adapt(code, '/* @workspace */', source)
     code = _adapt(code, '/* @math */', math)
     return re.sub(r'</script', r'<\\/script', code, flags=re.I)
+
+
+def _run_checks(inputs, points):
+    node, env = browser_runtime()
+    source = dict(calculator=bundle(), inputs=inputs, points=points)
+    result = subprocess.run([node, str(HERE / 'verify.js')], input=study.json_text(source),
+                            text=True, encoding='utf-8', stdout=subprocess.PIPE, env=env, check=True)
+    return json.loads(result.stdout)
+
+
+def verify(inputs, rows):
+    # Send only masked inputs and identifiers. Neither labels of success nor
+    # realized outcomes cross into the calculator. Compare again on cache hits.
+    points = {}
+    for r in rows:
+        if not r.get('skip'):
+            key = (r['stage'], r['activity'], r['asOf'], r['cutoff'], r.get('hourEnd'))
+            points.setdefault(key, {field: r[field] for field in
+                ('stage', 'activity', 'model', 'asOf', 'cutoff', 'hourEnd', 'preOpen') if field in r})
+    if not points:
+        return
+    ordered = sorted(points, key=study.json_text)
+    work = [points[k] for k in ordered]
+    digest = sha256(study.json_text([inputs['key'], study.version(), work]).encode()).hexdigest()
+    path = study.STORE / 'comparison' / ('checked-' + digest + '.json')
+    values = None
+    if path.is_file():
+        try:
+            saved = json.loads(path.read_bytes())
+            if isinstance(saved, list) and len(saved) == len(work) and all(isinstance(v, dict) for v in saved):
+                values = saved
+        except (ValueError, OSError):
+            pass
+    if values is None:
+        values = _run_checks(inputs, work)
+        if len(values) != len(work):
+            raise ValueError('方案 A 核对结果不完整')
+        study.atomic(path, values)
+    entries = dict(zip(ordered, values))
+    for row in rows:
+        if row.get('skip'):
+            continue
+        entry = entries[row['stage'], row['activity'], row['asOf'], row['cutoff'], row.get('hourEnd')]
+        metric = row['method'] + '/' + row['metric']
+        baseline = entry.get(metric)
+        row['baseline'] = baseline
+        if metric not in entry or baseline != row['prediction']:
+            row['mismatch'] = True
+            row['check'] = entry.get('failure') or '与原回放不一致'
+        else:
+            row['check'] = '一致'
+    print(f"方案 A 已核对 {len(work)} 个时点，差异 {sum(bool(r.get('mismatch')) for r in rows)} 条", flush=True)

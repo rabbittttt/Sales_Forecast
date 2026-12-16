@@ -34,7 +34,7 @@ class ReportViewTests(unittest.TestCase):
         report.refresh_view()
         updated = self.path.read_bytes().decode()
         self.assertIn('<body class="report-page">', updated)
-        self.assertLess(updated.index('id="filters"'), updated.index('<nav>'))
+        self.assertLess(updated.index('id="filters"'), updated.index('class="report-status"'))
         self.assertIn(f'<p class="report-meta">{self.meta}</p>', updated)
         self.assertIn(self.links, updated)
         self.assertIn(self.stamp, updated)

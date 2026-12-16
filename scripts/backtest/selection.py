@@ -5,7 +5,12 @@ from collections import defaultdict
 
 from core.model_identity import has_reservation
 from replay import DAY, as_date, quantity
-from tuning import original
+from study import ORIGINAL
+
+
+def original(row):
+    return row['method'] in ORIGINAL.get(row['stage'], ())
+
 
 PREFIX = {'small': '小订', 'launch': '首销', 'steady': '平销'}
 
@@ -33,6 +38,12 @@ def _observed(edition, row, model, start):
         return None
     if row.get('hourEnd') is not None or row.get('hours'):
         # Fixed wall clock and elapsed hours are different experiments.
+        if row['stage'] == 'launch':
+            first, _, _ = edition.elapsed_hour(model, start, 1, '首销')
+            if first is None:
+                return None
+            points = edition.launch_hours.get((model, start, row['metric']), {})
+            return _complete(points.get(h) for h in range(first, row['hourEnd'] + 1))
         first, _, _ = edition.small_hour(model, start, 1)
         if first is None:
             return None
@@ -74,7 +85,7 @@ def enrich(edition, rows):
             start = as_date(master.get(PREFIX[stage] + '开始'))
             end = as_date(master.get(PREFIX[stage] + '结束'))
             observed = None
-            if start and start + (row['day'] - 1) * DAY == cutoff and end and cutoff < end:
+            if not row.get('preOpen') and start and start + (row['day'] - 1) * DAY == cutoff and end and cutoff < end:
                 if row['metric'] != 'small_to_big' or has_reservation(master) is not False:
                     observed = _observed(edition, row, model, start)
         metadata = dict(activity=row.get('activity') or f"{stage}|{model}|{start or ''}",
@@ -107,7 +118,7 @@ def _wape(rows):
 
 
 def _valid(row):
-    return (row and not row.get('pending') and quantity(row.get('actual'))
+    return (row and not row.get('mismatch') and not row.get('pending') and quantity(row.get('actual'))
             and quantity(row.get('prediction')))
 
 

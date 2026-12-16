@@ -19,9 +19,9 @@ RESEARCH_FILES = (
     "lab_inputs.py", "lab_engine.py", "lab_replay.js", "comparison.js",
     "archive.js", "attribution.py", "backtest_runtime.py", "intervals.py", "launch.cjs",
     "pending.html", "records.py", "replay.py", "report.css", "report.js", "report.py",
-    "report_job.py", "run.py", "sandbox.html", "sandbox.js", "sandbox.py", "score.cjs",
-    "selection.py", "small.cjs", "steady.cjs", "study.py", "tune_launch.js", "tune_small.js",
-    "tune_validation.py", "tuning.py", "workspace.cjs",
+    "report_job.py", "run.py", "score.cjs",
+    "selection.py", "small.cjs", "steady.cjs", "study.py", "verify.js",
+    "workspace.cjs",
 )
 FOLDERS = ("core", "modules", "tools", "templates")
 EXTENSIONS = {".py", ".json", ".html", ".css", ".js", ".svg", ".png"}

@@ -58,10 +58,11 @@ class TimeInputsTests(unittest.TestCase):
     def test_open_activity_no_future_or_partial_day(self):
         e = self.snapshot(100)
         e.as_of = self.start + 3*DAY
+        e.launch_hours = {}
         e.masters = {'A1': {'首销开始': self.start, '首销结束': self.start+6*DAY}}
         self.assertEqual(list(checkpoints(e, None, ['launch'], None)), [])
         cases = list(checkpoints(e, None, ['launch'], None, include_open=True))
-        self.assertEqual([row['day'] for row in cases], [1, 2, 3])
+        self.assertEqual([row['day'] for row in cases if row['label'].endswith('收盘')], [1, 2, 3])
         self.assertEqual({row['activity'] for row in cases}, {'launch|A1|2026-05-10'})
         self.assertEqual(cases[-1]['cutoff'], '2026-05-12')
 
