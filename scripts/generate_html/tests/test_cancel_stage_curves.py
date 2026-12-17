@@ -22,7 +22,7 @@ class CancelStageCurvesTests(TestCase):
     model = '享界 G9 2027款'
 
     def build(self, small=(2, 0), launch=(7, None, 0), *, include_launch=True,
-              fallback=True, maintained=None, small_headers=None, launch_orders=True, **kwargs):
+              fallback=True, maintained=None, small_headers=None, launch_orders=True, report_d1=(1, 1), **kwargs):
         def edit(path):
             book = load_workbook(path)
             if include_launch:
@@ -46,6 +46,7 @@ class CancelStageCurvesTests(TestCase):
             book = load_workbook(path)
             sheet = book.active
             # Deliberately contradictory fallback tests source priority and zero.
+            sheet.cell(3, 2).value, sheet.cell(3, 3).value = report_d1
             sheet.append([datetime(2026, 8, 30), 5, 5])
             sheet.append([datetime(2026, 8, 31), 6, 11])
             sheet.cell(2, 4, '当日退订数')
@@ -184,11 +185,35 @@ class CancelStageCurvesTests(TestCase):
         self.assertEqual(self.values(book, SMALL_CANCEL_SHEET, 3), [.02, .05, .55])
         self.assertEqual(table_records(book, D12_SHEET)[0]['D1退订'], 50)
 
-    def test_missing_small_end_cell_on_shared_day_stays_blank_despite_both_other_sources(self):
-        with self.assertLogs('sales_forecast_refresh', level='WARNING') as logs:
+    def test_missing_small_end_cell_uses_daily_report_once_and_skips_launch_progress(self):
+        with self.assertLogs('sales_forecast_refresh', level='INFO') as logs:
             book = self.build(small=(2, 3, None), maintained={'小订结束日期': datetime(2026, 9, 1)})
         self.assertTrue(any('同日退订缺失' in line and self.model in line and '2026-09-01' in line
                             and '小订期退订进度=D3' in line for line in logs.output))
+        self.assertTrue(any('小订期退订进度=2天' in line and '日度退订补缺=1天' in line
+                            and '同日D1=日度退订' in line for line in logs.output))
+        day = next(r for r in table_records(book, DAILY_SHEET) if r['日期'].date() == date(2026, 9, 1))
+        self.assertEqual(day['小订退订'], 1)
+        self.assertIn('日度退订', day['字段来源'])
+        self.assertEqual(self.values(book, SMALL_CANCEL_DAILY_SHEET, 3), [2, 3, 1])
+        self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET, 3), [1, 2, 0])
+        self.assertEqual(self.values(book, LAUNCH_CANCEL_SHEET, 3), [.06, .08, .08])
+        self.assertEqual(table_records(book, LAUNCH_CANCEL_DAILY_SHEET)[0]['小订及首销期退订总数'], 8)
+        self.assertEqual(table_records(book, D12_SHEET)[0]['D1退订'], 1)
+
+    def test_short_progress_sheet_and_empty_stage_use_report_including_zero_or_adjacent_delta(self):
+        for report, expected in (((0, 11), 0), ((None, 15), 4)):
+            with self.subTest(report=report), self.assertLogs('sales_forecast_refresh', level='INFO') as logs:
+                book = self.build(small=(None, None), report_d1=report,
+                                  maintained={'小订结束日期': datetime(2026, 9, 1)})
+                self.assertTrue(any('最大日序=D2' in line for line in logs.output))
+                self.assertTrue(any('小订期退订进度=0天' in line and '日度退订补缺=3天' in line for line in logs.output))
+                self.assertEqual(self.values(book, SMALL_CANCEL_DAILY_SHEET, 3), [5, 6, expected])
+                self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET)[0], expected)
+                self.assertAlmostEqual(self.values(book, LAUNCH_CANCEL_SHEET)[0], (11+expected)/100)
+
+    def test_both_shared_day_sources_missing_does_not_take_launch_progress(self):
+        book = self.build(small=(2, 3, None), fallback=False, maintained={'小订结束日期': datetime(2026, 9, 1)})
         self.assertIsNone(self.values(book, SMALL_CANCEL_DAILY_SHEET, 3)[2])
         self.assertIsNone(self.values(book, LAUNCH_CANCEL_DAILY_SHEET)[0])
         self.assertIsNone(table_records(book, D12_SHEET)[0]['D1退订'])

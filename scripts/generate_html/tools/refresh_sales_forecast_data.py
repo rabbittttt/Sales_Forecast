@@ -34,6 +34,7 @@ if str(GENERATE_HTML_ROOT) not in sys.path:
     sys.path.insert(0, str(GENERATE_HTML_ROOT))
 
 from core.forecast_calendar import _as_date
+from core.forecast_diagnostics import PriorityLog
 from core.forecast_headers import (
     HeaderScan, InputFormatError, MissingProgressSheet, PROGRESS_SPECS, SUMMARY_HEADER_ALIASES, canonical_header,
     day_number, find_header_row, find_progress_sheet, find_summary_sheet, header_key,
@@ -69,6 +70,7 @@ REFRESH_CODE_DEPENDENCIES = (
     GENERATE_HTML_ROOT / "core" / "model_identity.py",
     GENERATE_HTML_ROOT / "core" / "data_paths.py",
     GENERATE_HTML_ROOT / "core" / "forecast_summary.py",
+    GENERATE_HTML_ROOT / "core" / "forecast_diagnostics.py",
     GENERATE_HTML_ROOT / "core" / "excel.py",
     GENERATE_HTML_ROOT / "core" / "china_calendar.py",
     GENERATE_HTML_ROOT / "core" / "forecast_calendar.py",
@@ -458,7 +460,8 @@ def extract_quantity_table(
         raise InputFormatError(f"{sheet.title}第{header_row}行存在重复天数列：{','.join(f'D{n}' for n in duplicates)}")
     missing_days = [number for number in range(1, day_count + 1) if number not in day_columns]
     if missing_days:
-        LOGGER.warning("%s缺少%s列，对应日期将在二次处理表留空", sheet.title, compact_diagnostic_ranges(f"D{n}" for n in missing_days))
+        LOGGER.warning("%s缺少%s列，对应日期按字段优先级补缺，所有来源均无有效日量时留空",
+                       sheet.title, compact_diagnostic_ranges(f"D{n}" for n in missing_days))
     result: dict[str, list[Any]] = {}
     for row_number, values in enumerate(sheet.iter_rows(min_row=header_row + 1, values_only=True), header_row + 1):
         model_value = values[model_column] if model_column < len(values) else None
@@ -662,6 +665,8 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
                 if target_name not in {"cancel", "small_cancel"}:
                     raise
                 raw_curves[target_name] = {}
+                if target_name == "small_cancel":
+                    LOGGER.warning("[小订退订取数] 未识别小订期退订进度数量表 | 来源=%s", source)
                 LOGGER.debug("整理表缺少%s，按对应阶段从小订退订分析补缺", PROGRESS_SPECS[target_name]["preferred"])
                 continue
             raw_curves[target_name] = curves
@@ -669,6 +674,9 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
                 gross_sheet = recognized_sheet
             if target_name == "small_cancel":
                 small_cancel_days = count
+                LOGGER.info("[小订退订取数] 来源=%s | 发布版本=%s | 工作表=%s | 表头行=%d | 最大日序=D%d | 匹配行数=%d",
+                            source, f"v{edition_signature(source)[1]}" if published else "工作簿",
+                            recognized_sheet, header_row, count, len(curves))
             else:
                 day_counts.append(count)
             LOGGER.debug(
@@ -815,9 +823,9 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
             start = _as_date(record.get("小订开始日期"))
             n = (small_end - start).days + 1 if start and start <= small_end else 0
             value = small_cancel_curve[n-1] if 0 < n <= len(small_cancel_curve) else None
-            if value is not None:
+            if n:
                 shared_day_cancels[generation, small_end.isoformat()] = (f"D{n}", value)
-            elif small_end <= as_of:
+            if value is None and small_end <= as_of:
                 if not n:
                     reason = "小订开始日期缺失或无效"
                 elif not small_cancel_curve:
@@ -826,8 +834,10 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
                     reason = "末日超出退订进度列范围"
                 else:
                     reason = "末日未读到有效数量"
-                LOGGER.warning("[同日退订缺失] 代际=%s | 小订末日及首销D1=%s | 小订期退订进度=%s | 原因=%s | 处理=留空",
-                               model, small_end, f"D{n}" if n else "日序未知", reason)
+                last = max((i for i, v in enumerate(small_cancel_curve, 1) if v is not None), default=0)
+                LOGGER.info("[同日退订缺失] 代际=%s | 小订末日及首销D1=%s | 小订期退订进度=%s | 原因=%s | "
+                            "该行最后有效日序=%s | 处理=检查同日日度退订",
+                            model, small_end, f"D{n}" if n else "日序未知", reason, f"D{last}" if last else "无")
         small_cancel_curve = pad_curve(small_cancel_curve, small_cancel_days)
         # Only a declared direct launch makes a missing conversion count zero.
         direct_launch = has_reservation(record) is False
@@ -869,8 +879,8 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
         ["直接大定", "累计完成度", "累计当日直接大定数量/总直接大定", "直接大定当日数量+传播名汇总"],
         ["总大定", "累计完成度", "累计(当日小转大+当日直接大定)/总大定", "小转大当日数量+直接大定当日数量+预测基准总表"],
         ["小订转化", "累计小订转化率", "Python刷新时逐日累计：累计小转大当日数量/总小订", "小转大当日数量+预测基准总表"],
-        ["小订退订", LAUNCH_CANCEL_SHEET, "首销窗口的小订退订累计/总小订；D1与小订末日同日只取小订末日填报，不同日取小订退订分析；D2起首销期退订进度优先", source.name],
-        ["小订退订", SMALL_CANCEL_SHEET, "小订窗口的小订退订累计/总小订；与首销D1同日的小订末日只取小订期退订进度，其他小订日缺值取小订退订分析", source.name],
+        ["小订退订", LAUNCH_CANCEL_SHEET, "首销窗口的小订退订累计/总小订。D1与小订末日同日时优先取小订末日填报，缺值或不同日时取小订退订分析的日度退订。D2起首销期退订进度优先。", source.name],
+        ["小订退订", SMALL_CANCEL_SHEET, "小订窗口的小订退订累计/总小订。含与首销D1同日的末日，优先取小订期退订进度，缺值取小订退订分析的日度退订。", source.name],
         ["直接大定", "累计直接大定占比", "累计直接大定/累计总大定", "小转大当日数量+直接大定当日数量"],
         ["直接大定", "每日直接大定占比", "当日直接大定/当日总大定", "小转大当日数量+直接大定当日数量"],
         ["D1/D2", "预测指标", "从历史首销逐日数量提取D1、D2；口径不一致时保留原数量但不生成结构指标", "历史首销参考数量"],
@@ -1462,6 +1472,8 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
         year, week, _ = parsed.isocalendar()
         periods.add((model, f"{year % 100:02d}WK{week:02d}"))
     rows, missing_split = [], []
+    gaps = PriorityLog(WEEKLY_SHEET)
+    week_fields = {"gross": "大定", "net": "留存大定", "lock": "交车锁单"}
     current_week_start = (today - timedelta(days=today.weekday())).isoformat()
     current_updated = {}
     for entries in (daily, resolved):
@@ -1490,13 +1502,15 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
         if len(dates_by_stage) == 1 and next(iter(dates_by_stage)) in {"首销前", "阶段未知"}:
             start, end = bounds[0], min(bounds[1], today)
             values, sources = [], []
-            for field in ("gross", "net", "lock"):
+            for field in week_fields:
                 raw = weekly.get((model, period, field))
                 by_day = [resolved.get((model, (start+timedelta(days=i)).isoformat(), field)) or
                           daily.get((model, (start+timedelta(days=i)).isoformat(), field))
                           for i in range((end-start).days+1)]
                 complete = all(entry and entry[0] is not None for entry in by_day)
                 value, source = (sum(entry[0] for entry in by_day), DAILY_SHEET + "（by天汇总）") if complete else raw or (None, None)
+                if not complete and value is not None:
+                    gaps.missing(model, next(iter(dates_by_stage)), week_fields[field], "逐日汇总", "选配比例分析·by周", period)
                 values.append(value)
                 sources.append(source)
             if any(v is not None for v in values):
@@ -1520,7 +1534,8 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
             stage_split = len(stage_dates) < 7
             whole = len(days) == 7
             values, sources = [], []
-            for field in ("gross", "net", "lock"):
+            stage_gaps = []
+            for field in week_fields:
                 values_by_day = []
                 for current in days:
                     key = (model, current.isoformat(), field)
@@ -1534,6 +1549,12 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
                     values_by_day.append(next((c for c in candidates if c is not None and c[0] is not None), None))
                 valid_days = all(c is not None for c in values_by_day)
                 raw_week = weekly.get((model, period, field)) if whole or (stage == "平销" and not stage_split) else None
+                prefer_week = stage == "平销" and not stage_split
+                has_week = raw_week is not None and raw_week[0] is not None
+                if prefer_week and not has_week:
+                    stage_gaps.append((week_fields[field], "选配比例分析·by周", "逐日汇总" if valid_days else None))
+                elif not prefer_week and not valid_days:
+                    stage_gaps.append((week_fields[field], "逐日汇总", "选配比例分析·by周" if has_week else None))
                 if stage == "平销" and raw_week is not None and raw_week[0] is not None:
                     value, source = raw_week
                 elif valid_days:
@@ -1548,7 +1569,10 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
                 values.append(value)
                 sources.append(source)
             if any(value is not None for value in values) or any((model, period, field) in weekly for field in ("gross", "net", "lock")):
+                for label, preferred, actual in stage_gaps:
+                    gaps.missing(model, stage, label, preferred, actual, period)
                 rows.append([model, period, stage, datetime.combine(start, datetime.min.time()), datetime.combine(end, datetime.min.time()), *values, *sources, False])
+    gaps.emit()
     if missing_split:
         for model, period, stage, field in missing_split:
             label = {"gross": "大定", "net": "留存大定", "lock": "交车锁单"}.get(field, field)
@@ -1599,14 +1623,17 @@ def audit_source_retention(workbook, raw_profiles, progress_denominators=None, *
                     missing(model, DAILY_SHEET, label, day)
         for row in profile.get("cancel_days", []):
             day = iso_day(row.get("date"))
-            if day == start and (not calendar_day(master.get("小订结束")) or day == calendar_day(master.get("小订结束"))):
-                continue  # The report cannot supply daily cancellations on this boundary.
+            if day == start and not calendar_day(master.get("小订结束")):
+                continue  # The relationship of the two windows is unknown.
             if calendar_day(day) and valid(row.get("daily_cancel")) and not valid(daily.get((model, day), {}).get("退订数量")):
                 missing(model, DAILY_SHEET, "退订数量", day)
     quantities = {name: {r.get("订单分析代际名") or r.get("传播名"): r for r in table_records(workbook, name)}
                   for name in ("小转大当日数量", "直接大定当日数量", GROSS_DAILY_SHEET, LAUNCH_CANCEL_DAILY_SHEET, SMALL_CANCEL_DAILY_SHEET)}
     for (model, day), (column, expected) in (shared_day_cancels or {}).items():
-        if daily.get((model, day), {}).get("退订数量") != expected:
+        selected = daily.get((model, day), {}).get("退订数量")
+        if expected is None:
+            expected = selected  # Both curves must retain the same report fallback, including zero.
+        elif selected != expected:
             missing(model, DAILY_SHEET, "退订数量", day)
         for sheet, field in ((SMALL_CANCEL_DAILY_SHEET, column), (LAUNCH_CANCEL_DAILY_SHEET, "D1")):
             if quantities[sheet].get(model, {}).get(field) != expected:

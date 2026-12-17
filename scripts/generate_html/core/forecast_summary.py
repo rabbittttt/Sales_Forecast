@@ -12,6 +12,7 @@ import logging
 from openpyxl import load_workbook
 
 from core.campaign_source import is_edition, open_source, preferred_source
+from core.forecast_diagnostics import PriorityLog, log_daily_priorities
 from core.excel import WorkbookItem, WorkbookStore, join_source_texts, source_files_text
 from core.model_identity import LAUNCH_PRICE, PRESALE_PRICE, has_reservation, vehicle_prices
 
@@ -275,12 +276,16 @@ def public_forecast_tables(book, data, emit, weekly_rows=(), as_of_date=None, ra
             filename = _source_parts(source)[0]
             if filename:
                 mix_sources.setdefault(model, {})[filename] = None
+    date_gaps = PriorityLog(MASTER_SHEET)
     for target in targets.values():
         row = next((r for r in master if r.get("历史传播名") == target.get("history_model")
                     and r.get("订单分析代际名") == target["name"]), None)
         row = row if row is not None else next((r for r in master if r.get("订单分析代际名") == target["name"]), None)
         dates = {"首销开始": target.get("launch_date"), "首销结束": target.get("end_date"),
                  "小订开始": target.get("small_start_date"), "小订结束": target.get("small_end_date")}
+        if "首销期订单节奏" in str(target.get("date_source_label")) and dates["首销开始"]:
+            date_gaps.missing(target["name"], "首销", "首销开始", "车型配置·阶段汇总",
+                              "首销期订单节奏·by天", dates["首销开始"])
         if row is None:
             row = {"历史传播名": target.get("history_model"), "订单分析代际名": target["name"]}
             master.append(row)
@@ -306,6 +311,7 @@ def public_forecast_tables(book, data, emit, weekly_rows=(), as_of_date=None, ra
         files = [history_file if filename and filename.endswith(".refreshing.xlsx") else filename for filename in files]
         row["订单来源文件"] = "、".join(dict.fromkeys(
             history_label if f == history_file else f for f in files if f)) or history_label
+    date_gaps.emit()
     price_headers = [field for field in (LAUNCH_PRICE, PRESALE_PRICE) if any(r.get(field) for r in master)]
     master_headers = ["历史传播名", "订单分析代际名", "原始表简称/别名", "品牌", "产品档位", *price_headers, "能源类型",
         "发布类型", "小订发布时段", "首销发布时段", "有小订", "小订开始", "小订结束", "首销开始", "首销结束", "小订天数", "首销天数",
@@ -406,6 +412,35 @@ def public_forecast_tables(book, data, emit, weekly_rows=(), as_of_date=None, ra
                     if record_origins.get(identity):
                         records[identity][4] = source_files_text(join_source_texts(*record_origins[identity].values()))
         component_headers = ["小时小转大", "小时直接大定", "小时交车锁单"] if key == "hourly_days" else ["分时口径状态"]
+        hourly_gaps = PriorityLog(sheet)
+        hourly_fields = [(label, 3)]
+        stage, preferred = "小订", "小订退订分析·小订分时退订"
+        if key == "hourly_days":
+            hourly_fields.extend(zip(component_headers, (5, 6, 7)))
+            stage, preferred = "首销", "首销期订单节奏·by时"
+        cutoff = (as_of_date or date.today()).isoformat()
+        observed = set()
+        for (model, stamp, hour), record in records.items():
+            if not stamp or stamp > cutoff or hour is None:
+                continue
+            observed.add((model, stamp))
+            for metric, index in hourly_fields:
+                if record[index] is not None or (metric == "小时小转大" and targets.get(model, {}).get("has_small") is False):
+                    continue
+                hourly_gaps.missing(model, stage, metric, preferred, "部分时点留空", stamp)
+        # A missing sheet has no hour rows to inspect. Only D1 is required for hourly forecasting.
+        for item in master:
+            model = _daily_event(item.get("订单分析代际名"), item.get("历史传播名"), targets)
+            stamp = calendar_day(item.get(stage + "开始"))
+            if not model or not stamp or stamp >= cutoff or (model, stamp) in observed:
+                continue
+            no_small = has_reservation(item) is False
+            if stage == "小订" and no_small:
+                continue
+            for metric, _ in hourly_fields:
+                if metric != "小时小转大" or not no_small:
+                    hourly_gaps.missing(model, stage, metric, preferred, "D1无分时记录", stamp)
+        hourly_gaps.emit()
         emit(sheet, ["订单分析代际名", "日期", "小时", label, "来源文件", *component_headers], [records[k] for k in sorted(records)])
         if key == "hourly_days":
             reconcile_intraday_fields(rows, data.get("actuals", []), records)
@@ -436,7 +471,7 @@ def public_forecast_tables(book, data, emit, weekly_rows=(), as_of_date=None, ra
         ["口径", "参考曲线", "小订当日数量取「小订首销平销by天」的小订数量，从小订开始日排列D1。每个车型、每个日期依次取车型配置「小订进度」、小订选配比例分析「代际by天」、小订退订分析「小订分时退订」的「小订数」按日合计。总小订为窗口内已知日量之和，全空时留空。小订累计完成度使用同一组日量和总小订。进行中、当日或未来数据不作为完整终局参考；参考来源与终值资格见车型基本信息，D1/D2另标口径状态。", None, None],
         ["口径", "小订退订", "两套退订指标均只含小订退订。首销期累计退订率按首销开始日排列D1，小订期累计退订率按小订开始日排列D1，各截取对应维护窗口；分母均为总小订。首销D1日量按小订末日与首销开始日的日期关系取数，其他日期优先取整理表对应阶段的退订进度，缺值再取小订退订分析，真实0有效；累计只用兼容的真实累计，不混入大定退订。", None, None],
         ["口径", "首销期退订数量", "首销期退订当日数量从首销开始日 D1 起，逐日记录当天新增的小订退订，已知为零记 0，未知留空。首销期累计退订率计入已知的首销前累计退订。", None, None],
-        ["口径", "小订期退订数量", "按小订开始日排列D1。小订与首销重叠的自然日，两张退订日量表共用逐日明细的同一笔数：首销D1与小订末日同日时只取小订期退订进度末日；不同日取退订分析。首销D2起沿用首销期退订进度优先。已填0有效。首销累计只衔接首销开始日前的退订。", None, None],
+        ["口径", "小订期退订数量", "按小订开始日排列D1。首销D1与小订末日同日时，优先取小订期退订进度末日，缺值用《小订退订分析》同日日度退订补缺。两张日量表共用这笔数，累计只计一次。不同日的首销D1取日度退订。首销D2起优先取首销期退订进度。已填0有效。", None, None],
         ["口径", "小订及首销前", "车型配置逐日小订 → 小订选配比例by天 → 小订退订分析分时按日汇总；整理表须同一小订开始日期及维护窗口。D1分时只取小订分时退订。", None, None],
         ["口径", "首销窗口", "整理表 → 首销期订单节奏 → 对应大定/锁单选配比例表补缺；退订独立取数。进入平销不改变历史首销日的优先级。", None, None],
         ["口径", "首销结束后的日期", "大定、留存大定取大定选配比例，交车锁单取锁单选配比例；整理表不延伸到首销后，小订/小转大/直接大定不延伸各自维护窗口。", None, None],
@@ -614,8 +649,10 @@ def resolved_daily_rows(candidates, data, masters, history_file, today, raw_prof
                 small_end = launch_boundaries.get(key) or calendar_day(target.get("small_end_date"))
                 if not small_end:
                     return None
-                allowed = "历史小订退订" if day == small_end else "小订退订"
-                return 0 if kind == allowed else None
+                # Launch progress D1 can include all earlier cancellations.
+                if day == small_end and kind == "历史小订退订":
+                    return 0
+                return 1 if kind == "小订退订" else None
             if kind == "历史小订退订":
                 start = target.get("launch_date")
                 if not start or day < start:
@@ -731,7 +768,42 @@ def resolved_daily_rows(candidates, data, masters, history_file, today, raw_prof
             by_origin.setdefault(origin, []).append(field)
         row["字段来源"] = "；".join(f"{'/'.join(fields)}={origin}" for origin, fields in by_origin.items())
         result.append(row)
+    _log_small_cancel_sources(masters, targets, rows, history_cancel_days, today)
+    windows = ((_daily_event(r.get("订单分析代际名"), r.get("历史传播名"), targets),
+                calendar_day(r.get("小订开始")), calendar_day(r.get("小订结束")),
+                calendar_day(r.get("首销开始")), calendar_day(r.get("首销结束")), has_reservation(r) is not False)
+               for r in masters)
+    log_daily_priorities(DAILY_SHEET, windows, rows, ranks, origins, today)
     return result
+
+
+def _log_small_cancel_sources(masters, targets, rows, history_days, today):
+    """Count the chosen source, including real zeros, before formatting provenance."""
+    logger = logging.getLogger("sales_forecast_refresh")
+    for master in masters:
+        start, end = calendar_day(master.get("小订开始")), calendar_day(master.get("小订结束"))
+        launch = calendar_day(master.get("首销开始"))
+        model = _daily_event(master.get("订单分析代际名"), master.get("历史传播名"), targets)
+        if not model or not start or not end or end < start:
+            continue
+        first, last = date.fromisoformat(start), min(date.fromisoformat(end), today)
+        if launch and launch < end:
+            last = min(last, date.fromisoformat(launch) - timedelta(days=1))
+        if last < first:
+            continue
+        counts = Counter()
+        for offset in range((last - first).days + 1):
+            key = (model, (first + timedelta(days=offset)).isoformat())
+            if rows.get(key, {}).get("退订数量") is None:
+                origin = "留空"
+            else:
+                origin = "小订期退订进度" if key in history_days else "日度退订"
+            counts[origin] += 1
+        if counts["日度退订"] or counts["留空"]:
+            boundary = origin if end == launch == last.isoformat() else "不适用"
+            logger.log(logging.WARNING if boundary == "留空" else logging.INFO,
+                       "[小订退订来源] 代际=%s | 日期=%s至%s | 小订期退订进度=%d天 | 日度退订补缺=%d天 | 留空=%d天 | 同日D1=%s",
+                       model, first, last, counts["小订期退订进度"], counts["日度退订"], counts["留空"], boundary)
 
 
 def backfill_launch_cumulative(rows, ranks, origins, data, targets, profiles, today):
@@ -887,6 +959,7 @@ def complete_master_fields(book, masters, headers):
               "小订开始小时", "小订开始小时来源", "首销开始小时", "首销开始小时来源"]
     headers.extend(k for k in fields if k not in headers)
     anchors = {"上午": 9, "下午": 14, "晚上": 19}
+    gaps = PriorityLog(MASTER_SHEET)
     for stage, sheet, quantity in (("小订", SMALL_HOURLY_SHEET, "小时小订"),
                                     ("首销", LAUNCH_HOURLY_SHEET, "小时大定")):
         first = {}
@@ -913,6 +986,9 @@ def complete_master_fields(book, masters, headers):
             if inferred_before:
                 maintained = None  # A previously inferred label is not a maintained anchor.
             evidence = first.get((row.get("订单分析代际名"), start)) if start else None
+            if start and maintained is None:
+                gaps.missing(row.get("订单分析代际名"), stage, stage + "发布时段", "车型配置·阶段汇总",
+                             "D1首个正数订单小时" if evidence else "未维护", start)
             if maintained is None and evidence:
                 row[stage + "发布时段"] = "上午" if evidence[0] < 12 else "下午" if evidence[0] < 19 else "晚上"
             elif inferred_before:
@@ -920,6 +996,7 @@ def complete_master_fields(book, masters, headers):
             row[stage + "开始小时"] = maintained if maintained is not None else evidence[0] if evidence else None
             row[stage + "开始小时来源"] = ("原表维护时段" if maintained is not None else
                 f"D1首个正数订单小时：{evidence[1]}" if evidence else "缺少本阶段D1正数分时")
+    gaps.emit()
 
 
 def _small_reference_master(row, masters):
@@ -1086,6 +1163,7 @@ def refresh_reference_tables(book, data, emit, daily, today):
         "直接大定累计完成度", GROSS_PROGRESS_SHEET, "累计小订转化率", LAUNCH_CANCEL_SHEET, "累计直接大定占比", "每日直接大定占比")}
     metric_rows = []
     denominators = {}
+    master_gaps = PriorityLog(MASTER_SHEET)
     max_days = max((int(r.get("首销天数") or 0) for r in masters), default=0)
     for r in masters:
         model, name = r.get("订单分析代际名"), r.get("历史传播名")
@@ -1157,6 +1235,9 @@ def refresh_reference_tables(book, data, emit, daily, today):
             final = r.get(key)
             if final in (None, "") and terminal_index >= 0:
                 final = cumulative_counts[field][terminal_index]
+                if ended and not (field == "小转大" and has_reservation(r) is False):
+                    master_gaps.missing(model, "首销", key + "（完成度分母）", "车型配置·阶段汇总",
+                                        "首销末日累计" if final is not None else None, finish)
             progress_denominators[key] = final
         denominators[model] = progress_denominators
         r.update({SUMMARY_TOTAL_HEADERS[title]: value for title, value in sheet_totals.items()})
@@ -1164,6 +1245,9 @@ def refresh_reference_tables(book, data, emit, daily, today):
             derived[title].append([name, sheet_totals[title], *days])
         for field, total in (("留存大定", "首销期留存大定"), ("交车锁单", "首销期锁单")):
             terminal = cumulative_counts[field][terminal_index] if terminal_index >= 0 else None
+            if r.get(total) in (None, "") and (ended or terminal is not None):
+                master_gaps.missing(model, "首销", total, "车型配置·阶段汇总",
+                                    "首销末日累计" if terminal is not None else None, finish or start)
             if terminal is not None and r.get(total) in (None, ""):
                 r[total] = terminal
         for output, numerator, denominator in (("留存大定率", "首销期留存大定", "总大定"),
@@ -1173,6 +1257,9 @@ def refresh_reference_tables(book, data, emit, daily, today):
             calculated = safe_div(top, bottom) if valid_quantity(top) and valid_quantity(bottom) else None
             previous = r.get(output)
             r[output] = calculated if calculated is not None else previous if valid_quantity(previous) and previous <= 1 else None
+            if calculated is None and (ended or r[output] is not None) and bottom != 0:
+                master_gaps.missing(model, "首销", output, numerator + "÷" + denominator,
+                                    "车型配置·已维护比例" if r[output] is not None else None, finish or start)
         fields = ("总小订", "总小转大", "小订转化率", "总大定", "总直接大定", "直接大定占比", CANCEL_TOTAL, CANCEL_RATE, "首销期留存大定", "留存大定率", "首销期锁单", "大定到锁单率")
         r["字段完整度"] = sum(r.get(k) is not None for k in fields)/len(fields)
         for title, field, denominator in (("小转大累计完成度", "小转大", "总小转大"), ("直接大定累计完成度", "直接大定", "总直接大定"),
@@ -1227,6 +1314,7 @@ def refresh_reference_tables(book, data, emit, daily, today):
         metrics = [SUMMARY_TOTAL_HEADERS[title], *day_headers] if title in SUMMARY_TOTAL_HEADERS else day_headers
         padded = [row+[None]*(len(metrics)+1-len(row)) for row in records]
         emit(title, ["传播名", *metrics], padded, set(metrics) if "当日数量" not in title else set())
+    master_gaps.emit()
     complete_master_fields(book, masters, headers)
     emit(MASTER_SHEET, headers, [[r.get(k) for k in headers] for r in masters],
          {k for k in headers if k.endswith("率") or "占比" in k or k == "字段完整度"})
