@@ -63,6 +63,77 @@ class DatabaseRefreshTests(TestCase):
         with open_workbook(self.database, source_path=self.args.output) as db:
             self.assertIn("问界 R234", [subject["name"] for subject in db.metadata["subjects"]])
 
+    def test_sweep_on_reuse_only_removes_old_summary_temporary_files(self):
+        self.refresh()
+        output = self.args.output
+        prefix = f".{output.stem}"
+        old = [output.with_name(f"{prefix}.{tag}refreshing.xlsx") for tag in ("", "a" * 32 + ".")]
+        unrelated = [output.with_name(name) for name in (
+            f"{prefix}.manual.refreshing.xlsx", f"{prefix}.{'a'*31}.refreshing.xlsx",
+            f"{prefix}.{'b'*32}.bak", ".其他汇总.refreshing.xlsx")]
+        for path in old + unrelated:
+            path.write_bytes(b"old")
+            os.utime(path, (1, 1))
+        fresh = output.with_name(f"{prefix}.{'c'*32}.refreshing.xlsx")
+        fresh.write_bytes(b"active")
+        with patch.object(refresh, 'build_secondary', side_effect=AssertionError('unexpected refresh')):
+            self.refresh()
+        self.assertEqual(set(output.parent.iterdir()), {output, fresh, *unrelated})
+        self.assertEqual(fresh.read_bytes(), b"active")
+
+    def test_no_intermediate_excel_during_calculation_and_failed_replace_discards_staging(self):
+        self.refresh()
+        output = self.args.output
+        previous = output.read_bytes()
+        original = refresh.append_forecast_views
+
+        def calculate(path, *args, **kwargs):
+            from datetime import date
+            from modules.sales_forecast import _read_small_order_history, _read_stage_windows
+
+            self.assertFalse(path.exists())
+            with refresh.summary_scope(path, workbook=kwargs["workbook"]):
+                _, windows = _read_stage_windows()
+                self.assertEqual([w["end_date"] for w in windows.values()], ["2026-09-03"])
+                _, history = _read_small_order_history(today=date.fromisoformat(self.args.as_of_date))
+                self.assertTrue(history)
+            return original(path, *args, **kwargs)
+
+        self.args.force = True
+        with patch.object(refresh, "append_forecast_views", calculate), \
+             patch.object(refresh, "replace_summary", side_effect=PermissionError("Excel 占用")), \
+             self.assertRaisesRegex(PermissionError, "Excel 占用"):
+            self.refresh()
+        self.assertEqual(list(output.parent.iterdir()), [output])
+        self.assertEqual(output.read_bytes(), previous)
+        with open_workbook(self.database, source_path=output):
+            pass
+
+    def test_interrupted_save_releases_file_and_retries_a_temporary_lock(self):
+        output = self.args.output
+        output.parent.mkdir(parents=True, exist_ok=True)
+        temp = output.with_name(f".{output.stem}.{'a'*32}.refreshing.xlsx")
+        unlink = Path.unlink
+        attempts = []
+
+        def fail_once(path):
+            attempts.append(path)
+            if len(attempts) == 1:
+                raise PermissionError("暂时占用")
+            return unlink(path)
+
+        def interrupted(stream):
+            stream.write(b"partial")
+            raise KeyboardInterrupt
+
+        book = Workbook()
+        self.addCleanup(book.close)
+        with patch.object(book, "save", interrupted), patch.object(Path, "unlink", fail_once), \
+             self.assertRaises(KeyboardInterrupt), refresh.stage_excel(output, temp, book):
+            self.fail("interrupted workbook should not be published")
+        self.assertEqual(attempts, [temp, temp])
+        self.assertFalse(temp.exists())
+
     def test_failed_second_rename_restores_previous_excel_and_database(self):
         self.refresh()
         excel = self.args.output.read_bytes()

@@ -182,6 +182,8 @@
 配置：`scripts/generate_html/config.json`。
 算法：`scripts/generate_html/modules/sales_forecast.py`。
 刷新汇总：`scripts/generate_html/tools/refresh_sales_forecast_data.py`。
+
+销量汇总通过校验后才写出临时 Excel，正式文件替换失败时保留原版并清理本次临时文件。动态服务每次扫描输入、刷新工具检查共享汇总时，都会清理超过 1 小时的 `.鸿蒙智行销量数据汇总.<32 位十六进制编号>.refreshing.xlsx` 和旧版 `.鸿蒙智行销量数据汇总.refreshing.xlsx`。仅检查订单汇总目录本层，跳过符号链接和其他文件。被占用的临时文件会记入日志，供下次重试。
 页面：`scripts/generate_html/templates/`。
 汇总代际的新旧名称对应关系统一维护在 `scripts/generate_html/core/model_identity.py` 的 `AGGREGATE_GENERATIONS`：`问界 M9&M9U 2026款`、`尊界 V680&V800 2026款`、`尚界 Z7&Z7T 2026款`、`享界 S9&S9T 2026款` 不再依赖“汇总”后缀识别。四组旧汇总代号与新名称可以在输入中混用，整理表决定预测显示名称；整理表中明确维护且名称无旧汇总后缀的预测对象继续参与取数，未维护的派生聚合继续排除。同一观察量沿用首个非空值，不重复累加，也不将单个成员车型视为聚合别名。新增组合须显式配置，程序不会仅凭 `&` 推断合并关系。
 所有依赖为实文件副本，没有符号链接或对另一个项目的运行时引用；模块注册只包含销量预测。保留的通用实现和历史业务测试也是本项目自己的副本。

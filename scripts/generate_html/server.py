@@ -30,6 +30,7 @@ from core.live_versions import pin_version, prune_published_versions
 from core.release import page_revision, runtime_revision
 from core.renderer import FORECAST_PAGE_NAME
 from core.score_weights import weights_path
+from core.summary_temp import cleanup_stale_refreshes
 
 
 ROOT = Path(__file__).resolve().parent
@@ -92,7 +93,12 @@ def main() -> int:
         raise ValueError("动态版本目录不能指向其他路径")
     import_db = live_dir.parent / "external-imports.sqlite3"
     instance_id = hashlib.sha256(f"{PROJECT_ROOT}|{live_dir}|{service_version}|{args.public_prefix}".encode("utf-8")).hexdigest()
-    monitor = LiveMonitor(lambda: scan_inputs(input_dir),
+
+    def scan():
+        cleanup_stale_refreshes(forecast_summary_path(PROJECT_ROOT))
+        return scan_inputs(input_dir)
+
+    monitor = LiveMonitor(scan,
                           lambda: build_page(input_dir, live_dir),
                           output_file=live_dir / FORECAST_PAGE_NAME, slices_dir=live_dir.parent / "daily-slices",
                           service_version=service_version, page_version=page_version,

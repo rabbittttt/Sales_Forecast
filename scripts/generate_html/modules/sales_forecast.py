@@ -160,6 +160,12 @@ def _primary_attributes(master):
     return master
 
 
+def _input_available(source: Path) -> bool:
+    """Match open_input: an in-memory workbook is available before its XLSX is saved."""
+    active = ACTIVE_SUMMARY.get()
+    return (active is not None and Path(source) == active["path"]) or source_available(source)
+
+
 def _read_model_master(path: Path | None = None) -> dict[str, dict[str, Any]]:
     active = ACTIVE_SUMMARY.get()
     source = path or (active["path"] if active else preferred_source(RAW_FORECAST_DATA))
@@ -169,7 +175,7 @@ def _read_model_master(path: Path | None = None) -> dict[str, dict[str, Any]]:
     if modern:
         result = {model_key(stage_name(r)): r for r in modern}
         return _primary_attributes(result)
-    if not (active and Path(source) == active["path"]) and not source_available(source):
+    if not _input_available(source):
         return {}
     workbook = open_input(source, read_only=True, data_only=True)
     try:
@@ -291,7 +297,7 @@ def _blind_order_flag(*records):
 def _read_stage_windows() -> tuple[Path | None, dict[str, dict[str, Any]]]:
     """Read absolute small-order and launch windows, normalized to order-analysis generation names."""
     source = input_path(RAW_FORECAST_DATA)
-    if not source_available(source):
+    if not _input_available(source):
         return None, {}
     workbook = open_input(source, read_only=True, data_only=True)
     try:
@@ -376,7 +382,7 @@ def _read_small_order_history(path: Path | None = None, *, today: date | None = 
     """Read observed daily reservations and preserve independently known summary totals."""
     as_of = (today or date.today()).isoformat()
     source = path or input_path(RAW_FORECAST_DATA)
-    if not source_available(source):
+    if not _input_available(source):
         return None, []
     workbook = open_input(source, read_only=False, data_only=True)
     try:

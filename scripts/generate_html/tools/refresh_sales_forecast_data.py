@@ -16,7 +16,6 @@ import math
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from tempfile import gettempdir
 from time import perf_counter
 from typing import Any, Iterable
 from uuid import uuid4
@@ -45,7 +44,7 @@ from core.forecast_summary import GROSS_DAILY_SHEET, GROSS_PROGRESS_SHEET, LAUNC
 from core.forecast_summary import PUBLIC_SHEET_ORDER, SMALL_HOURLY_SHEET, LAUNCH_HOURLY_SHEET, calendar_day
 from core.excel import WorkbookItem, _source_date_range, grain_from_sheet, load_data_workbook, compact_diagnostic_ranges, reset_conflict_diagnostics
 from core.campaign_source import campaign_sheet_names, campaign_batch, edition_signature, is_edition, open_source, published_path
-from core.build_lock import file_lock
+from core.summary_temp import cleanup_stale_refreshes, publication_lock, stage_excel
 from core.discovery import subjects_from_sources
 from core.forecast_summary import visible_target_names
 from core.data_paths import (orders_input_directory, model_information_directory,
@@ -946,10 +945,10 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
 
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(f".{output.stem}.{uuid4().hex}.refreshing{output.suffix}")
-    resources.callback(temporary.unlink, missing_ok=True)
+    # summary_scope reads the in-memory workbook. Keep the temporary name for
+    # source attribution but do not create a file until all checks have passed.
     resources.callback(workbook.close)
-    workbook.save(temporary)
-    timings['历史基准与中间文件'] = perf_counter() - started
+    timings['历史基准'] = perf_counter() - started
     if orders_dir is not None:
         stage_started = perf_counter()
         append_forecast_inputs(workbook, source, mapping_path, orders_dir, as_of_date,
@@ -968,7 +967,7 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
     stage_started = perf_counter()
     reorder_summary_sheets(workbook)
     sheet_count = len(workbook.sheetnames)
-    workbook.save(temporary)
+    resources.enter_context(stage_excel(output, temporary, workbook))
     if database is not None:
         from core.summary_sqlite import publish_workbook
         staged_db = database.with_name(f".{database.stem}.{uuid4().hex}.sqlite3")
@@ -993,13 +992,6 @@ def replace_summary(temporary, output):
         os.replace(temporary, output)
     except PermissionError as exc:
         raise PermissionError(f"无法覆盖 {output}，请确认 Excel 中没有打开该文件") from exc
-
-
-def publication_lock(output):
-    # Independent local launches can select different private DB directories
-    # while sharing one XLSX. Key their OS lock to that common destination.
-    identity = os.path.normcase(str(output.resolve())).encode()
-    return file_lock(Path(gettempdir()) / "sales-forecast-locks" / hashlib.sha256(identity).hexdigest())
 
 
 def publish_summary_pair(temporary, output, staged_db, database, resources):
@@ -2027,6 +2019,8 @@ def main() -> int:
 
 
 def refresh_selected(args):
+    if args.output == forecast_summary_path(PROJECT_ROOT):
+        cleanup_stale_refreshes(args.output)
     ensure_mapping(args.mapping, args.source)
     if not args.force and reuse_summary(args):
         LOGGER.info("销量数据汇总已是最新，跳过刷新：%s", args.output)
