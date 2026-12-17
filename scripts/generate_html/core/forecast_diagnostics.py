@@ -4,9 +4,79 @@ from datetime import date, timedelta
 import logging
 
 from core.excel import compact_diagnostic_ranges
+from core.forecast_calendar import has_flat_sales_metrics
 
 
 LOGGER = logging.getLogger("sales_forecast_refresh")
+
+
+class EditionMixLog:
+    """Summarize validation by physical export, including merged year partitions."""
+
+    def __init__(self, sheet, filename, field):
+        self.field = field
+        self.sources = [f"{item.path.name}｜{original.title}"
+                        for item, original in getattr(sheet, "_source_matches", ())]
+        if not self.sources:
+            self.sources = [f"{getattr(sheet, '_source_file', None) or filename}｜{sheet.title}"]
+        self.columns = getattr(sheet, "_mix_column_sources", {})
+        self.groups = defaultdict(set)
+        self.examples = {}
+
+    def record(self, column, period, model, status, detail=""):
+        source = "、".join(self.sources[i] for i in sorted(self.columns.get(column, (0,))))
+        key = model, source, status
+        self.groups[key].add(period)
+        if detail:
+            self.examples.setdefault(key, f" | 示例={period} {detail}")
+
+    def emit(self):
+        if not self.groups:
+            LOGGER.info("[二级代际排查] 版本校验 | 指标=%s | 来源=%s | 无可校验的首销或平销日期列，请核对表头和首销窗口",
+                        self.field, "、".join(self.sources))
+        for key, periods in self.groups.items():
+            model, source, status = key
+            LOGGER.info("[二级代际排查] 版本校验 | 代际=%s | 指标=%s | 来源=%s | 结果=%s | 列数=%d | 范围=%s%s",
+                        model, self.field, source, status, len(periods), compact_diagnostic_ranges(periods),
+                        self.examples.get(key, ""))
+
+
+def log_edition_flat_days(targets, rows, origins, today):
+    """Count missing dates even if neither metric produced a daily row."""
+    for model, target in targets.items():
+        try:
+            first = date.fromisoformat(target["end_date"]) + timedelta(days=1)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            LOGGER.info("[二级代际排查] 平销汇总 | 代际=%s | 首销结束日期无效，无法确定平销起点", model)
+            continue
+        last = today - timedelta(days=1)
+        if first > last:
+            LOGGER.info("[二级代际排查] 平销汇总 | 代际=%s | 平销起点=%s | 尚无已结束平销日", model, first)
+            continue
+        for year in range(first.year, last.year + 1):
+            start, end = max(first, date(year, 1, 1)), min(last, date(year, 12, 31))
+            for field in ("留存大定", "交车锁单"):
+                missing, filled, observed = [], [], defaultdict(list)
+                for day in _dates(start.isoformat(), end.isoformat(), last):
+                    key = model, day
+                    row = rows.get(key, {})
+                    origin = origins.get(key, {}).get(field, "")
+                    if not has_flat_sales_metrics(row.get("订单阶段")) or row.get(field) is None:
+                        missing.append(day)
+                    elif "省略日期按0" in origin:
+                        filled.append(day)
+                    else:
+                        observed[origin or "来源未标记"].append(day)
+                LOGGER.info("[二级代际排查] 平销汇总 | 代际=%s | 指标=%s | 核对区间=%s～%s | 有数=%d天 | "
+                            "省略补零=%d天 | 未写入=%d天 | 缺失日期=%s",
+                            model, field, start, end, sum(map(len, observed.values())), len(filled),
+                            len(missing), compact_diagnostic_ranges(missing) or "无")
+                for source, dates in observed.items():
+                    LOGGER.info("[二级代际排查] 平销取数 | 代际=%s | 指标=%s | 来源=%s | 日期=%s",
+                                model, field, source, compact_diagnostic_ranges(dates))
+                if filled:
+                    LOGGER.info("[二级代际排查] 省略补零 | 代际=%s | 指标=%s | 日期=%s",
+                                model, field, compact_diagnostic_ranges(filled))
 
 
 class PriorityLog:
@@ -48,7 +118,7 @@ def _order_source(origin, rank):
     return origin or "已选日量"
 
 
-def log_daily_priorities(sheet, windows, rows, ranks, origins, today):
+def log_daily_priorities(sheet, windows, rows, ranks, origins, today, *, editions=()):
     """Use the ranks and sources of the final cells, never re-read an input file."""
     log = PriorityLog(sheet)
     cutoff = today.isoformat()
@@ -110,9 +180,11 @@ def log_daily_priorities(sheet, windows, rows, ranks, origins, today):
                     missing(day, "首销", field, preferred, actual)
     for key, row in rows.items():
         model, day = key
-        if day > cutoff or "平销" not in row.get("订单阶段", "").split("/"):
+        if day > cutoff or not has_flat_sales_metrics(row.get("订单阶段")):
             continue
         for field in ("大定", "留存大定", "交车锁单"):
+            if field == "大定" and model in editions:
+                continue
             preferred = "锁单选配比例分析·by天" if field == "交车锁单" else "大定选配比例分析·by天"
             origin = origins.get(key, {}).get(field, "")
             if row.get(field) is None:

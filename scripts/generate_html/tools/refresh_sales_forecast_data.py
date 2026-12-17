@@ -33,8 +33,8 @@ GENERATE_HTML_ROOT = ROOT.parent
 if str(GENERATE_HTML_ROOT) not in sys.path:
     sys.path.insert(0, str(GENERATE_HTML_ROOT))
 
-from core.forecast_calendar import _as_date
-from core.forecast_diagnostics import PriorityLog
+from core.forecast_calendar import _as_date, has_flat_sales_metrics
+from core.forecast_diagnostics import EditionMixLog, PriorityLog
 from core.forecast_headers import (
     HeaderScan, InputFormatError, MissingProgressSheet, PROGRESS_SPECS, SUMMARY_HEADER_ALIASES, canonical_header,
     day_number, find_header_row, find_progress_sheet, find_summary_sheet, header_key,
@@ -1324,6 +1324,7 @@ def _edition_mix_values(sheet, filename, keyword, grain, editions, totals, versi
     # Version rows describe retained orders, even on zero-cancellation
     # days when the gross and retained totals happen to be equal.
     field = "lock" if keyword == "锁单选配比例" else "net"
+    audit = EditionMixLog(sheet, filename, "交车锁单" if field == "lock" else "留存大定")
     row_sources = getattr(sheet, "_mix_row_sources", None)
     column_sources = getattr(sheet, "_mix_column_sources", None)
     rejected = 0
@@ -1351,19 +1352,30 @@ def _edition_mix_values(sheet, filename, keyword, grain, editions, totals, versi
         # The two workbooks have different bases. Never distribute a primary
         # total by share or treat a blank version cell as zero.
         if not counts or None in counts.values():
+            blanks = [versions[r] for r, value in counts.items() if value is None]
+            for name, _ in active:
+                audit.record(col, period, name, "版本数量为空或无效" if blanks else "当期无版本行",
+                             "、".join(blanks[:3]))
             rejected += 1
             continue
         total = sum(counts.values())
-        if field not in totals or _optional_count([sheet.cell(totals[field], col).value], 0) != total:
+        expected = _optional_count([sheet.cell(totals[field], col).value], 0) if field in totals else None
+        if expected != total:
+            reason = "缺少总量行" if field not in totals else "总量为空或无效" if expected is None else "版本合计与总量不符"
+            for name, _ in active:
+                audit.record(col, period, name, reason, f"版本合计={total} 总量={expected if expected is not None else '缺失'}")
             rejected += 1
             continue
         for name, version in active:
             rows = [r for r in matches.get(normalized(version), ()) if r in counts]
             if not rows:
+                audit.record(col, period, name, "未匹配到唯一版本", f"关键词={version} 候选={'、'.join(versions[r] for r in list(counts)[:5])}")
                 continue
+            audit.record(col, period, name, "通过", f"关键词={version} 匹配={'、'.join(versions[r] for r in rows[:5])}")
             quantity = sum(counts[r] for r in rows)
             source = join_source_texts(*(cell_source_text(sheet, r, col, filename) for r in rows))
             yield (name, period, field), quantity, f"{source}（版本数量：{version}）"
+    audit.emit()
     if rejected:
         LOGGER.warning("[二级代际选配] %s｜%s 有 %d 个版本数量列不全或合计与总量不符，未用于补缺",
                        filename, sheet.title, rejected)
@@ -1374,7 +1386,7 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
     from modules.sales_forecast import (_iso_week_bounds, _as_date, _canonical_model,
         _read_model_mapping, _fill_sparse_dates, _optional_count, _forecast_event_sheets)
     from core.forecast_summary import daily_launch_stage, daily_stage_targets
-    from core.excel import (sheet_subject, display_period, _source_date_ranges, subject_type,
+    from core.excel import (sheet_subject, display_period, _source_date_range, _source_date_ranges, subject_type,
                             cell_source_text, covered_date_source_text)
     data = dashboard.views["week"]["pages"]["预测方案"]["workspace"]["data"]
     targets = daily_stage_targets(data)
@@ -1383,6 +1395,15 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
     mapping = {**_read_model_mapping(), **{model_key(parent): parent for parent in editions}}
     daily, weekly = data.get("mix_daily", {}), data.get("mix_weekly", {})
     selected_ranks = {}
+    if not cached:
+        for name, target in targets.items():
+            if not target.get("secondary_generation"):
+                continue
+            parent = target.get("primary_generation")
+            token = next((v for n, v, _, _ in editions.get(parent, []) if n == name), None)
+            LOGGER.info("[二级代际排查] 配置 | 代际=%s | 一级=%s | 首销=%s～%s | 版本关键词=%s",
+                        name, parent, target.get("launch_date"), target.get("end_date"),
+                        token or "无法提取，请核对代际名和首销日期")
 
     def keep(table, identity, value, actual_source, rank):
         key = (grain, *identity)
@@ -1395,14 +1416,24 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
     for keyword in (() if cached else ("大定选配比例", "锁单选配比例")):
         item = store.find(keyword)
         if item is None:
+            if editions:
+                LOGGER.info("[二级代际排查] 文件扫描 | 类型=%s | 未找到匹配文件", keyword)
             continue
         coverage = _source_date_ranges(item)
+        if editions:
+            for original in getattr(item, "_source_items", (item,)):
+                span = _source_date_range(original)
+                LOGGER.info("[二级代际排查] 文件扫描 | 文件=%s | 文件日期覆盖=%s | 工作表数=%d",
+                            original.path.name, "～".join(map(str, span)) if span else "未知",
+                            len(original.workbook.worksheets))
+        matched_days = set()
         # Restore physical order across maintained aliases before selecting cells.
         for sheet in _forecast_event_sheets(item, mapping):
             grain = grain_from_sheet(sheet.title)
             if "图表" in sheet.title or grain not in {"day", "week"}:
                 continue
             model = _canonical_model(sheet_subject(sheet.title), mapping)
+            LOGGER.debug("[二级代际排查] 名称识别 | Sheet=%s | 代际=%s", sheet.title, model)
             if model not in targets:
                 if subject_type(model) != "generation":
                     continue
@@ -1451,6 +1482,15 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
                             if model in editions:
                                 omitted[field][entry["date"]] = actual_source
                         keep(daily, (model, entry["date"], field), entry.get(field), actual_source, rank)
+            if model in editions or targets.get(model, {}).get("secondary_generation"):
+                if grain == "day":
+                    matched_days.add(model)
+                sources = getattr(sheet, "_source_matches", [(item, sheet)])
+                labels_found = "、".join(label for label in ("大定", "留存大定", "交车锁单") if labels[label] in totals)
+                LOGGER.info("[二级代际排查] 表匹配 | 代际=%s | 来源=%s | 可用总量行=%s | 版本数量行=%d | 取数=%s",
+                            model, "、".join(f"{getattr(s, '_source_file', None) or file.path.name}｜{s.title}" for file, s in sources),
+                            labels_found or "无", len(versions),
+                            "独立版本表" if model not in editions else "按版本校验" if versions else "无版本数量行，无法拆分")
             if versions:
                 supported = set()
                 for identity, value, source in _edition_mix_values(
@@ -1466,6 +1506,10 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
                         for day, source in missing_days.items():
                             if day > end:
                                 keep(daily, (name, day, field), 0, f"{source}（版本数量：{version}）", 2)
+        for parent, children in editions.items():
+            for name, *_ in children:
+                if parent not in matched_days and name not in matched_days:
+                    LOGGER.info("[二级代际排查] 表匹配 | 代际=%s | 类型=%s | 未找到一级或独立版本的by天表", name, keyword)
     # A parent mix total may include older editions already in flat sales.
     # Never use it as a fallback for an edition-based launch week.
     for model, period, field in list(weekly):
@@ -1496,7 +1540,7 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
     flat_daily = set()
     if resolved_daily is not None:
         flat_daily = {(r["订单分析代际名"], iso_day(r["日期"])) for r in resolved_daily
-                      if "平销" in str(r.get("订单阶段") or "").split("/")}
+                      if has_flat_sales_metrics(r.get("订单阶段"))}
         resolved = {(r["订单分析代际名"], iso_day(r["日期"]), field): (r.get(label), DAILY_SHEET + "｜字段来源")
                     for r in resolved_daily for field, label in (("gross", "大定"), ("net", "留存大定"), ("lock", "交车锁单"))}
     periods = {(model, period) for model, period, _ in weekly}
@@ -2132,6 +2176,7 @@ def refresh_selected(args):
     ensure_mapping(args.mapping, args.source)
     if not args.force and reuse_summary(args):
         LOGGER.info("销量数据汇总已是最新，跳过刷新：%s", args.output)
+        LOGGER.info("[二级代际排查] 复用已有汇总，未重新解析选配表。运行刷新工具加 --force 可重新排查。")
         return 0
     build_secondary(args.source, args.output, args.mapping, args.orders, args.as_of_date)
     return 0

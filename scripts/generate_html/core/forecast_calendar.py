@@ -9,6 +9,12 @@ from typing import Any
 from openpyxl.utils.datetime import from_excel
 
 
+def has_flat_sales_metrics(stage):
+    """Parallel launch/flat labels describe calendars. Their daily order fields belong to launch."""
+    stages = str(stage or "").split("/")
+    return "平销" in stages and "首销" not in stages
+
+
 def _number(value: Any, default: float = 0.0) -> float:
     try:
         return float(value)

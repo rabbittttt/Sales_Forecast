@@ -5,6 +5,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from math import isfinite
 
+from core.forecast_calendar import has_flat_sales_metrics
 from core.forecast_summary import (
     DAILY_SHEET, GUIDE_SHEET, LAUNCH_HOURLY_SHEET, MASTER_SHEET, SMALL_HOURLY_SHEET,
     WEEKLY_SHEET, WorkbookView, calendar_day, summary_scope, table_records,
@@ -69,11 +70,11 @@ class Edition:
         for r in table_records(self.book, DAILY_SHEET):
             model, day = stage_name(r), as_date(r['日期'])
             stage = str(r.get('订单阶段'))
-            if '平销' in stage:
+            if has_flat_sales_metrics(stage):
                 self._put(self.daily[model], day, r.get('交车锁单'))
             if '小订' in stage:
                 self._put(self.terminal_days[model, 'small_orders'], day, r.get('小订数量'))
-            if '首销' in stage:
+            if '首销' in stage.split('/'):
                 for metric, column in (('small_to_big', '小转大'), ('direct', '直接大定'), ('gross', '大定')):
                     self._put(self.terminal_days[model, metric], day, r.get(column))
         for r in table_records(self.book, WEEKLY_SHEET):

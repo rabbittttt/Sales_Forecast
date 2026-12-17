@@ -162,12 +162,27 @@ class ForecastCellSourceTests(TestCase):
             ["交车锁单", "数量", "数量", 5, 7, 9],
             ["版本", "数量", "Ultra", 0, None, 2], [None, None, "Pro", 5, 7, 6]],
             self.parent+"by天", coverage=(date(2024, 10, 9), date(2024, 10, 12)))
-        with self.assertLogs("sales_forecast_refresh", level="WARNING"):
+        with self.assertLogs("sales_forecast_refresh", level="INFO") as logs:
             daily = self.edition_mix([item])["mix_daily"]
+        details = [line for line in logs.output if "[二级代际排查]" in line]
+        self.assertTrue(any("版本数量为空或无效" in line and "2024-10-10 Ultra" in line for line in details))
+        self.assertTrue(any("版本合计与总量不符" in line and "2024-10-11 版本合计=8 总量=9" in line for line in details))
+        self.assertTrue(any("类型=大定选配比例 | 未找到匹配文件" in line for line in details))
         self.assertEqual(daily[self.ultra, "2024-10-09", "lock"][0], 0)
         self.assertNotIn((self.ultra, "2024-10-10", "lock"), daily)
         self.assertNotIn((self.pro, "2024-10-11", "lock"), daily)
         self.assertIn("省略日期按0", daily[self.pro, "2024-10-12", "lock"][1])
+
+    def test_edition_log_identifies_physical_year_and_unmatched_token(self):
+        items = [self.item("大定选配比例分析_" + suffix + ".xlsx", [
+            ["指标", "统计类型", "分类", day], ["净大定", "数量", "数量", 8],
+            ["版本", "数量", category, 8]], self.parent+"by天") for suffix, day, category in (
+                ("2021-2025", date(2025, 12, 31), "基础型"), ("2026", date(2026, 1, 1), "Ultra"))]
+        with self.assertLogs("sales_forecast_refresh", level="INFO") as logs:
+            self.edition_mix(items)
+        lines = [line for line in logs.output if "版本校验" in line and "代际="+self.ultra in line]
+        self.assertTrue(any("_2021-2025.xlsx" in s and "未匹配到唯一版本" in s and "候选=基础型" in s for s in lines))
+        self.assertTrue(any("_2026.xlsx" in s and "结果=通过" in s for s in lines))
 
     def read(self, items, aliases=(), windows=None):
         mapping = {model_key(name): self.model for name in (self.model, *aliases)}

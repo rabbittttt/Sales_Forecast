@@ -4,13 +4,28 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
-from core.forecast_summary import DAILY_SHEET, MASTER_SHEET, WEEKLY_SHEET
+from core.forecast_summary import DAILY_SHEET, MASTER_SHEET, WEEKLY_SHEET, resolved_daily_rows
 from tests import test_forecast_source_backfill_e2e as fixtures
 from tools.refresh_sales_forecast_data import forecast_weekly_orders
 
 
 class ForecastPriorityLogTests(TestCase):
     model = '享界 G9 2027款'
+
+    def test_edition_annual_totals_include_missing_rows_and_distinguish_observed_zero(self):
+        model = self.model + ' 纯电版'
+        data = {'targets': [dict(name=model, primary_generation=self.model, secondary_generation=model,
+                                 launch_date='2025-10-01', end_date='2025-12-28')],
+                'mix_daily': {(model, '2025-12-29', 'net'): (0, '大定选配比例_2021-2025.xlsx'),
+                              (model, '2025-12-30', 'net'): (0, '大定选配比例.xlsx（覆盖范围内省略日期按0）')}}
+        with self.assertLogs('sales_forecast_refresh', level='INFO') as logs:
+            resolved_daily_rows([], data, [], '整理.xlsx', date(2026, 1, 3))
+        annual = [s for s in logs.output if '平销汇总' in s]
+        self.assertEqual(len(annual), 4)
+        self.assertTrue(any('有数=1天 | 省略补零=1天 | 未写入=1天 | 缺失日期=2025-12-31' in s for s in annual))
+        self.assertTrue(any('指标=交车锁单' in s and '缺失日期=2025-12-29～2025-12-31' in s for s in annual))
+        self.assertTrue(any('缺失日期=2026-01-01～2026-01-02' in s for s in annual))
+        self.assertFalse(any('阶段=平销 | 字段=大定 ' in s for s in logs.output))
 
     def test_resolved_day_sources_and_missing_master_totals(self):
         with self.assertLogs('sales_forecast_refresh', level='INFO') as logs:

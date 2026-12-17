@@ -8,6 +8,14 @@ from tools.refresh_sales_forecast_data import forecast_weekly_orders
 
 
 class SecondaryWeeklyStageTests(TestCase):
+    def test_parent_concurrent_week_labels_keep_launch_values_separate(self):
+        first, last = date(2025, 9, 1), date(2025, 9, 7)
+        targets = {"M8": {"_edition_launch_windows": [("2025-04-16", "2025-06-03"), ("2025-08-25", "2025-10-09")]}}
+        row, = resolved_weekly_rows([["M8", "25WK36", "首销", first, last, 90, 80, 70, None, None, None]],
+                                    targets=targets)
+        self.assertEqual(row[2], "首销/平销")
+        self.assertEqual(row[11:], [90, 80, 70, None, None, None])
+
     def test_missing_launch_field_cannot_fall_back_to_parent_mix(self):
         parent = "测试车型 2026款"
         child = parent + " 标准版"

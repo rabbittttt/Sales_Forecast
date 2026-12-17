@@ -12,7 +12,8 @@ import logging
 from openpyxl import load_workbook
 
 from core.campaign_source import is_edition, open_source, preferred_source
-from core.forecast_diagnostics import PriorityLog, log_daily_priorities
+from core.forecast_calendar import has_flat_sales_metrics
+from core.forecast_diagnostics import PriorityLog, log_daily_priorities, log_edition_flat_days
 from core.excel import WorkbookItem, WorkbookStore, join_source_texts, source_files_text
 from core.model_identity import LAUNCH_PRICE, PRESALE_PRICE, has_reservation, vehicle_prices
 
@@ -462,7 +463,7 @@ def public_forecast_tables(book, data, emit, weekly_rows=(), as_of_date=None, ra
                 match[7] = week.get("lock")
     emit(WEEKLY_SHEET, ["订单分析代际名", "周期", "订单阶段", "统计开始", "统计结束", "大定", "留存大定", "交车锁单",
          "大定来源", "留存大定来源", "锁单来源", *[stage + field for stage in ("首销", "平销") for field in ("大定", "留存大定", "交车锁单")]],
-         resolved_weekly_rows(weekly, data.get("mix_weekly")))
+         resolved_weekly_rows(weekly, data.get("mix_weekly"), daily_stage_targets(data)))
     emit(SMALL_CURVE_SHEET, ["历史传播名", "订单分析代际名", "小订开始", "小订结束", "小订天数", "总小订", "总量来源",
          "原始名称", "来源文件", "来源Sheet", "首条数据日期"], small_records)
     guide = [
@@ -476,7 +477,7 @@ def public_forecast_tables(book, data, emit, weekly_rows=(), as_of_date=None, ra
         ["口径", "首销窗口", "整理表 → 首销期订单节奏 → 对应大定/锁单选配比例表补缺；退订独立取数。进入平销不改变历史首销日的优先级。", None, None],
         ["口径", "首销结束后的日期", "大定、留存大定取大定选配比例，交车锁单取锁单选配比例；整理表不延伸到首销后，小订/小转大/直接大定不延伸各自维护窗口。", None, None],
         ["口径", "阶段未知", "保留实际数量：整理表 → 小订退订分析/首销期订单节奏 → 对应选配比例；阶段日期不明不参与正常预测。周总量已知但阶段拆分不足时，保留周总量、拆分留空。", None, None],
-        ["口径", "二级代际", "一级小订、首销按当日处于对应阶段的二级代际逐项求和，缺项留空。二级平销只保存留存大定和交车锁单。一级与二级不可叠加。", None, None],
+        ["口径", "二级代际", "一级订单阶段列出各版本并行阶段。一级小订、首销分别汇总当日处于对应阶段的版本，缺项留空。首销与平销并行时，一级订单量只计首销版本。二级平销只保存留存大定和交车锁单。一级与二级不可叠加。", None, None],
         ["口径", "平销", "预测交车锁单。完整周按周起止和阶段日期判断；不足完整周不当作完整周参考。", None, None],
         ["口径", "预测指标", "D1/D2和后续曲线使用同一份多来源取值结果；保存源表明确填写的值并标记日期/阶段/口径状态。网页读取时排除未结束日和不合格终值，不因不能参与预测而清空Excel。不用预测补真实值，不补未知分母。", None, None],
         ["口径", "字段补齐", "车型基本信息优先保留原维护时段，开始小时优先按上午9/下午14/晚上19；留白才用同代际（含二级事件）本阶段D1首个正数订单小时，并回填时段（0–11时上午、12–18时下午、19–23时晚上），另列来源并保留精确小时。日期可确定的天数、星期和平销开始在汇总生成时补齐。无依据留空，不补预测终值。", None, None],
@@ -529,7 +530,7 @@ def daily_stage_targets(data):
 
 
 def daily_launch_stage(target, day):
-    """Classify a day for one identity, including gaps between sibling launches."""
+    """Choose the source of order quantities, independently of concurrent labels."""
     day = iso_day(day)
     start, end = target.get("launch_date"), target.get("end_date")
     if not day or not start or not end:
@@ -540,6 +541,10 @@ def daily_launch_stage(target, day):
         return "平销"
     windows = target.get("_edition_launch_windows")
     return "首销" if not windows or any(first <= day <= last for first, last in windows) else "平销"
+
+
+def _has_flat_edition(target, day):
+    return any(end < day for _, end in target.get("_edition_launch_windows", ()))
 
 
 def _daily_event(model, edition, targets):
@@ -785,6 +790,10 @@ def resolved_daily_rows(candidates, data, masters, history_file, today, raw_prof
         cancel_stage = "退订数量" in row and not (target.get("_editions") and stages and not in_launch)
         if any(row.get(c) is not None for c in ORDER_FIELDS.values()) or cancel_stage or (in_launch and any(c in row for c in ORDER_FIELDS.values())):
             stages.append(stage)
+        # The earlier edition stays in flat sales throughout later reservations
+        # and launches, even on dates with no order-mix observations.
+        if stages and "平销" not in stages and _has_flat_edition(target, day):
+            stages.append("平销")
         row["订单阶段"] = "小订" if stages == ["小订", "首销前"] else "/".join(stages)
         row["日期状态"] = "已结束日" if day < today.isoformat() else "当日未结束" if day == today.isoformat() else "未来日期"
         if not stages:
@@ -808,7 +817,9 @@ def resolved_daily_rows(candidates, data, masters, history_file, today, raw_prof
                 calendar_day(r.get("小订开始")), calendar_day(r.get("小订结束")),
                 calendar_day(r.get("首销开始")), calendar_day(r.get("首销结束")), has_reservation(r) is not False)
                for r in masters)
-    log_daily_priorities(DAILY_SHEET, windows, rows, ranks, origins, today)
+    editions = {name: target for name, target in targets.items() if target.get("secondary_generation")}
+    log_edition_flat_days(editions, rows, origins, today)
+    log_daily_priorities(DAILY_SHEET, windows, rows, ranks, origins, today, editions=editions)
     return result
 
 
@@ -933,7 +944,7 @@ def selected_cancel_cumulative(values, dates, anchors, initial, history_days, mo
     return anchored_cumulative(values, dates, compatible, initial, prefer_anchor=True)
 
 
-def resolved_weekly_rows(candidates, raw_weeks=None):
+def resolved_weekly_rows(candidates, raw_weeks=None, targets=None):
     grouped = {}
     for row in candidates:
         grouped.setdefault((row[0], row[1]), {}).setdefault(row[2], row)
@@ -950,7 +961,11 @@ def resolved_weekly_rows(candidates, raw_weeks=None):
             row[i+3] = "、".join(dict.fromkeys(str(p[i+3]) for p in parts if p[i+3]))
         # Only transition weeks need separate stage quantities. Ordinary weeks
         # already have an unambiguous stage and must not duplicate all measures.
-        row += [stages[s][i] if len(parts) > 1 and s in stages else None for s in ("首销", "平销") for i in range(5, 8)]
+        parallel = "首销" in stages and _has_flat_edition((targets or {}).get(row[0], {}), iso_day(row[4]))
+        if parallel:
+            row[2] = "首销/平销"
+        row += [stages[s][i] if (len(parts) > 1 or parallel) and s in stages else None
+                for s in ("首销", "平销") for i in range(5, 8)]
         for i, field in enumerate(("gross", "net", "lock"), 5):
             raw = (raw_weeks or {}).get((row[0], row[1], field))
             if row[i] is None and raw and raw[0] is not None:
@@ -1411,12 +1426,13 @@ def read_public_forecast(book, history, today=None, *, replay=False):
     for row in days:
         model = row.get("订单分析代际名")
         if canonical:
-            if str(row.get("订单阶段")) in {"首销", "小订/首销", "阶段未知", "小订/阶段未知"}:
+            stages = str(row.get("订单阶段") or "").split("/")
+            if "首销" in stages or "阶段未知" in stages:
                 grouped.setdefault((model, "首销订单"), []).append(row)
-            if "小订" in str(row.get("订单阶段")):
+            if "小订" in stages:
                 grouped.setdefault((model, "逐日小订"), []).append(row)
                 grouped.setdefault((model, "历史小订"), []).append(row)
-            if "平销" in str(row.get("订单阶段")):
+            if has_flat_sales_metrics(row.get("订单阶段")):
                 grouped.setdefault((model, "首销延期实绩"), []).append(row)
                 if row.get("交车锁单") is not None:
                     grouped.setdefault((model, "平销锁单"), []).append(row)

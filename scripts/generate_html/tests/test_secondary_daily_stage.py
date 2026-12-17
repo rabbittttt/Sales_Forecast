@@ -69,7 +69,7 @@ class SecondaryDailyStageTests(TestCase):
         last = indexed[EARLY, 3]
         self.assertEqual((last["订单阶段"], last["小订"], last["大定"]), ("小订/首销", 0, 9))
         self.assertEqual((indexed[None, 3]["小订"], indexed[None, 3]["大定"]), (0, 9))
-        for edition, stage, gross in ((EARLY, "平销", None), (LATE, "首销", 24), (None, "首销", 24)):
+        for edition, stage, gross in ((EARLY, "平销", None), (LATE, "首销", 24), (None, "首销/平销", 24)):
             with self.subTest(edition=edition):
                 row = indexed[edition, 4]
                 self.assertEqual((row["订单阶段"], row["大定"]), (stage, gross))
@@ -104,7 +104,7 @@ class SecondaryDailyStageTests(TestCase):
                          (" 舒享版", "2024-05-20", "2024-06-01"), (" 尊享版", "2024-08-01", "2024-08-15"))]
         target = {"name": parent, "aggregate": True, "launch_date": "2024-05-20", "end_date": "2024-08-15"}
         expected = {"2024-05-19": "首销前", "2024-05-20": "首销", "2024-06-01": "首销", "2024-06-02": "平销",
-                    "2024-07-15": "平销", "2024-08-01": "首销", "2024-08-15": "首销", "2024-08-16": "平销"}
+                    "2024-07-15": "平销", "2024-08-01": "首销/平销", "2024-08-15": "首销/平销", "2024-08-16": "平销"}
         data = {"targets": children, "steady_targets": [target],
                 "mix_daily": {(parent, day, "net"): (10, "大定选配比例.xlsx") for day in expected}}
         candidates = [{"订单分析代际名": parent, "来源类型": "首销订单", "日期": "2024-07-15",
@@ -117,6 +117,23 @@ class SecondaryDailyStageTests(TestCase):
         self.assertIsNone(july.get("直接大定"))
         self.assertIn("大定选配比例", july["字段来源"])
         self.assertEqual(target["end_date"], "2024-08-15")
+
+    def test_parent_parallel_stages_follow_calendar_even_without_mix(self):
+        early = campaign(EARLY, "2025-04-16", "2025-06-03")
+        late = campaign(LATE, "2025-08-25", "2025-10-09")
+        late.update(small_start_date="2025-07-25", small_end_date="2025-08-25")
+        candidates = [{"订单分析代际名": LATE, "日期": day, "小订数量": 2, "来源类型": "历史小订"}
+                      for day in ("2025-07-25", "2025-08-24", "2025-08-25")]
+        candidates += [{"订单分析代际名": LATE, "日期": day, "大定": 10, "交车锁单": 7, "来源类型": "首销订单"}
+                       for day in ("2025-08-25", "2025-08-26", "2025-10-09")]
+        data = {"targets": [early, late], "mix_daily": {
+            (PARENT, "2025-08-25", "lock"): (90, "锁单选配比例.xlsx"),
+            (PARENT, "2025-10-10", "lock"): (33, "锁单选配比例.xlsx")}}
+        result = resolved_daily_rows(candidates, data, [], "整理表.xlsx", date(2025, 12, 31))
+        parent = [r for r in result if r["订单分析代际名"] == PARENT]
+        self.assertEqual([r["订单阶段"] for r in parent],
+                         ["小订/平销", "小订/平销", "小订/首销/平销", "首销/平销", "首销/平销", "平销"])
+        self.assertEqual([r.get("交车锁单") for r in parent], [None, None, 7, 7, 7, 33])
 
     def test_overlapping_editions_sum_each_field_once_and_keep_unknowns(self):
         children = [campaign(name, "2026-03-03", "2026-03-06") for name in (EARLY, LATE)]

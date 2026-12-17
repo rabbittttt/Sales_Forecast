@@ -6,13 +6,25 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(HERE), str(HERE.parent / 'generate_html')]
 
-from core.forecast_summary import DAILY_SHEET, MASTER_SHEET, SMALL_HOURLY_SHEET, WEEKLY_SHEET, WorkbookView
+from core.forecast_summary import DAILY_SHEET, GUIDE_SHEET, MASTER_SHEET, SMALL_HOURLY_SHEET, WEEKLY_SHEET, WorkbookView
 from replay import DAY, Edition, Sheet, checkpoints, steady_periods
 from report import metrics
 from run import score
 
 
 class ReplayTests(unittest.TestCase):
+    def test_parallel_stage_label_does_not_reuse_launch_locks_as_flat_sales(self):
+        day = date(2025, 8, 25)
+        edition = Edition(WorkbookView([
+            Sheet(GUIDE_SHEET, ('项目', '内容'), [('数据判定日期', day)]),
+            Sheet(DAILY_SHEET, ('代际名', '二级代际名', '日期', '订单阶段', '大定', '交车锁单'), [
+                ('M8', None, day - DAY, '小订/平销', 40, 15),
+                ('M8', None, day, '小订/首销/平销', 100, 70),
+                ('M8', None, day + DAY, '首销/平销', 80, 50)]),
+        ]))
+        self.assertEqual(edition.daily['M8'], {day - DAY: 15})
+        self.assertEqual(edition.terminal_days['M8', 'gross'], {day: 100, day + DAY: 80})
+
     def test_intraday_censors_day_total_future_hours_weeks_and_inferred_launch_time(self):
         day = date(2025, 3, 10)
         master = ('小订开始','小订开始小时','小订开始小时来源','小订发布时段',
