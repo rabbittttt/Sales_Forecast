@@ -33,6 +33,7 @@ GENERATE_HTML_ROOT = ROOT.parent
 if str(GENERATE_HTML_ROOT) not in sys.path:
     sys.path.insert(0, str(GENERATE_HTML_ROOT))
 
+from core.forecast_calendar import _as_date
 from core.forecast_headers import (
     HeaderScan, InputFormatError, MissingProgressSheet, PROGRESS_SPECS, SUMMARY_HEADER_ALIASES, canonical_header,
     day_number, find_header_row, find_progress_sheet, find_summary_sheet, header_key,
@@ -304,10 +305,21 @@ def ensure_mapping(path: Path, source: Path) -> None:
 def load_mapping(path: Path) -> tuple[dict[str, dict[str, Any]], dict[str, set[str]]]:
     modern = stage_records(path)
     if modern:
+        from modules.sales_forecast import _maintained_alias_keys
         mapping = {normalize(stage_name(r)): r for r in modern}
         if len(mapping) != len(modern):
             raise InputFormatError("代际名＋二级代际名重复，请核对整理表首个Sheet")
-        return mapping, {k: {k} for k in mapping}
+        # Match progress rows using the same year spellings as the daily orders.
+        # Keep exact keys private to their event, even if both spellings are listed.
+        owners = defaultdict(set)
+        for key, record in mapping.items():
+            for alias in _maintained_alias_keys(stage_name(record)):
+                owners[alias].add(key)
+        aliases = {key: {key} for key in mapping}
+        for alias, keys in owners.items():
+            if len(keys) == 1 and alias not in mapping:
+                aliases[next(iter(keys))].add(alias)
+        return mapping, aliases
     workbook = open_source(path, read_only=True, data_only=True)
     try:
         mapping_sheet = next((name for name in ("车型基本信息", "传播名代际映射", "车型代际映射") if name in workbook.sheetnames), "")
@@ -719,6 +731,8 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
     base_rows = []
     daily_small_rows, daily_direct_rows, daily_gross_rows, daily_cancel_rows, small_cancel_rows = [], [], [], [], []
     campaign_gross_sources = {}
+    shared_day_cancels = {}
+    as_of = _as_date(as_of_date) or date.today()
     model_data: list[dict[str, Any]] = []
     for record in summary:
         record = dict(record)
@@ -793,7 +807,28 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
         direct_curve = pad_curve(curve_for(model, raw_curves["direct"], mapping, aliases, "直接大定"), day_count)
         gross_curve = pad_curve(curve_for(model, raw_curves["gross"], mapping, aliases, "总大定"), day_count)
         cancel_curve = pad_curve(curve_for(model, raw_curves["cancel"], mapping, aliases, "退订"), day_count)
-        small_cancel_curve = pad_curve(curve_for(model, raw_curves["small_cancel"], mapping, aliases, "小订期退订"), small_cancel_days)
+        small_cancel_curve = curve_for(model, raw_curves["small_cancel"], mapping, aliases, "小订期退订")
+        # Keep an independent check against the source before padding and rebuilding
+        # both progress tables from the same calendar-day row.
+        small_end = _as_date(record.get("小订结束日期"))
+        if orders_dir is not None and small_end and small_end == _as_date(launch_date):
+            start = _as_date(record.get("小订开始日期"))
+            n = (small_end - start).days + 1 if start and start <= small_end else 0
+            value = small_cancel_curve[n-1] if 0 < n <= len(small_cancel_curve) else None
+            if value is not None:
+                shared_day_cancels[generation, small_end.isoformat()] = (f"D{n}", value)
+            elif small_end <= as_of:
+                if not n:
+                    reason = "小订开始日期缺失或无效"
+                elif not small_cancel_curve:
+                    reason = "未匹配到车型退订进度行"
+                elif n > len(small_cancel_curve):
+                    reason = "末日超出退订进度列范围"
+                else:
+                    reason = "末日未读到有效数量"
+                LOGGER.warning("[同日退订缺失] 代际=%s | 小订末日及首销D1=%s | 小订期退订进度=%s | 原因=%s | 处理=留空",
+                               model, small_end, f"D{n}" if n else "日序未知", reason)
+        small_cancel_curve = pad_curve(small_cancel_curve, small_cancel_days)
         # Only a declared direct launch makes a missing conversion count zero.
         direct_launch = has_reservation(record) is False
         combined = direct_curve if direct_launch else combine_daily(small_curve, direct_curve)
@@ -962,7 +997,8 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
                 normalize_reference_sheet(workbook[name])
         timings['读取整理订单来源'] = perf_counter() - stage_started
         stage_started = perf_counter()
-        append_forecast_views(temporary, as_of_date, workbook=workbook, campaign_gross_sources=campaign_gross_sources)
+        append_forecast_views(temporary, as_of_date, workbook=workbook, campaign_gross_sources=campaign_gross_sources,
+                              shared_day_cancels=shared_day_cancels)
         timings['合并计算与结果排版'] = perf_counter() - stage_started
     stage_started = perf_counter()
     reorder_summary_sheets(workbook)
@@ -1521,7 +1557,7 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
     return rows
 
 
-def audit_source_retention(workbook, raw_profiles, progress_denominators=None):
+def audit_source_retention(workbook, raw_profiles, progress_denominators=None, *, shared_day_cancels=None):
     """Check source facts survived writing, without reselecting source priority.
 
     Lower-priority conflicts may legitimately change a value, but cannot make
@@ -1568,7 +1604,13 @@ def audit_source_retention(workbook, raw_profiles, progress_denominators=None):
             if calendar_day(day) and valid(row.get("daily_cancel")) and not valid(daily.get((model, day), {}).get("退订数量")):
                 missing(model, DAILY_SHEET, "退订数量", day)
     quantities = {name: {r.get("订单分析代际名") or r.get("传播名"): r for r in table_records(workbook, name)}
-                  for name in ("小转大当日数量", "直接大定当日数量", GROSS_DAILY_SHEET, LAUNCH_CANCEL_DAILY_SHEET)}
+                  for name in ("小转大当日数量", "直接大定当日数量", GROSS_DAILY_SHEET, LAUNCH_CANCEL_DAILY_SHEET, SMALL_CANCEL_DAILY_SHEET)}
+    for (model, day), (column, expected) in (shared_day_cancels or {}).items():
+        if daily.get((model, day), {}).get("退订数量") != expected:
+            missing(model, DAILY_SHEET, "退订数量", day)
+        for sheet, field in ((SMALL_CANCEL_DAILY_SHEET, column), (LAUNCH_CANCEL_DAILY_SHEET, "D1")):
+            if quantities[sheet].get(model, {}).get(field) != expected:
+                missing(model, sheet, "小订末日退订未同步", field)
     metrics = {r.get("订单分析代际名"): r for r in table_records(workbook, D12_SHEET)}
     curves = {name: {r.get("订单分析代际名") or r.get("传播名"): r for r in table_records(workbook, name)}
               for name in ("小转大累计完成度", "直接大定累计完成度", GROSS_PROGRESS_SHEET, "累计小订转化率", LAUNCH_CANCEL_SHEET)}
@@ -1716,7 +1758,7 @@ def audit_final_forecast(workbook, today, data=None, raw_profiles=None):
     return messages
 
 
-def append_forecast_views(path, as_of_date, workbook=None, *, campaign_gross_sources=None):
+def append_forecast_views(path, as_of_date, workbook=None, *, campaign_gross_sources=None, shared_day_cancels=None):
     """Resolve sources once, then write only the visible forecast domain tables."""
     from modules.sales_forecast import SalesForecastModule
     from core.models import Subject
@@ -1752,7 +1794,7 @@ def append_forecast_views(path, as_of_date, workbook=None, *, campaign_gross_sou
         weekly_builder=lambda rows: forecast_weekly_orders(None, dashboard, module.as_of_date or date.today(), resolved_daily=rows))
     normalize_public_names(book, data, emit)
     raw_profiles = getattr(module, "summary_raw_profiles", [])
-    retention_errors = audit_source_retention(book, raw_profiles, denominators)
+    retention_errors = audit_source_retention(book, raw_profiles, denominators, shared_day_cancels=shared_day_cancels)
     if retention_errors:
         for message in retention_errors:
             LOGGER.error("%s", message)

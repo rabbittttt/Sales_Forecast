@@ -11,7 +11,9 @@ from core.forecast_summary import (
     SMALL_CANCEL_DAILY_SHEET, LAUNCH_CANCEL_DAILY_SHEET, summary_scope, table_records, read_public_forecast,
 )
 from modules.sales_forecast import _read_history
-from tools.refresh_sales_forecast_data import extract_quantity_table, workbook_header_index
+from tools.refresh_sales_forecast_data import (
+    audit_source_retention, curve_for, extract_quantity_table, load_mapping, workbook_header_index,
+)
 from tests import test_forecast_source_backfill_e2e as source_fixtures
 from tests import test_forecast_reference_backfill as reference_fixtures
 
@@ -20,7 +22,7 @@ class CancelStageCurvesTests(TestCase):
     model = '享界 G9 2027款'
 
     def build(self, small=(2, 0), launch=(7, None, 0), *, include_launch=True,
-              fallback=True, maintained=None, small_headers=None, **kwargs):
+              fallback=True, maintained=None, small_headers=None, launch_orders=True, **kwargs):
         def edit(path):
             book = load_workbook(path)
             if include_launch:
@@ -38,6 +40,8 @@ class CancelStageCurvesTests(TestCase):
             book.close()
 
         def sources(folder):
+            if not launch_orders:
+                (folder/'鸿蒙智行首销期订单节奏.xlsx').unlink()
             path = folder/'鸿蒙智行小订退订分析.xlsx'
             book = load_workbook(path)
             sheet = book.active
@@ -131,6 +135,49 @@ class CancelStageCurvesTests(TestCase):
         self.assertEqual(table_records(book, LAUNCH_CANCEL_DAILY_SHEET)[0]['小订及首销期退订总数'], 57)
         self.assertEqual(table_records(book, D12_SHEET)[0]['D1退订'], 50)
 
+    def test_shared_day_matches_full_year_progress_to_short_year_schedule(self):
+        book = self.build(small=(2, 3, 50), launch=(999, 2, 0),
+                          maintained={'代际名': '享界 G9 27款', '小订结束日期': datetime(2026, 9, 1)})
+        days = [r for r in table_records(book, DAILY_SHEET) if r['日期'].date() == date(2026, 9, 1)]
+        self.assertEqual([(r['代际名'], r['小订退订']) for r in days], [('享界 G9 27款', 50)])
+        self.assertIn('小订期退订进度', days[0]['字段来源'])
+        self.assertEqual(self.values(book, SMALL_CANCEL_DAILY_SHEET, 3), [2, 3, 50])
+        self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET, 3), [50, 2, 0])
+        self.assertEqual(table_records(book, LAUNCH_CANCEL_DAILY_SHEET)[0]['小订及首销期退订总数'], 57)
+
+    def test_year_alias_keeps_edition_and_exact_owners_separate(self):
+        parent = '问界 M7 24款'
+        ultra, pro = parent + ' Ultra版', parent + ' Pro版'
+        full_pro = '问界 M7 2024款 Pro版'
+        stages = [{'代际名': parent, '二级代际名': name} for name in (ultra, pro, full_pro)]
+        with patch('tools.refresh_sales_forecast_data.stage_records', return_value=stages):
+            mapping, aliases = load_mapping(Path('campaigns.sqlite3'))
+        curves = {'问界 M7 2024款 Ultra版': [0], '问界 M7 2025款 Pro版': [100], full_pro: [50]}
+        self.assertEqual(curve_for(ultra, curves, mapping, aliases, '小订期退订'), [0])
+        self.assertEqual(curve_for(pro, curves, mapping, aliases, '小订期退订'), [])
+        self.assertEqual(curve_for(full_pro, curves, mapping, aliases, '小订期退订'), [50])
+
+    def test_shared_day_audit_checks_source_even_when_all_outputs_lost_the_same_zero(self):
+        book = self.build(small=(2, 3, 0), maintained={'小订结束日期': datetime(2026, 9, 1)})
+        source = {(self.model, '2026-09-01'): ('D3', 0)}
+        self.assertEqual(audit_source_retention(book, [], shared_day_cancels=source), [])
+        for sheet, field in ((DAILY_SHEET, '小订退订'), (SMALL_CANCEL_DAILY_SHEET, 'D3'),
+                             (LAUNCH_CANCEL_DAILY_SHEET, 'D1')):
+            headers = [c.value for c in book[sheet][1]]
+            row = next(r for r in book[sheet].iter_rows(min_row=2)
+                       if sheet != DAILY_SHEET or r[headers.index('日期')].value.date() == date(2026, 9, 1))
+            row[headers.index(field)].value = None
+        issues = audit_source_retention(book, [], shared_day_cancels=source)
+        for sheet in (DAILY_SHEET, SMALL_CANCEL_DAILY_SHEET, LAUNCH_CANCEL_DAILY_SHEET):
+            self.assertTrue(any(f'Sheet={sheet}' in issue for issue in issues), issues)
+
+    def test_shared_day_without_launch_orders_or_end_still_exports_d1(self):
+        book = self.build(small=(2, 3, 50), include_launch=False, fallback=False, launch_orders=False,
+                          maintained={'小订结束日期': datetime(2026, 9, 1), '首销结束日期': None, '首销天数': None})
+        self.assertEqual(self.values(book, SMALL_CANCEL_DAILY_SHEET, 3), [2, 3, 50])
+        self.assertEqual(self.values(book, LAUNCH_CANCEL_DAILY_SHEET), [50, None])
+        self.assertEqual(table_records(book, D12_SHEET)[0]['D1退订'], 50)
+
     def test_missing_launch_value_uses_same_date_small_stage_value_before_report(self):
         book = self.build(small=(2, 3, 50), include_launch=False,
                           maintained={'小订结束日期': datetime(2026, 9, 1)})
@@ -138,7 +185,10 @@ class CancelStageCurvesTests(TestCase):
         self.assertEqual(table_records(book, D12_SHEET)[0]['D1退订'], 50)
 
     def test_missing_small_end_cell_on_shared_day_stays_blank_despite_both_other_sources(self):
-        book = self.build(small=(2, 3, None), maintained={'小订结束日期': datetime(2026, 9, 1)})
+        with self.assertLogs('sales_forecast_refresh', level='WARNING') as logs:
+            book = self.build(small=(2, 3, None), maintained={'小订结束日期': datetime(2026, 9, 1)})
+        self.assertTrue(any('同日退订缺失' in line and self.model in line and '2026-09-01' in line
+                            and '小订期退订进度=D3' in line for line in logs.output))
         self.assertIsNone(self.values(book, SMALL_CANCEL_DAILY_SHEET, 3)[2])
         self.assertIsNone(self.values(book, LAUNCH_CANCEL_DAILY_SHEET)[0])
         self.assertIsNone(table_records(book, D12_SHEET)[0]['D1退订'])

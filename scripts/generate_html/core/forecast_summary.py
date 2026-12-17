@@ -1098,6 +1098,9 @@ def refresh_reference_tables(book, data, emit, daily, today):
         count = max(count, max((i+1 for values in source_daily.values() for i, value in enumerate(values)
                                 if isinstance(value, (int, float)) and not isinstance(value, bool)), default=0))
         if start and not finish:
+            # Launch D1 is known even before any launch orders or cutoff are entered.
+            if valid_quantity(lookup.get((model, start), {}).get("退订数量")):
+                count = max(count, 1)
             observed_end = max((day for (owner, day), row in lookup.items() if owner == model and day >= start
                                 and any(row.get(field) is not None for field in ORDER_FIELDS.values())), default="")
             if observed_end:
