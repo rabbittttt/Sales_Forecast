@@ -17,6 +17,20 @@ def campaign(name, start, end):
 
 
 class SecondaryDailyStageTests(TestCase):
+    def test_presale_label_is_collapsed_only_on_reservation_days(self):
+        target = campaign(EARLY, "2026-03-03", "2026-03-08")
+        target.update(small_start_date="2026-03-02", small_end_date="2026-03-03")
+        candidates = [
+            {"订单分析代际名": EARLY, "日期": "2026-03-01", "来源类型": "小订退订", "退订数量": 1},
+            {"订单分析代际名": EARLY, "日期": "2026-03-02", "来源类型": "小订退订", "小订数量": 0, "退订数量": 2},
+            {"订单分析代际名": EARLY, "日期": "2026-03-03", "来源类型": "历史小订", "小订数量": 5},
+            {"订单分析代际名": EARLY, "日期": "2026-03-03", "来源类型": "首销订单", "大定": 7},
+        ]
+        rows = resolved_daily_rows(candidates, {"targets": [target]}, [], "整理表.xlsx", date(2026, 3, 9))
+        self.assertEqual([row["订单阶段"] for row in rows], ["首销前", "小订", "小订/首销"])
+        self.assertEqual((rows[1]["小订数量"], rows[1]["退订数量"]), (0, 2))
+        self.assertEqual((rows[2]["小订数量"], rows[2]["大定"]), (5, 7))
+
     def test_export_daily_history_and_parent_mix_use_their_own_window(self):
         early = campaign(EARLY, "2026-03-01", "2026-03-03")
         early.update(small_start_date="2026-03-01", small_end_date="2026-03-03")

@@ -713,7 +713,7 @@ def resolved_daily_rows(candidates, data, masters, history_file, today, raw_prof
             stages.append("小订")
         if any(row.get(c) is not None for c in ORDER_FIELDS.values()) or "退订数量" in row or (in_launch and any(c in row for c in ORDER_FIELDS.values())):
             stages.append(stage)
-        row["订单阶段"] = "/".join(stages)
+        row["订单阶段"] = "小订" if stages == ["小订", "首销前"] else "/".join(stages)
         row["日期状态"] = "已结束日" if day < today.isoformat() else "当日未结束" if day == today.isoformat() else "未来日期"
         if not stages:
             continue  # Do not emit empty padding outside every maintained window.
