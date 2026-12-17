@@ -1,13 +1,16 @@
 """Selected physical-cell provenance, independent of equal-valued candidates."""
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 from openpyxl import Workbook
 from core.excel import (WorkbookItem, WorkbookStore, cell_source_text, cell_origin_points,
                         covered_date_source_text, join_source_texts, source_files_text)
 from core.model_identity import model_key
+from core.forecast_summary import resolved_daily_rows
 from modules.sales_forecast import _read_actual_profiles, _read_steady_history, _resolve_stage_candidate
+from tools.refresh_sales_forecast_data import forecast_weekly_orders
 
 
 class ForecastCellSourceTests(TestCase):
@@ -25,6 +28,76 @@ class ForecastCellSourceTests(TestCase):
     def store(self, items):
         store = WorkbookStore(Path(".")); store.items = items
         return store
+
+    parent = "问界 M7 2024款"
+    ultra, pro = parent + " Ultra版", parent + " Pro版"
+
+    def edition_mix(self, items):
+        data = {"targets": [
+            {"name": name, "primary_generation": self.parent, "secondary_generation": name,
+             "launch_date": start, "end_date": end}
+            for name, start, end in ((self.ultra, "2024-05-31", "2024-06-30"),
+                                    (self.pro, "2024-08-26", "2024-10-08"))]}
+        dashboard = SimpleNamespace(views={"week": {"pages": {"预测方案": {"workspace": {"data": data}}}}})
+        mapping = {model_key(name): name for name in (self.ultra, self.pro)}
+        with patch("modules.sales_forecast._read_model_mapping", return_value=mapping), \
+             patch("modules.sales_forecast.generation_records", return_value=[]):
+            forecast_weekly_orders(self.store(items), dashboard, self.day, collect_only=True)
+        return data
+
+    def test_parent_versions_supply_only_reconciled_launch_fields(self):
+        dates = ["2024-05-31", "2024-06-30", "2024-07-01", "2024-08-26", "2024-10-08", "2024-10-09"]
+        header = ["指标", "统计类型", "分类", *map(date.fromisoformat, dates), "总计"]
+        order = self.item("大定选配比例分析.xlsx", [header,
+            ["大定", "数量", "数量", 20, 25, 20, 20, 25, 20],
+            ["净大定", "数量", "数量", 18, 20, 18, 18, 20, 18],
+            ["版本", "占比", "Ultra", .5, .5, .5, .5, .5, .5],
+            [None, "数量", self.parent + " Ultra 增程 五座 后驱", 7, 6, 7, 2, 3, 4],
+            [None, None, "四驱 Ultra", 3, 4, 3, 3, 3, 3],
+            [None, None, self.parent + " Pro 增程 五座 后驱", 10, 10, 10, 15, 14, 13],
+            [None, None, "合计", 20, 20, 20, 20, 20, 20]], self.parent+"by天")
+        lock = self.item("锁单选配比例分析.xlsx", [header,
+            ["交车锁单", "数量", "数量", 5, 4, 5, 6, 5, 5],
+            ["已交付", "数量", "数量", 4, 3, 4, 5, 4, 4],
+            ["版本", "数量", "Ultra", 3, 0, 2, 2, 2, 2],
+            [None, None, "Pro", 2, 4, 3, 4, 3, 3]], self.parent+"by天")
+        data = self.edition_mix([order, lock])
+        mix = data["mix_daily"]
+        self.assertEqual({k: v[0] for k, v in mix.items() if k[0] != self.parent}, {
+            (self.ultra, dates[0], "gross"): 10, (self.ultra, dates[1], "net"): 10,
+            (self.pro, dates[3], "gross"): 15, (self.pro, dates[4], "net"): 14,
+            (self.ultra, dates[0], "lock"): 3, (self.ultra, dates[1], "lock"): 0,
+            (self.pro, dates[3], "lock"): 4, (self.pro, dates[4], "lock"): 3})
+        self.assertEqual(mix[self.parent, dates[3], "gross"][0], 20)
+        actual = {"订单分析代际名": self.ultra, "日期": dates[0], "来源类型": "首销订单", "大定": 0}
+        rows = resolved_daily_rows([actual], data, [], "整理.xlsx", self.day)
+        first = next(r for r in rows if r["订单分析代际名"] == self.ultra and r["生命周期"] == "D1")
+        self.assertEqual((first["大定"], first["交车锁单"]), (0, 3))
+        self.assertIn("锁单选配比例分析.xlsx｜"+self.parent+"by天（版本数量：Ultra）", first["字段来源"])
+
+    def test_version_week_only_inside_one_launch_and_explicit_sheet_wins(self):
+        header = ["指标", "统计类型", "分类", "24WK22", "24WK23", "24WK35", "24WK41"]
+        item = self.item("锁单选配比例分析.xlsx", [header,
+            ["交车锁单", "数量", "数量", 30, 30, 30, 30],
+            ["版本", "数量", "Ultra", 20, 15, 10, 5],
+            [None, None, "Pro", 10, 15, 20, 25]], self.parent+"by周")
+        explicit = item.workbook.create_sheet(self.ultra+"by周")
+        explicit.append(header[:3]+["24WK23"])
+        explicit.append(["交车锁单", "数量", "数量", 0])
+        weekly = self.edition_mix([item])["mix_weekly"]
+        self.assertEqual({k: v[0] for k, v in weekly.items() if k[0] != self.parent}, {
+            (self.ultra, "24WK23", "lock"): 0, (self.pro, "24WK35", "lock"): 20})
+
+    def test_missing_or_inconsistent_versions_never_copy_parent_totals(self):
+        dates = [date(2024, 6, i) for i in (1, 2, 3)]
+        item = self.item("锁单选配比例分析.xlsx", [
+            ["指标", "统计类型", "分类", *dates], ["交车锁单", "数量", "数量", 9, 7, 8],
+            ["版本", "数量", "Ultra", 3, None, 2], [None, None, "Pro", 5, 7, None]],
+            self.parent+"by天")
+        with self.assertLogs("sales_forecast_refresh", level="WARNING"):
+            daily = self.edition_mix([item])["mix_daily"]
+        self.assertFalse(any(key[0] == self.ultra for key in daily))
+        self.assertEqual(daily[self.parent, "2024-06-01", "lock"][0], 9)
 
     def read(self, items, aliases=(), windows=None):
         mapping = {model_key(name): self.model for name in (self.model, *aliases)}

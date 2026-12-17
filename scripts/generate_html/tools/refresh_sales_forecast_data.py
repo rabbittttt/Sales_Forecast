@@ -1250,6 +1250,82 @@ def append_forecast_inputs(workbook, source, mapping_path, orders_dir, as_of_dat
     workbook["汇总说明"].column_dimensions["B"].width = 105
 
 
+def _mix_editions(targets):
+    """Index only published secondary names formed by appending a version."""
+    editions = defaultdict(list)
+    for name, target in targets.items():
+        parent = str(target.get("primary_generation") or "").strip()
+        secondary = str(target.get("secondary_generation") or "").strip()
+        if not parent or not secondary.startswith(parent):
+            continue
+        version = secondary[len(parent):].strip().removesuffix("版").strip()
+        start, end = calendar_day(target.get("launch_date")), calendar_day(target.get("end_date"))
+        if version and start and start <= end:
+            editions[parent].append((name, version, start, end))
+    return editions
+
+
+def _edition_mix_values(sheet, filename, keyword, grain, editions, totals, versions):
+    """Read only version quantities that reconcile to a named source measure."""
+    from core.excel import cell_source_text, display_period, join_source_texts
+    from modules.sales_forecast import _as_date, _iso_week_bounds, _optional_count
+
+    def normalized(text):
+        return re.sub(r"\s+", "", text).casefold()
+
+    # Classify before filtering dates: Pro Max must not be counted as Pro
+    # just because the Pro Max campaign has already ended.
+    tokens = {normalized(version) for _, version, _, _ in editions}
+    matches = defaultdict(list)
+    for index, category in versions.items():
+        label = normalized(category)
+        found = [token for token in tokens if token in label]
+        specific = [token for token in found if not any(token != other and token in other for other in found)]
+        if len(specific) == 1:
+            matches[specific[0]].append(index)
+    fields = ("lock",) if keyword == "锁单选配比例" else ("gross", "net")
+    rejected = 0
+    for header in sheet[1][3:]:
+        if grain == "day":
+            day = _as_date(header.value)
+            if not day:
+                continue
+            period = first = last = day.isoformat()
+        else:
+            period = display_period(header.value, header.number_format)
+            bounds = _iso_week_bounds(period)
+            if not bounds:
+                continue
+            first, last = (day.isoformat() for day in bounds)
+        active = [(name, version) for name, version, start, end in editions if start <= first and last <= end]
+        if not active:
+            continue
+        col = header.column
+        counts = {r: _optional_count([sheet.cell(r, col).value], 0) for r in versions}
+        # The two workbooks have different bases. Never distribute a primary
+        # total by share or treat a blank version cell as zero.
+        if None in counts.values():
+            rejected += 1
+            continue
+        total = sum(counts.values())
+        aligned = [field for field in fields if field in totals and
+                   _optional_count([sheet.cell(totals[field], col).value], 0) == total]
+        if not aligned:
+            rejected += 1
+            continue
+        for name, version in active:
+            rows = matches.get(normalized(version))
+            if not rows:
+                continue
+            quantity = sum(counts[r] for r in rows)
+            source = join_source_texts(*(cell_source_text(sheet, r, col, filename) for r in rows))
+            for field in aligned:
+                yield (name, period, field), quantity, f"{source}（版本数量：{version}）"
+    if rejected:
+        LOGGER.warning("[二级代际选配] %s｜%s 有 %d 个首销期列版本数量不全或合计与总量不符，未用于补缺",
+                       filename, sheet.title, rejected)
+
+
 def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collect_only=False, resolved_daily=None):
     """Collect quantities after file-boundary merging, split stage-boundary weeks by day."""
     from modules.sales_forecast import (_iso_week_bounds, _as_date, _canonical_model,
@@ -1259,10 +1335,19 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
                             cell_source_text, covered_date_source_text)
     data = dashboard.views["week"]["pages"]["预测方案"]["workspace"]["data"]
     targets = daily_stage_targets(data)
-    mapping = _read_model_mapping()
     cached = "mix_weekly" in data
+    editions = _mix_editions(targets)
+    mapping = {**_read_model_mapping(), **{model_key(parent): parent for parent in editions}}
     daily, weekly = data.get("mix_daily", {}), data.get("mix_weekly", {})
     selected_ranks = {}
+
+    def keep(table, identity, value, actual_source, rank):
+        key = (grain, *identity)
+        if identity not in table or (value is not None and
+                (table[identity][0] is None or rank < selected_ranks.get(key, 99))):
+            table[identity] = (value, actual_source)
+            selected_ranks[key] = rank
+
     labels = {"大定": "gross", "总大定": "gross", "留存大定": "net", "净大定": "net", "交车锁单": "lock"}
     for keyword in (() if cached else ("大定选配比例", "锁单选配比例")):
         item = store.find(keyword)
@@ -1281,20 +1366,21 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
                 target = {"name": model, "history_model": model, "stage": "unknown", "has_small": None}
                 targets[model] = target
                 data.setdefault("targets", []).append(target)
-            metric = ""
+            metric = stat = ""
+            totals, versions = {}, {}
             for row in sheet.iter_rows(min_row=2):
                 metric = str(row[0].value or metric).strip()
+                stat = str(row[1].value or stat).strip()
+                if model in editions and metric in {"版本", "版本中文名称", "版本名称"} and stat == "数量":
+                    category = str(row[2].value or "").strip()
+                    if category and category not in {"数量", "总计", "合计", "小计", "汇总"}:
+                        versions[row[2].row] = category
                 field = labels.get(metric)
                 if field is None or row[1].value != "数量" or row[2].value != "数量":
                     continue
+                totals.setdefault(field, row[2].row)
                 source = f"{item.path.name}｜{sheet.title}"
                 rank = 0 if keyword == ("锁单选配比例" if field == "lock" else "大定选配比例") else 1
-                def keep(table, identity, value, actual_source):
-                    key = (grain, *identity)
-                    if identity not in table or (value is not None and
-                            (table[identity][0] is None or rank < selected_ranks.get(key, 99))):
-                        table[identity] = (value, actual_source)
-                        selected_ranks[key] = rank
                 observed = []
                 for cell in row[3:]:
                     header = sheet.cell(1, cell.column)
@@ -1307,7 +1393,7 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
                     else:
                         period = display_period(header.value, header.number_format)
                         if _iso_week_bounds(period):
-                            keep(weekly, (model, period, field), value, actual_source)
+                            keep(weekly, (model, period, field), value, actual_source, rank)
                 if grain == "day":
                     # File-wide bounds prove the update cutoff, not when this
                     # generation first existed. Do not pad new models to 2021.
@@ -1318,7 +1404,11 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
                         actual_source = entry.get("_source") or covered_date_source_text(item, sheet, entry["date"]) or source
                         if entry.get("absent_as_zero"):
                             actual_source += "（覆盖范围内省略日期按0）"
-                        keep(daily, (model, entry["date"], field), entry.get(field), actual_source)
+                        keep(daily, (model, entry["date"], field), entry.get(field), actual_source, rank)
+            if versions:
+                for identity, value, source in _edition_mix_values(
+                        sheet, item.path.name, keyword, grain, editions[model], totals, versions):
+                    keep(daily if grain == "day" else weekly, identity, value, source, 2)
     data["mix_daily"], data["mix_weekly"] = daily, weekly
     if daily_output is not None:
         daily_output.update(daily)
