@@ -189,6 +189,9 @@ def safe_rate(numerator: Any, denominator: Any) -> float:
 
 def sheet_subject(name: str) -> str:
     value = clean_text(name)
+    # Export batches sometimes suffix the worksheet as well as the file.
+    # Strip only the trailing export period, preserving model years and editions.
+    value = re.sub(r"[_＿]\s*20\d{2}(?:\s*[-_–—~～至]\s*20\d{2})?\s*$", "", value).rstrip()
     patterns = [
         r"净(?:大定|小订)by[时天周月](?:第\s*\d+\s*期)?图表$",
         r"by[时天周月](?:第\s*\d+\s*期)?图表$",
@@ -869,7 +872,8 @@ def _merge_matrix(matches, header_rows, key_columns, *, forward_rows=(), forward
         for item, sheet in matches:
             if "选配比例" in item.path.name and grain_from_sheet(sheet.title) == "day" and "图表" not in sheet.title:
                 mix_days.update(day for cell in sheet[1][3:] if (day := _coverage_date(cell)))
-    for item, sheet in matches:
+    mix_rows, mix_columns = {}, {}
+    for source_index, (item, sheet) in enumerate(matches):
         row_keys, col_keys = {}, {}
         inherited = {}
         for row in range(header_rows + 1, sheet.max_row + 1):
@@ -940,6 +944,13 @@ def _merge_matrix(matches, header_rows, key_columns, *, forward_rows=(), forward
                     # merging so another file's columns cannot erase that fact.
                     col_keys[-len(col_keys)-1] = key
                     columns.setdefault(key, [(day, "yyyy-mm-dd")])
+        if mix:
+            # A category introduced in a later export has no cell in an earlier
+            # export. Retain axis membership even for explicitly blank cells.
+            for key in row_keys.values():
+                mix_rows.setdefault(key, set()).add(source_index)
+            for key in col_keys.values():
+                mix_columns.setdefault(key, set()).add(source_index)
         column_periods = {col: next((part for part in key if _week_period(part)), "") for col, key in col_keys.items()}
         # Coverage belongs to the export period, even when an entire channel's
         # active-store row is absent from one physical shard.
@@ -1148,6 +1159,9 @@ def _merge_matrix(matches, header_rows, key_columns, *, forward_rows=(), forward
                 cell = target.cell(row, col, value[0])
                 cell.number_format, cell.data_type = value[1:3]
                 target._cell_origins[(row, col)] = value_origins.get((row_key, col_key), ())
+    if mix:
+        target._mix_row_sources = {i: mix_rows[key] for i, key in enumerate(rows, header_rows + 1)}
+        target._mix_column_sources = {i: mix_columns[key] for i, key in enumerate(column_order, key_columns + 1)}
     target._source_matches = matches
     target._merge_conflict_count = conflict_count
     target._merge_conflict_examples = conflicts

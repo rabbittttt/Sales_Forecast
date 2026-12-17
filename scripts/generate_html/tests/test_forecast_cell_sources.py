@@ -96,6 +96,41 @@ class ForecastCellSourceTests(TestCase):
         self.assertEqual({k: v[0] for k, v in weekly.items() if k[0] != self.parent}, {
             (self.ultra, "24WK42", "net"): 6, (self.pro, "24WK42", "net"): 4})
 
+    def test_yearly_mix_uses_only_versions_present_in_the_periods_source(self):
+        self.parent = "问界 M8 2025款"
+        self.ultra, self.pro = self.parent + " 增程版", self.parent + " 纯电版"
+        for kind, label, field in (("大定", "净大定", "net"), ("锁单", "交车锁单", "lock")):
+            for grain, dates, periods in (
+                ("天", (date(2025, 12, 30), date(2025, 12, 31), date(2026, 1, 1)),
+                 ("2025-12-30", "2025-12-31", "2026-01-01")),
+                ("周", ("25WK51", "25WK52", "26WK02"), ("25WK51", "25WK52", "26WK02")),
+            ):
+                with self.subTest(kind=kind, grain=grain):
+                    title = self.parent + "by" + grain
+                    filename = "鸿蒙智行" + kind + "选配比例分析"
+                    old = self.item(filename + "_2021-2025.xlsx", [
+                        ["指标", "统计类型", "分类", *dates[:2]],
+                        [label, "数量", "数量", 6, 9],
+                        ["版本", "数量", "增程 六座", 6, 4],
+                        [None, None, "纯电 六座", None, 5]],
+                        title + ("_2021-2025" if kind == "锁单" else ""))
+                    new = self.item(filename + "_2026.xlsx", [
+                        ["指标", "统计类型", "分类", dates[2]],
+                        [label, "数量", "数量", 10],
+                        ["版本", "数量", "增程 六座", 2],
+                        [None, None, "纯电 五座", 8]],
+                        title + ("_2026" if kind == "锁单" else ""))
+                    with self.assertLogs("sales_forecast_refresh", level="WARNING"):
+                        data = self.edition_mix([new, old])
+                    mix = data["mix_daily" if grain == "天" else "mix_weekly"]
+                    for model, previous, current in ((self.ultra, 4, 2), (self.pro, 5, 8)):
+                        # A real blank still invalidates the first column.
+                        self.assertNotIn((model, periods[0], field), mix)
+                        self.assertEqual(mix[model, periods[1], field][0], previous)
+                        self.assertIn(old.path.name, mix[model, periods[1], field][1])
+                        self.assertEqual(mix[model, periods[2], field][0], current)
+                        self.assertIn(new.path.name, mix[model, periods[2], field][1])
+
     def test_version_week_inside_one_stage_and_explicit_sheet_wins(self):
         header = ["指标", "统计类型", "分类", "24WK22", "24WK23", "24WK35", "24WK41"]
         item = self.item("锁单选配比例分析.xlsx", [header,

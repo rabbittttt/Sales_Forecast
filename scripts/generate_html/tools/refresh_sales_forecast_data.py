@@ -1324,6 +1324,8 @@ def _edition_mix_values(sheet, filename, keyword, grain, editions, totals, versi
     # Version rows describe retained orders, even on zero-cancellation
     # days when the gross and retained totals happen to be equal.
     field = "lock" if keyword == "锁单选配比例" else "net"
+    row_sources = getattr(sheet, "_mix_row_sources", None)
+    column_sources = getattr(sheet, "_mix_column_sources", None)
     rejected = 0
     for header in sheet[1][3:]:
         if grain == "day":
@@ -1344,10 +1346,11 @@ def _edition_mix_values(sheet, filename, keyword, grain, editions, totals, versi
         if not active:
             continue
         col = header.column
-        counts = {r: _optional_count([sheet.cell(r, col).value], 0) for r in versions}
+        counts = {r: _optional_count([sheet.cell(r, col).value], 0) for r in versions
+                  if row_sources is None or not row_sources[r].isdisjoint(column_sources[col])}
         # The two workbooks have different bases. Never distribute a primary
         # total by share or treat a blank version cell as zero.
-        if None in counts.values():
+        if not counts or None in counts.values():
             rejected += 1
             continue
         total = sum(counts.values())
@@ -1355,7 +1358,7 @@ def _edition_mix_values(sheet, filename, keyword, grain, editions, totals, versi
             rejected += 1
             continue
         for name, version in active:
-            rows = matches.get(normalized(version))
+            rows = [r for r in matches.get(normalized(version), ()) if r in counts]
             if not rows:
                 continue
             quantity = sum(counts[r] for r in rows)

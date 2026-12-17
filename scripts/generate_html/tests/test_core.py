@@ -771,6 +771,9 @@ class SubjectParsingTests(unittest.TestCase):
         self.assertEqual(subject_parent("智界", "brand"), "鸿蒙智行")
 
     def test_sheet_suffixes_are_removed(self):
+        self.assertEqual(sheet_subject("问界 M8 2025款by天_2021-2025"), "问界 M8 2025款")
+        self.assertEqual(sheet_subject("问界 M8 2025款 纯电版by周_2026"), "问界 M8 2025款 纯电版")
+        self.assertEqual(sheet_subject("问界 M7 2024款 Ultra版by天第1期_2021-2025"), "问界 M7 2024款 Ultra版")
         self.assertEqual(sheet_subject("问界 M6 2026款_选配渗透率"), "问界 M6 2026款")
         self.assertEqual(sheet_subject("问界 M6 2026款_区域分析"), "问界 M6 2026款")
         self.assertEqual(sheet_subject("问界_渠道分析"), "问界")
