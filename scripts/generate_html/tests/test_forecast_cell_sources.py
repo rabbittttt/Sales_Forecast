@@ -50,7 +50,7 @@ class ForecastCellSourceTests(TestCase):
         header = ["指标", "统计类型", "分类", *map(date.fromisoformat, dates), "总计"]
         order = self.item("大定选配比例分析.xlsx", [header,
             ["大定", "数量", "数量", 20, 25, 20, 20, 25, 20],
-            ["净大定", "数量", "数量", 18, 20, 18, 18, 20, 18],
+            ["净大定", "数量", "数量", 20, 20, 20, 20, 20, 20],
             ["版本", "占比", "Ultra", .5, .5, .5, .5, .5, .5],
             [None, "数量", self.parent + " Ultra 增程 五座 后驱", 7, 6, 7, 2, 3, 4],
             [None, None, "四驱 Ultra", 3, 4, 3, 3, 3, 3],
@@ -64,15 +64,16 @@ class ForecastCellSourceTests(TestCase):
         data = self.edition_mix([order, lock])
         mix = data["mix_daily"]
         self.assertEqual({k: v[0] for k, v in mix.items() if k[0] != self.parent and k[1] in dates}, {
-            (self.ultra, dates[0], "gross"): 10, (self.ultra, dates[1], "net"): 10,
-            (self.pro, dates[3], "gross"): 15, (self.pro, dates[4], "net"): 14,
+            (self.ultra, dates[0], "net"): 10, (self.ultra, dates[1], "net"): 10,
+            (self.pro, dates[3], "net"): 15, (self.pro, dates[4], "net"): 14,
             (self.ultra, dates[0], "lock"): 3, (self.ultra, dates[1], "lock"): 0,
             (self.pro, dates[3], "lock"): 4, (self.pro, dates[4], "lock"): 3,
-            (self.ultra, dates[2], "gross"): 10, (self.ultra, dates[2], "lock"): 2,
-            (self.ultra, dates[3], "gross"): 5, (self.ultra, dates[3], "lock"): 2,
+            (self.ultra, dates[2], "net"): 10, (self.ultra, dates[2], "lock"): 2,
+            (self.ultra, dates[3], "net"): 5, (self.ultra, dates[3], "lock"): 2,
             (self.ultra, dates[4], "net"): 6, (self.ultra, dates[4], "lock"): 2,
-            (self.ultra, dates[5], "gross"): 7, (self.ultra, dates[5], "lock"): 2,
-            (self.pro, dates[5], "gross"): 13, (self.pro, dates[5], "lock"): 3})
+            (self.ultra, dates[5], "net"): 7, (self.ultra, dates[5], "lock"): 2,
+            (self.pro, dates[5], "net"): 13, (self.pro, dates[5], "lock"): 3})
+        self.assertFalse(any(model != self.parent and field == "gross" for model, _, field in mix))
         self.assertEqual(mix[self.ultra, "2024-07-02", "lock"][0], 0)
         self.assertNotIn((self.pro, "2024-07-02", "lock"), mix)
         self.assertNotIn((self.pro, "2024-10-10", "lock"), mix)
@@ -82,6 +83,18 @@ class ForecastCellSourceTests(TestCase):
         first = next(r for r in rows if r["订单分析代际名"] == self.ultra and r["生命周期"] == "D1")
         self.assertEqual((first["大定"], first["交车锁单"]), (0, 3))
         self.assertIn("锁单选配比例分析.xlsx｜"+self.parent+"by天（版本数量：Ultra）", first["字段来源"])
+
+    def test_version_week_never_infers_gross_from_matching_total(self):
+        order = self.item("大定选配比例分析.xlsx", [
+            ["指标", "统计类型", "分类", "24WK42", "24WK43", "24WK44"],
+            ["大定", "数量", "数量", 10, 10, 10],
+            ["留存大定", "数量", "数量", 10, 8, None],
+            ["版本", "数量", "Ultra", 6, 6, 6],
+            [None, None, "Pro", 4, 4, 4]], self.parent+"by周")
+        with self.assertLogs("sales_forecast_refresh", level="WARNING"):
+            weekly = self.edition_mix([order])["mix_weekly"]
+        self.assertEqual({k: v[0] for k, v in weekly.items() if k[0] != self.parent}, {
+            (self.ultra, "24WK42", "net"): 6, (self.pro, "24WK42", "net"): 4})
 
     def test_version_week_inside_one_stage_and_explicit_sheet_wins(self):
         header = ["指标", "统计类型", "分类", "24WK22", "24WK23", "24WK35", "24WK41"]

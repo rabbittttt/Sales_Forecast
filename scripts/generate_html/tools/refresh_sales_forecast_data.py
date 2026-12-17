@@ -1321,7 +1321,9 @@ def _edition_mix_values(sheet, filename, keyword, grain, editions, totals, versi
         specific = [token for token in found if not any(token != other and token in other for other in found)]
         if len(specific) == 1:
             matches[specific[0]].append(index)
-    fields = ("lock",) if keyword == "锁单选配比例" else ("gross", "net")
+    # Version rows describe retained orders, even on zero-cancellation
+    # days when the gross and retained totals happen to be equal.
+    field = "lock" if keyword == "锁单选配比例" else "net"
     rejected = 0
     for header in sheet[1][3:]:
         if grain == "day":
@@ -1349,9 +1351,7 @@ def _edition_mix_values(sheet, filename, keyword, grain, editions, totals, versi
             rejected += 1
             continue
         total = sum(counts.values())
-        aligned = [field for field in fields if field in totals and
-                   _optional_count([sheet.cell(totals[field], col).value], 0) == total]
-        if not aligned:
+        if field not in totals or _optional_count([sheet.cell(totals[field], col).value], 0) != total:
             rejected += 1
             continue
         for name, version in active:
@@ -1360,8 +1360,7 @@ def _edition_mix_values(sheet, filename, keyword, grain, editions, totals, versi
                 continue
             quantity = sum(counts[r] for r in rows)
             source = join_source_texts(*(cell_source_text(sheet, r, col, filename) for r in rows))
-            for field in aligned:
-                yield (name, period, field), quantity, f"{source}（版本数量：{version}）"
+            yield (name, period, field), quantity, f"{source}（版本数量：{version}）"
     if rejected:
         LOGGER.warning("[二级代际选配] %s｜%s 有 %d 个版本数量列不全或合计与总量不符，未用于补缺",
                        filename, sheet.title, rejected)
