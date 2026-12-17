@@ -476,7 +476,7 @@ def public_forecast_tables(book, data, emit, weekly_rows=(), as_of_date=None, ra
         ["口径", "首销窗口", "整理表 → 首销期订单节奏 → 对应大定/锁单选配比例表补缺；退订独立取数。进入平销不改变历史首销日的优先级。", None, None],
         ["口径", "首销结束后的日期", "大定、留存大定取大定选配比例，交车锁单取锁单选配比例；整理表不延伸到首销后，小订/小转大/直接大定不延伸各自维护窗口。", None, None],
         ["口径", "阶段未知", "保留实际数量：整理表 → 小订退订分析/首销期订单节奏 → 对应选配比例；阶段日期不明不参与正常预测。周总量已知但阶段拆分不足时，保留周总量、拆分留空。", None, None],
-        ["口径", "二级代际", "一级小订、首销按当日处于对应阶段的二级代际逐项求和，缺项留空。二级平销按选配比例表版本数量持续统计。一级与二级不可叠加。", None, None],
+        ["口径", "二级代际", "一级小订、首销按当日处于对应阶段的二级代际逐项求和，缺项留空。二级平销只保存留存大定和交车锁单。一级与二级不可叠加。", None, None],
         ["口径", "平销", "预测交车锁单。完整周按周起止和阶段日期判断；不足完整周不当作完整周参考。", None, None],
         ["口径", "预测指标", "D1/D2和后续曲线使用同一份多来源取值结果；保存源表明确填写的值并标记日期/阶段/口径状态。网页读取时排除未结束日和不合格终值，不因不能参与预测而清空Excel。不用预测补真实值，不补未知分母。", None, None],
         ["口径", "字段补齐", "车型基本信息优先保留原维护时段，开始小时优先按上午9/下午14/晚上19；留白才用同代际（含二级事件）本阶段D1首个正数订单小时，并回填时段（0–11时上午、12–18时下午、19–23时晚上），另列来源并保留精确小时。日期可确定的天数、星期和平销开始在汇总生成时补齐。无依据留空，不补预测终值。", None, None],
@@ -737,7 +737,8 @@ def resolved_daily_rows(candidates, data, masters, history_file, today, raw_prof
                 row[label] = value
         target = targets.get(model, {})
         stage = daily_launch_stage(target, day)
-        for field in fields:
+        edition_flat = target.get("secondary_generation") and stage == "平销"
+        for field in (("留存大定", "交车锁单") if edition_flat else fields):
             if field in source:
                 row.setdefault(field, None)
             value = source.get(field)

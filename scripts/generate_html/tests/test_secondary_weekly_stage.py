@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
+from core.forecast_summary import resolved_weekly_rows
 from tools.refresh_sales_forecast_data import forecast_weekly_orders
 
 
@@ -60,11 +61,29 @@ class SecondaryWeeklyStageTests(TestCase):
             {(r[0], r[2]): (r[3].date(), r[4].date(), *r[5:8]) for r in rows},
             {
                 (early, "首销"): (monday, wednesday, 60, 54, 12),
-                (early, "平销"): (wednesday + timedelta(days=1), sunday, 220, 198, 44),
+                (early, "平销"): (wednesday + timedelta(days=1), sunday, None, 198, 44),
                 (late, "首销"): (monday, friday, 150, 135, 30),
-                (late, "平销"): (friday + timedelta(days=1), sunday, 130, 117, 26),
+                (late, "平销"): (friday + timedelta(days=1), sunday, None, 117, 26),
             },
         )
+        for row in resolved_weekly_rows(rows, data["mix_weekly"]):
+            self.assertIsNone(row[5])
+            self.assertEqual(row[11], 60 if row[0] == early else 150)
+            self.assertIsNone(row[14])
+
+    def test_explicit_edition_flat_week_only_keeps_retained_and_locked(self):
+        parent, child = "样例车", "样例车 Pro版"
+        data = {
+            "targets": [{"name": child, "primary_generation": parent, "secondary_generation": child,
+                         "launch_date": "2026-03-01", "end_date": "2026-03-08"}],
+            "mix_weekly": {(model, "26WK11", field): (qty, "选配表")
+                           for model in (parent, child) for field, qty in (("gross", 66), ("net", 54), ("lock", 32))},
+        }
+        dashboard = SimpleNamespace(views={"week": {"pages": {"预测方案": {"workspace": {"data": data}}}}})
+        with patch("modules.sales_forecast._read_model_mapping", return_value={}):
+            rows = forecast_weekly_orders(None, dashboard, date(2026, 3, 16))
+        self.assertEqual({r[0]: r[5:8] for r in resolved_weekly_rows(rows, data["mix_weekly"])},
+                         {parent: [66, 54, 32], child: [None, 54, 32]})
 
     def parent_weeks(self, model, campaigns, weeks):
         editions = [

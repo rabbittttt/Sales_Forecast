@@ -1466,11 +1466,17 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
     # A parent mix total may include older editions already in flat sales.
     # Never use it as a fallback for an edition-based launch week.
     for model, period, field in list(weekly):
-        windows = targets.get(model, {}).get("_edition_launch_windows")
-        if windows and (bounds := _iso_week_bounds(period)):
-            first, last = (d.isoformat() for d in bounds)
-            if any(start <= last and first <= end for start, end in windows):
-                del weekly[model, period, field]
+        target = targets.get(model, {})
+        windows = target.get("_edition_launch_windows") or ()
+        bounds = _iso_week_bounds(period)
+        if not bounds:
+            continue
+        first, last = (d.isoformat() for d in bounds)
+        # Exclude gross from the raw-week fallback too, including any week
+        # that straddles an edition's launch cutoff.
+        edition_flat = target.get("secondary_generation") and daily_launch_stage(target, last) == "平销"
+        if (edition_flat and field == "gross") or any(start <= last and first <= end for start, end in windows):
+            del weekly[model, period, field]
     data["mix_daily"], data["mix_weekly"] = daily, weekly
     if daily_output is not None:
         daily_output.update(daily)
@@ -1560,6 +1566,10 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
             values, sources = [], []
             stage_gaps = []
             for field in week_fields:
+                if stage == "平销" and target.get("secondary_generation") and field == "gross":
+                    values.append(None)
+                    sources.append(None)
+                    continue
                 values_by_day = []
                 for current in days:
                     key = (model, current.isoformat(), field)

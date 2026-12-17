@@ -51,6 +51,8 @@ class SecondaryDailyStageTests(TestCase):
             data["mix_daily"] = {
                 (PARENT, "2026-03-04", "gross"): (80, "大定选配比例.xlsx"),
                 (EARLY, "2026-03-04", "gross"): (11, "大定选配比例.xlsx"),
+                (EARLY, "2026-03-04", "net"): (8, "大定选配比例.xlsx"),
+                (EARLY, "2026-03-04", "lock"): (6, "锁单选配比例.xlsx"),
             }
 
         book = public_tests.PublicForecastTablesTests().make_public(customize=customize, as_of=date(2026, 3, 31))
@@ -67,11 +69,12 @@ class SecondaryDailyStageTests(TestCase):
         last = indexed[EARLY, 3]
         self.assertEqual((last["订单阶段"], last["小订"], last["大定"]), ("小订/首销", 0, 9))
         self.assertEqual((indexed[None, 3]["小订"], indexed[None, 3]["大定"]), (0, 9))
-        for edition, stage, gross in ((EARLY, "平销", 11), (LATE, "首销", 24), (None, "首销", 24)):
+        for edition, stage, gross in ((EARLY, "平销", None), (LATE, "首销", 24), (None, "首销", 24)):
             with self.subTest(edition=edition):
                 row = indexed[edition, 4]
                 self.assertEqual((row["订单阶段"], row["大定"]), (stage, gross))
         self.assertIn("大定选配比例.xlsx", indexed[EARLY, 4]["字段来源"])
+        self.assertEqual([indexed[EARLY, 4][k] for k in ("留存大定", "交车锁单")], [8, 6])
 
     def test_profile_reference_cannot_relabel_parent_and_overwrite_an_edition(self):
         early = campaign(EARLY, "2026-03-01", "2026-03-03")
