@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import sqlite3
 import stat
+import time
 
 from core.renderer import FORECAST_PAGE_NAME
 
@@ -22,6 +23,71 @@ def _local(path: Path) -> bool:
         return False
     info = path.lstat()
     return not (stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400)
+
+
+# The generator subprocess may briefly outlive a stopped server.
+BUILD_GRACE = 3600
+_BUILD_DIR = re.compile(r"\.build-[a-z0-9_]{8}")
+_HTML_TMP = re.compile(rf"\.{re.escape(FORECAST_PAGE_NAME)}\.[a-z0-9_]{{8}}\.tmp")
+_CACHE_FILE = re.compile(r"[0-9a-f]{64}\.jsonl\.(?:gz|[a-z0-9_]{8}\.tmp)")
+
+
+def _discard_build(folder: Path, cutoff: float):
+    """Validate the whole private build tree before unlinking any files."""
+    if not _local(folder) or not folder.is_dir() or folder.stat().st_mtime > cutoff:
+        return
+    files, directories = [], [folder]
+    for directory in directories:
+        for item in directory.iterdir():
+            if not _local(item) or item.stat().st_mtime > cutoff:
+                return
+            if item.is_dir() and item.relative_to(folder).as_posix() in {".cache", ".cache/excel"}:
+                directories.append(item)
+            elif item.is_file() and (
+                (directory == folder and (item.name in {FORECAST_PAGE_NAME, "build_manifest.json"}
+                                          or _HTML_TMP.fullmatch(item.name)))
+                or (directory == folder / ".cache" / "excel" and _CACHE_FILE.fullmatch(item.name))
+            ):
+                files.append(item)
+            else:
+                return
+    for item in files:
+        item.unlink()
+    for directory in reversed(directories):
+        directory.rmdir()
+    LOGGER.info("已清理遗留预测构建目录 %s", folder.name)
+
+
+def _cleanup_idle_builds(source: Path):
+    """Under _registration, only a version with no live readers may be swept."""
+    cutoff = time.time() - BUILD_GRACE
+    try:
+        versions = list(source.iterdir())
+    except OSError:
+        LOGGER.warning("无法检查预测构建目录，稍后重试", exc_info=True)
+        return
+    for version in versions:
+        if not VERSION.fullmatch(version.name):
+            continue
+        try:
+            lease = version / LEASE
+            if not (_local(version) and version.is_dir() and lease.exists() and _local(lease)
+                    and lease.is_file() and lease.stat().st_size == 0):
+                continue
+            builds = [p for p in version.iterdir() if _BUILD_DIR.fullmatch(p.name)]
+            if not builds:
+                continue
+            with closing(sqlite3.connect(lease, timeout=0)) as claim:
+                claim.execute("BEGIN EXCLUSIVE")
+                for folder in builds:
+                    try:
+                        _discard_build(folder, cutoff)
+                    except (OSError, RuntimeError):
+                        LOGGER.warning("预测临时目录暂未清理，下次重试：%s", folder.name, exc_info=True)
+        except sqlite3.OperationalError:
+            continue  # Another service still has a reader, including replay jobs.
+        except (OSError, RuntimeError, sqlite3.Error):
+            LOGGER.warning("无法检查预测版本的临时目录，将重试", exc_info=True)
 
 
 def _versions(current):
@@ -87,6 +153,7 @@ def pin_version(current: Path):
     reader = None
     try:
         with _registration(source):
+            _cleanup_idle_builds(source)
             new = not current.exists()
             current.mkdir(exist_ok=True)
             if not _local(current):
@@ -110,6 +177,7 @@ def prune_published_versions(current: Path):
         if _verified(current) is None:
             return
         with _registration(current.parent):
+            _cleanup_idle_builds(current.parent)
             kept = 0
             for version in _versions(current):
                 if _verified(version) is None:

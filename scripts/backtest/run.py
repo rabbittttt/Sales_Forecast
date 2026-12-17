@@ -6,6 +6,11 @@ import hashlib
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 import json
+import logging
+import re
+import stat
+import time
+from contextlib import contextmanager
 from pathlib import Path
 from datetime import datetime
 import subprocess
@@ -17,6 +22,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / 'scripts' / 'generate_html'))
 
+from core.build_lock import file_lock
 from core.data_paths import assert_output_is_private, forecast_database_path, forecast_summary_path
 from core.summary_sqlite import open_workbook
 from replay import DAY, Edition, as_date, checkpoints, quantity, steady_periods
@@ -172,6 +178,55 @@ def run_batches(edition, summary, batches, number, cache):
     return rows
 
 
+def _cleanup_report_stages(batches):
+    # Published names are YYYYMMDD-HHMMSS-xxxxxxxx. Only touch staging
+    # directories; older releases used tempfile's generic "tmp" prefix.
+    try:
+        if batches.resolve() != batches:
+            return
+        folders = list(batches.iterdir())
+    except (OSError, RuntimeError):
+        logging.warning('暂时无法检查回测临时目录，将在下次生成时重试', exc_info=True)
+        return
+    cutoff = time.time() - 86400
+    names = {'回测明细.csv', '分时点汇总.csv', '方法对比.csv', '回测报告.html', 'online.html'}
+    for folder in folders:
+        if not re.fullmatch(r'(?:\.backtest-|tmp)[a-z0-9_]{8}', folder.name):
+            continue
+        try:
+            info = folder.lstat()
+            if (not stat.S_ISDIR(info.st_mode) or folder.resolve() != folder
+                    or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                continue
+            files = list(folder.iterdir())
+            # A legacy directory has no lock. Require a recognizable report
+            # and a full day without writes, never just its generic name.
+            if folder.name.startswith('tmp') and (
+                    folder / '回测明细.csv' not in files or info.st_mtime > cutoff
+                    or any(p.lstat().st_mtime > cutoff for p in files)):
+                continue
+            if not all((p.name in names or re.fullmatch(r'(?:pool|points|curves|details)-[0-9]+\.json', p.name))
+                       and stat.S_ISREG(p.lstat().st_mode) and p.resolve() == p
+                       and not getattr(p.lstat(), 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                       for p in files):
+                continue
+            for item in files:
+                item.unlink()
+            folder.rmdir()
+            logging.info('已清理遗留回测临时目录 %s', folder.name)
+        except (OSError, RuntimeError):
+            logging.warning('回测临时目录暂未清理，下次重试：%s', folder.name, exc_info=True)
+
+
+@contextmanager
+def report_stage(batches):
+    # Serialize only staging and the final rename, not browser evaluation.
+    with file_lock(batches.parent / '.backtest-stage.lock'):
+        _cleanup_report_stages(batches)
+        with tempfile.TemporaryDirectory(dir=batches, prefix='.backtest-') as folder:
+            yield Path(folder)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--days', default='all', help='要评估的完整日序，例如 1,2,3,7,14；all 为所有未收官日。')
@@ -212,8 +267,7 @@ def main():
     destination.mkdir(parents=True, exist_ok=True)
     batches = destination / '批次'
     batches.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=batches) as temporary:
-        stage = Path(temporary)
+    with report_stage(batches) as stage:
         publish(stage, rows, edition.as_of.isoformat(), signature, args.days)
         # Report preparation also builds the comparison inputs and can span a settings change.
         if params != study.version():

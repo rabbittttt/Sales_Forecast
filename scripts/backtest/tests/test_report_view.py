@@ -29,6 +29,34 @@ class ReportViewTests(unittest.TestCase):
                     f'<details><summary>口径与样本</summary>旧口径</details>{self.links}'
                     f'{report.DATA_TAG}{self.payload}</script><script>oldView()</script></body>')
 
+    def test_report_stage_reclaims_only_abandoned_report_files(self):
+        import os
+        from run import report_stage
+        batches = self.path.parent / '批次'
+        batches.mkdir()
+        old, legacy, recent, custom, published = [
+            batches / name for name in ('.backtest-a1234567', 'tmpbbbbbbbb', 'tmp12345678',
+                                         'tmpcccccccc', '20261217-012345-0123abcd')]
+        for folder in (old, legacy, recent, custom, published):
+            folder.mkdir()
+            (folder / '回测明细.csv').touch()
+            (folder / 'details-0.json').touch()
+        (custom / 'user.xlsx').touch()
+        for folder in (legacy, custom, published):
+            for item in [*folder.iterdir(), folder]:
+                os.utime(item, (1000000000, 1000000000))
+        with report_stage(batches) as stage:
+            self.assertFalse(old.exists())
+            self.assertFalse(legacy.exists())
+            self.assertTrue(stage.name.startswith('.backtest-'))
+            (stage / '回测报告.html').write_bytes(b'new')
+            current = batches / '20261217-023456-abcdef01'
+            stage.rename(current)
+        with report_stage(batches):
+            for folder in (recent, custom, published):
+                self.assertTrue((folder / '回测明细.csv').exists())
+            self.assertEqual((current / '回测报告.html').read_bytes(), b'new')
+
     def test_refresh_old_and_new_shells_preserves_results_and_provenance(self):
         self.path.write_bytes(self.old.encode())
         report.refresh_view()

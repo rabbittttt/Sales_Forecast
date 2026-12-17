@@ -32,6 +32,37 @@ class VersionRetentionTests(TestCase):
             os.utime(checkpoint, (stamp, stamp))
         return folder
 
+    def test_only_stale_generated_builds_of_inactive_managed_versions_are_removed(self):
+        old, current = self.publish(1), self.publish(2)
+        legacy = self.publish(3, managed=False)
+
+        def build(parent, suffix, extra=None):
+            folder = parent / (".build-" + suffix)
+            cache = folder / ".cache" / "excel"
+            cache.mkdir(parents=True)
+            (cache / ("a" * 64 + ".jsonl.gz")).write_bytes(b"cache")
+            (folder / FORECAST_PAGE_NAME).write_bytes(b"generated")
+            if extra:
+                (folder / extra).touch()
+            for path in [*folder.rglob("*"), folder]:
+                os.utime(path, (1000000000, 1000000000))
+            return folder
+
+        with pin_version(old):
+            stale = build(old, "a1234567")
+            recent = build(old, "b1234567")
+            os.utime(recent, None)
+            keep = [recent, build(old, "c1234567", "notes.xlsx"), build(legacy, "d1234567"),
+                    build(old, "personal-backup")]
+            with pin_version(current):
+                prune_published_versions(current)
+                self.assertTrue(stale.exists())
+        with pin_version(old):
+            self.assertFalse(stale.exists())
+            for folder in keep:
+                self.assertTrue((folder / FORECAST_PAGE_NAME).exists())
+            self.assertEqual((old / FORECAST_PAGE_NAME).read_bytes(), b"page-1")
+
     def test_keeps_current_two_verified_predecessors_and_live_instances(self):
         first, second, third, fourth, current = [self.publish(i) for i in range(1, 6)]
         with pin_version(current), pin_version(first), pin_version(first):
