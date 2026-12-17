@@ -476,6 +476,7 @@ def public_forecast_tables(book, data, emit, weekly_rows=(), as_of_date=None, ra
         ["口径", "首销窗口", "整理表 → 首销期订单节奏 → 对应大定/锁单选配比例表补缺；退订独立取数。进入平销不改变历史首销日的优先级。", None, None],
         ["口径", "首销结束后的日期", "大定、留存大定取大定选配比例，交车锁单取锁单选配比例；整理表不延伸到首销后，小订/小转大/直接大定不延伸各自维护窗口。", None, None],
         ["口径", "阶段未知", "保留实际数量：整理表 → 小订退订分析/首销期订单节奏 → 对应选配比例；阶段日期不明不参与正常预测。周总量已知但阶段拆分不足时，保留周总量、拆分留空。", None, None],
+        ["口径", "二级代际", "一级小订、首销按当日处于对应阶段的二级代际逐项求和，缺项留空。二级平销按选配比例表版本数量持续统计。一级与二级不可叠加。", None, None],
         ["口径", "平销", "预测交车锁单。完整周按周起止和阶段日期判断；不足完整周不当作完整周参考。", None, None],
         ["口径", "预测指标", "D1/D2和后续曲线使用同一份多来源取值结果；保存源表明确填写的值并标记日期/阶段/口径状态。网页读取时排除未结束日和不合格终值，不因不能参与预测而清空Excel。不用预测补真实值，不补未知分母。", None, None],
         ["口径", "字段补齐", "车型基本信息优先保留原维护时段，开始小时优先按上午9/下午14/晚上19；留白才用同代际（含二级事件）本阶段D1首个正数订单小时，并回填时段（0–11时上午、12–18时下午、19–23时晚上），另列来源并保留精确小时。日期可确定的天数、星期和平销开始在汇总生成时补齐。无依据留空，不补预测终值。", None, None],
@@ -516,21 +517,11 @@ def daily_stage_targets(data):
             targets[name] = row
             editions.setdefault(row["primary_generation"], []).append(row)
 
-    # A maintained primary event can also be present only in history: the
-    # forecast selector suppresses parent options when launch editions exist.
-    primary_history = {r["model"]: r for r in data.get("history", [])
-                       if r.get("primary_generation") == r.get("model") and not r.get("secondary_generation")
-                       and r.get("launch_date") and r.get("end_date")}
     for parent, children in editions.items():
-        primary = launch.get(parent) or primary_history.get(parent)
-        if primary and not primary.get("aggregate"):
-            targets[parent] = {**targets.get(parent, {}), **primary, "name": parent}
-            continue
-        if len(children) < 2:
-            continue
         windows = sorted((calendar_day(r.get("launch_date")), calendar_day(r.get("end_date"))) for r in children)
         complete = all(start and end and start <= end for start, end in windows)
         targets[parent] = {**targets.get(parent, {}), "name": parent,
+                           "_editions": children, "small_start_date": "", "small_end_date": "",
                            "launch_date": windows[0][0] if complete else "",
                            "end_date": max(end for _, end in windows) if complete else "",
                            "_edition_launch_windows": windows if complete else ()}
@@ -557,6 +548,42 @@ def _daily_event(model, edition, targets):
     if campaign.get("secondary_generation") and campaign.get("primary_generation") == model:
         return campaign["name"]
     return model
+
+
+def _aggregate_edition_days(rows, origins, targets):
+    """Sum selected child facts by calendar day, independently for each stage."""
+    dates = {}
+    for model, day in rows:
+        target = targets.get(model, {})
+        if target.get("secondary_generation") and target.get("primary_generation"):
+            dates.setdefault(target["primary_generation"], set()).add(day)
+        elif target.get("_editions"):
+            dates.setdefault(model, set()).add(day)
+    for parent, days in dates.items():
+        children = targets.get(parent, {}).get("_editions", [])
+        for day in days:
+            small = [c["name"] for c in children if c.get("small_start_date") and c.get("small_end_date")
+                     and c["small_start_date"] <= day <= c["small_end_date"]]
+            launch = [c["name"] for c in children if daily_launch_stage(c, day) == "首销"]
+            key = parent, day
+            if key not in rows and not any((name, day) in rows for name in small + launch):
+                continue
+            row = rows.setdefault(key, {"订单分析代际名": parent, "历史传播名": parent, "日期": date_cell(day)})
+            sources = origins.setdefault(key, {})
+            # A later edition can be taking reservations while the parent is
+            # already in flat sales. Keep that day's separate parent mix facts.
+            groups = {"小订数量": small, "退订数量": list(dict.fromkeys(small + launch))}
+            if launch:
+                groups.update(dict.fromkeys(ORDER_FIELDS.values(), launch))
+            for field, names in groups.items():
+                row.pop(field, None)
+                sources.pop(field, None)
+                if not names:
+                    continue
+                values = [rows.get((name, day), {}).get(field) for name in names]
+                row[field] = sum(values) if None not in values else None
+                if row[field] is not None:
+                    sources[field] = "二级代际同日汇总（" + "、".join(names) + "）"
 
 
 def resolved_daily_rows(candidates, data, masters, history_file, today, raw_profiles=None):
@@ -731,24 +758,31 @@ def resolved_daily_rows(candidates, data, masters, history_file, today, raw_prof
                                raw_profiles if raw_profiles is not None else data.get("actuals", []), today)
     campaign_prefix = f"{history_file}｜" if is_edition(history_file) else None
     gross_sources = data.get("campaign_gross_sources", {})
+    for key, row in rows.items():
+        model, day = key
+        target = targets.get(model, {})
+        if daily_launch_stage(target, day) != "首销" or target.get("_editions"):
+            continue
+        if row.get("大定") is None and all(row.get(field) is not None for field in ("小转大", "直接大定")):
+            row["大定"] = row["小转大"] + row["直接大定"]
+            origins.setdefault(key, {})["大定"] = "已选小转大+直接大定（日量相加）"
+        if target.get("has_small") is False and isinstance(row.get("大定"), (int, float)):
+            # Business identity, not a historical reference-ratio estimate.
+            row["小转大"] = 0 if row.get("小转大") is None else row["小转大"]
+            row["直接大定"] = row["大定"] if row.get("直接大定") is None else row["直接大定"]
+    _aggregate_edition_days(rows, origins, targets)
     result = []
     for key, row in sorted(rows.items()):
         model, day = key
         target = targets.get(model, {})
         stage = daily_launch_stage(target, day)
         in_launch = stage == "首销"
-        if in_launch and row.get("大定") is None and all(row.get(field) is not None for field in ("小转大", "直接大定")):
-            row["大定"] = row["小转大"] + row["直接大定"]
-            origins.setdefault(key, {})["大定"] = "已选小转大+直接大定（日量相加）"
-        if in_launch and target.get("has_small") is False and isinstance(row.get("大定"), (int, float)):
-            # Business identity, not a historical reference-ratio estimate.
-            row["小转大"] = 0 if row.get("小转大") is None else row["小转大"]
-            row["直接大定"] = row["大定"] if row.get("直接大定") is None else row["直接大定"]
         stages = []
         small_start, small_end = target.get("small_start_date"), target.get("small_end_date")
         if "小订数量" in row and (not small_start or not small_end or small_start <= day <= small_end):
             stages.append("小订")
-        if any(row.get(c) is not None for c in ORDER_FIELDS.values()) or "退订数量" in row or (in_launch and any(c in row for c in ORDER_FIELDS.values())):
+        cancel_stage = "退订数量" in row and not (target.get("_editions") and stages and not in_launch)
+        if any(row.get(c) is not None for c in ORDER_FIELDS.values()) or cancel_stage or (in_launch and any(c in row for c in ORDER_FIELDS.values())):
             stages.append(stage)
         row["订单阶段"] = "小订" if stages == ["小订", "首销前"] else "/".join(stages)
         row["日期状态"] = "已结束日" if day < today.isoformat() else "当日未结束" if day == today.isoformat() else "未来日期"
@@ -1667,6 +1701,10 @@ def read_public_forecast(book, history, today=None, *, replay=False):
     week_records = table_records(book, WEEKLY_SHEET)
     for model, profile in by_model.items():
         window = windows[model_key(model)]
+        if window.get("secondary_generation"):
+            # Edition facts remain available for launch extensions. The flat
+            # forecast uses one reference per primary, not it and its children.
+            continue
         end = window.get("end_date")
         start = (date.fromisoformat(end) + timedelta(days=1)).isoformat() if end else ""
         daily_rows = sorted([r for r in grouped.get((model, "平销锁单"), []) if iso_day(r.get("日期")) <= current.isoformat()],

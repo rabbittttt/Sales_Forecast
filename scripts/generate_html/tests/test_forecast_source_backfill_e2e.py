@@ -601,7 +601,11 @@ class SourceBackfillEndToEndTests(TestCase):
         master = table_records(book, MASTER_SHEET)[0]
         self.assertEqual(master['primary_generation'], '问界 M7 2024款')
         self.assertEqual(master['secondary_generation'], self.model)
-        self.assertTrue(all(r['订单分析代际名'] == self.model for r in table_records(book, DAILY_SHEET)))
+        daily = table_records(book, DAILY_SHEET)
+        def quantities(name):
+            return {r['日期']: (r['小订'], r['大定'], r['交车锁单']) for r in daily if r['订单分析代际名'] == name}
+        self.assertTrue(quantities(self.model))
+        self.assertEqual(quantities('问界 M7 2024款'), quantities(self.model))
         self.assertEqual(self.web_inputs(book, date(2026, 9, 5))[0][0]['conversion'], .4)
 
     def test_small_mix_text_counts_fill_only_missing_history_day(self):

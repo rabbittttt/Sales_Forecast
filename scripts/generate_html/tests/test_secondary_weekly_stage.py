@@ -7,6 +7,23 @@ from tools.refresh_sales_forecast_data import forecast_weekly_orders
 
 
 class SecondaryWeeklyStageTests(TestCase):
+    def test_missing_launch_field_cannot_fall_back_to_parent_mix(self):
+        parent = "测试车型 2026款"
+        child = parent + " 标准版"
+        monday = date(2026, 3, 2)
+        data = {
+            "targets": [{"name": child, "primary_generation": parent, "secondary_generation": child,
+                         "launch_date": "2026-03-02", "end_date": "2026-03-08"}],
+            "mix_daily": {(parent, "2026-03-02", "lock"): (300, "一级日量")},
+            "mix_weekly": {(parent, "26WK10", "lock"): (900, "一级周量")},
+        }
+        daily = [{"订单分析代际名": parent, "日期": monday + timedelta(days=i),
+                  "订单阶段": "首销", "大定": 5, "交车锁单": 1 if i else None} for i in range(7)]
+        dashboard = SimpleNamespace(views={"week": {"pages": {"预测方案": {"workspace": {"data": data}}}}})
+        with patch("modules.sales_forecast._read_model_mapping", return_value={}):
+            row, = forecast_weekly_orders(None, dashboard, date(2026, 3, 9), resolved_daily=daily)
+        self.assertEqual(row[5:8], [35, None, None])
+
     def test_midweek_child_cutoffs_split_resolved_orders_even_with_same_name_steady_target(self):
         parent = "测试车型 2026款"
         early, late = parent + " 标准版", parent + " 长续航版"

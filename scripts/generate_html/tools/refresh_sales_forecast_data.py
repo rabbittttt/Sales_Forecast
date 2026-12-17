@@ -1335,7 +1335,10 @@ def _edition_mix_values(sheet, filename, keyword, grain, editions, totals, versi
             if not bounds:
                 continue
             first, last = (day.isoformat() for day in bounds)
-        active = [(name, version) for name, version, start, end in editions if start <= first and last <= end]
+        # Keep tracking each edition after launch, including sibling launches.
+        # Split weeks crossing its launch boundary from daily quantities only.
+        active = [(name, version) for name, version, start, end in editions
+                  if start <= first and (last <= end or first > end)]
         if not active:
             continue
         col = header.column
@@ -1360,7 +1363,7 @@ def _edition_mix_values(sheet, filename, keyword, grain, editions, totals, versi
             for field in aligned:
                 yield (name, period, field), quantity, f"{source}（版本数量：{version}）"
     if rejected:
-        LOGGER.warning("[二级代际选配] %s｜%s 有 %d 个首销期列版本数量不全或合计与总量不符，未用于补缺",
+        LOGGER.warning("[二级代际选配] %s｜%s 有 %d 个版本数量列不全或合计与总量不符，未用于补缺",
                        filename, sheet.title, rejected)
 
 
@@ -1406,6 +1409,7 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
                 data.setdefault("targets", []).append(target)
             metric = stat = ""
             totals, versions = {}, {}
+            omitted = defaultdict(dict)
             for row in sheet.iter_rows(min_row=2):
                 metric = str(row[0].value or metric).strip()
                 stat = str(row[1].value or stat).strip()
@@ -1442,11 +1446,32 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
                         actual_source = entry.get("_source") or covered_date_source_text(item, sheet, entry["date"]) or source
                         if entry.get("absent_as_zero"):
                             actual_source += "（覆盖范围内省略日期按0）"
+                            if model in editions:
+                                omitted[field][entry["date"]] = actual_source
                         keep(daily, (model, entry["date"], field), entry.get(field), actual_source, rank)
             if versions:
+                supported = set()
                 for identity, value, source in _edition_mix_values(
                         sheet, item.path.name, keyword, grain, editions[model], totals, versions):
                     keep(daily if grain == "day" else weekly, identity, value, source, 2)
+                    supported.add((identity[0], identity[2]))
+                # Only omitted columns have a known zero. Never fill an explicit
+                # blank or failed reconciliation, or infer a different measure.
+                for name, version, _, end in editions[model]:
+                    for field, missing_days in omitted.items():
+                        if (name, field) not in supported:
+                            continue
+                        for day, source in missing_days.items():
+                            if day > end:
+                                keep(daily, (name, day, field), 0, f"{source}（版本数量：{version}）", 2)
+    # A parent mix total may include older editions already in flat sales.
+    # Never use it as a fallback for an edition-based launch week.
+    for model, period, field in list(weekly):
+        windows = targets.get(model, {}).get("_edition_launch_windows")
+        if windows and (bounds := _iso_week_bounds(period)):
+            first, last = (d.isoformat() for d in bounds)
+            if any(start <= last and first <= end for start, end in windows):
+                del weekly[model, period, field]
     data["mix_daily"], data["mix_weekly"] = daily, weekly
     if daily_output is not None:
         daily_output.update(daily)
@@ -1539,7 +1564,9 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
                 values_by_day = []
                 for current in days:
                     key = (model, current.isoformat(), field)
-                    if stage == "首销":
+                    if stage == "首销" and target.get("_editions"):
+                        candidates = [resolved.get(key)]
+                    elif stage == "首销":
                         candidates = [resolved.get(key), daily.get(key)]
                     else:
                         candidates = [daily.get(key)]

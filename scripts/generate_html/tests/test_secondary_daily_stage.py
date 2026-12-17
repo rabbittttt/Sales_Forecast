@@ -27,6 +27,7 @@ class SecondaryDailyStageTests(TestCase):
             {"订单分析代际名": EARLY, "日期": "2026-03-03", "来源类型": "首销订单", "大定": 7},
         ]
         rows = resolved_daily_rows(candidates, {"targets": [target]}, [], "整理表.xlsx", date(2026, 3, 9))
+        rows = [row for row in rows if row["订单分析代际名"] == EARLY]
         self.assertEqual([row["订单阶段"] for row in rows], ["首销前", "小订", "小订/首销"])
         self.assertEqual((rows[1]["小订数量"], rows[1]["退订数量"]), (0, 2))
         self.assertEqual((rows[2]["小订数量"], rows[2]["大定"]), (5, 7))
@@ -65,7 +66,8 @@ class SecondaryDailyStageTests(TestCase):
         self.assertEqual(len(rows), len(indexed))
         last = indexed[EARLY, 3]
         self.assertEqual((last["订单阶段"], last["小订"], last["大定"]), ("小订/首销", 0, 9))
-        for edition, stage, gross in ((EARLY, "平销", 11), (LATE, "首销", 24), (None, "首销", 80)):
+        self.assertEqual((indexed[None, 3]["小订"], indexed[None, 3]["大定"]), (0, 9))
+        for edition, stage, gross in ((EARLY, "平销", 11), (LATE, "首销", 24), (None, "首销", 24)):
             with self.subTest(edition=edition):
                 row = indexed[edition, 4]
                 self.assertEqual((row["订单阶段"], row["大定"]), (stage, gross))
@@ -84,7 +86,7 @@ class SecondaryDailyStageTests(TestCase):
             "mix_daily": {(EARLY, "2026-03-04", "net"): (7, "大定选配比例.xlsx")},
         }
         candidates = [{"订单分析代际名": PARENT, "历史传播名": EARLY, "日期": "2026-03-04",
-                       "来源类型": "首销订单", "留存大定": 80}]
+                       "来源类型": "选配实际", "留存大定": 80}]
         rows = resolved_daily_rows(candidates, data, [], "整理表.xlsx", date(2026, 3, 31))
         by_model = {r["订单分析代际名"]: r for r in rows if r["日期"].date().day == 4}
         self.assertEqual(set(by_model), {EARLY, PARENT})
@@ -113,7 +115,27 @@ class SecondaryDailyStageTests(TestCase):
         self.assertIn("大定选配比例", july["字段来源"])
         self.assertEqual(target["end_date"], "2024-08-15")
 
-    def test_parent_independent_launch_and_incomplete_edition_windows(self):
+    def test_overlapping_editions_sum_each_field_once_and_keep_unknowns(self):
+        children = [campaign(name, "2026-03-03", "2026-03-06") for name in (EARLY, LATE)]
+        for child in children:
+            child.update(small_start_date="2026-03-02", small_end_date="2026-03-03")
+        rows = []
+        for model, count in ((EARLY, 4), (LATE, 6), (PARENT, 999)):
+            rows.extend([
+                {"订单分析代际名": model, "日期": "2026-03-03", "来源类型": "历史小订",
+                 "小订数量": count, "退订数量": count},
+                {"订单分析代际名": model, "日期": "2026-03-03", "来源类型": "小订退订", "退订数量": count},
+                {"订单分析代际名": model, "日期": "2026-03-03", "来源类型": "首销订单",
+                 "小转大": count, "直接大定": 1, "交车锁单": 0, "留存大定": None if model == LATE else count},
+            ])
+        result = resolved_daily_rows(rows, {"targets": children}, [], "整理表.xlsx", date(2026, 3, 9))
+        parent, = [r for r in result if r["订单分析代际名"] == PARENT]
+        self.assertEqual(parent["订单阶段"], "小订/首销")
+        self.assertEqual([parent[k] for k in ("小订数量", "退订数量", "小转大", "直接大定", "大定", "交车锁单", "留存大定")],
+                         [10, 10, 10, 2, 12, 0, None])
+        self.assertIn("二级代际同日汇总", parent["字段来源"])
+
+    def test_parent_uses_child_launch_windows_even_with_own_history(self):
         early = campaign(EARLY, "2026-03-01", "2026-03-03")
         late = campaign(LATE, "2026-03-10", "2026-03-12")
         aggregate = {"name": PARENT, "aggregate": True, "launch_date": "2026-03-01", "end_date": "2026-03-12"}
@@ -122,7 +144,8 @@ class SecondaryDailyStageTests(TestCase):
                              {"targets": [early, late], "history": [{**own, "model": PARENT}]}):
             with self.subTest(primary_data=primary_data):
                 target = daily_stage_targets({**primary_data, "steady_targets": [aggregate]})[PARENT]
-                self.assertEqual(daily_launch_stage(target, date(2026, 3, 5)), "首销")
+                self.assertEqual(daily_launch_stage(target, date(2026, 3, 5)), "平销")
+                self.assertEqual(daily_launch_stage(target, date(2026, 3, 10)), "首销")
                 self.assertEqual(daily_launch_stage(target, date(2026, 3, 9)), "平销")
         incomplete = daily_stage_targets({"targets": [early, {**late, "end_date": ""}], "steady_targets": [aggregate]})
         self.assertEqual(daily_launch_stage(incomplete[PARENT], "2026-03-07"), "阶段未知")
