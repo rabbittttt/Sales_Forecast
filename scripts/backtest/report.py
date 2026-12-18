@@ -65,20 +65,14 @@ def compact_data(out, content):
     return result
 
 
-def publish(out, rows, as_of, signature, days):
+def publish(out, rows, edition, days):
     from selection import summarize
     from selection import original
     import study
     rows = [r for r in rows if original(r)]
-    from core.data_paths import forecast_summary_path, forecast_database_path
-    from core.summary_sqlite import open_workbook
-    from replay import Edition
     import lab_inputs
-    source = forecast_summary_path()
-    with open_workbook(forecast_database_path(), source_path=source, signature=signature) as book:
-        edition = Edition(book)
-        edition.signature = book.signature
-    inputs = lab_inputs.build(edition, source, rows)
+    signature = edition.signature
+    inputs = lab_inputs.build(edition, rows)
     from lab_engine import verify
     verify(inputs, rows)
     curves = lab_inputs.actual_curves(edition, rows)
@@ -144,7 +138,8 @@ def publish(out, rows, as_of, signature, days):
         csv_file(out / '方法对比.csv', list(summary[0]), ([item.get(k) for k in summary[0]] for item in summary))
     content = {'tuning':parameters, 'archived':archived, 'inputs':inputs, 'curves':curves, 'rows':rows, 'summary':summary, 'stages':STAGE, 'metrics':METRIC}
     payload = json.dumps(content, ensure_ascii=False, allow_nan=False, separators=(',', ':')).replace('<', r'\u003c')
-    meta = f"数据判定日 {escape(as_of)}　·　现有汇总回算　·　收盘日序 {escape(days)}　·　平销按锁单验真，不代表交付"
+    meta = (f"数据判定日 {edition.as_of.isoformat()}　·　实绩截至 {edition.cutoff}　·　现有汇总回算"
+            f"　·　收盘日序 {escape(days)}　·　平销按锁单验真，不代表交付")
     if parameters['testBatch']:
         meta += '　·　测试数据'
     appendix = f"""<details><summary>口径与样本</summary>

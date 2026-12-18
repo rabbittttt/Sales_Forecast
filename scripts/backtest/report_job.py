@@ -17,9 +17,12 @@ HERE = Path(__file__).resolve().parent
 def current_versions():
     from core.data_paths import forecast_database_path, forecast_summary_path
     from core.summary_sqlite import open_workbook
+    from core.summary_temp import publication_lock
     import study
-    with open_workbook(forecast_database_path(), source_path=forecast_summary_path()) as book:
-        return book.signature, study.version()
+    summary = forecast_summary_path()
+    with publication_lock(summary), open_workbook(forecast_database_path(), source_path=summary) as book:
+        signature = book.signature
+    return signature, study.version()
 
 
 def report_info(path):
@@ -161,7 +164,7 @@ class ReportJob:
                     elif '未找到可回测的历史活动' in line:
                         message = '没有可回测的历史活动'
                     elif 'SummaryDatabaseError' in line:
-                        message = '销量汇总批次不可用'
+                        message = '回测启动时销量汇总批次不可用，请待动态预测更新成功后重试'
         finally:
             with self.lock:
                 self.process = None

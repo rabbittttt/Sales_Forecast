@@ -181,10 +181,11 @@ class _Sheet:
 
 
 class _Workbook:
-    def __init__(self, db, metadata, signature):
+    def __init__(self, db, metadata, signature, source_sha256):
         self._db = db
         self.metadata = metadata
         self.signature = signature
+        self.source_sha256 = source_sha256
         self.worksheets = [_Sheet(db, *row) for row in db.execute(
             "SELECT name, headers, types, rows FROM _forecast_sheets ORDER BY rowid")]
         self._by_name = {sheet.title: sheet for sheet in self.worksheets}
@@ -235,7 +236,7 @@ def open_workbook(database, *, source_path, signature=None):
         payload = edition[2]
         if not isinstance(payload, str) or hashlib.sha256(payload.encode()).hexdigest() != edition[3]:
             raise SummaryDatabaseError("销量汇总数据库的页面元数据校验失败")
-        return _Workbook(db, json.loads(payload), edition[1])
+        return _Workbook(db, json.loads(payload), edition[1], edition[0])
     except SummaryDatabaseError:
         db.close()
         raise

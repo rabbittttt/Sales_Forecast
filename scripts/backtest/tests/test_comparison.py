@@ -30,12 +30,13 @@ class ComparisonTests(TestCase):
         self.enterContext(patch.object(study, 'STORE', Path(store.name)))
         engine = self.enterContext(patch.object(study, 'engine_version', return_value='first'))
         observations = [2, 0, 6, 900]
-        def snapshot(_, day, hour):
+        def snapshot(day, hour):
             return {'actuals': [{'days': observations[:day.day]}], 'hour': hour,
                     'history': [{'model': 'A'}, {'model': 'B'}]}
-        edition = SimpleNamespace(signature='one', payload=Mock(side_effect=snapshot))
+        edition = SimpleNamespace(signature='one', source_sha256='hash', weight_settings={},
+                                  payload=Mock(side_effect=snapshot))
         rows = [dict(cutoff='2026-04-03', hourEnd=h) for h in (None, 0, 5, 5)]
-        first = lab_inputs.build(edition, None, rows)
+        first = lab_inputs.build(edition, rows)
         self.assertEqual(edition.payload.call_count, 3)
         self.assertIn('2026-04-03@0', first['points'])
         indices = first['points']['2026-04-03']
@@ -43,15 +44,18 @@ class ComparisonTests(TestCase):
             return json.loads(gzip.decompress(base64.b64decode(first['pool'][i])))
         self.assertEqual(decode(indices['actuals'][0]), {'days': [2, 0, 6]})
         self.assertEqual([decode(i)['model'] for i in indices['history']], ['A', 'B'])
-        self.assertEqual(lab_inputs.build(edition, None, rows), first)
+        self.assertEqual(lab_inputs.build(edition, rows), first)
         self.assertEqual(edition.payload.call_count, 3)
         observations[3] = 1800
         edition.signature = 'two'
-        second = lab_inputs.build(edition, None, rows)
+        second = lab_inputs.build(edition, rows)
         self.assertNotEqual(second['key'], first['key'])
         self.assertEqual(second['pool'], first['pool'])
+        edition.source_sha256 = 'new hash'
+        third = lab_inputs.build(edition, rows)
+        self.assertNotEqual(third['key'], second['key'])
         engine.return_value = 'second'
-        self.assertNotEqual(lab_inputs.build(edition, None, rows)['key'], second['key'])
+        self.assertNotEqual(lab_inputs.build(edition, rows)['key'], third['key'])
 
     def test_truth_keeps_missing_and_zero_distinct_and_censors_unfinished_day(self):
         edition = SimpleNamespace(as_of=date(2026, 4, 4), terminal_days={
@@ -89,18 +93,17 @@ class ComparisonTests(TestCase):
     def test_empty_steady_window_skipped_without_losing_partial_pending_or_zero(self):
         import run
         with tempfile.TemporaryDirectory() as tmp, patch.object(study,'STORE',Path(tmp)):
-            summary=Path(tmp)/'data'
-            summary.write_text('summary')
             cases=[dict(model=k, stage='steady', day=1, asOf='2026-01-05',cutoff='2026-01-04')
                    for k in ('missing','real zero','one week')]
             def actual(model, begin, end):
                 if begin==date(2026,1,12) and end==date(2026,1,18):
                     return {'real zero':0,'one week':10}.get(model)
-            edition=SimpleNamespace(as_of=date(2026,2,2),steady_actual=actual)
+            edition=SimpleNamespace(as_of=date(2026,2,2), steady_actual=actual,
+                                    signature='batch', source_sha256='hash', weight_settings={})
             def run_selected():
                 with patch.object(run,'run_batches',return_value=[]) as calculate:
-                    skipped=run.evaluate(edition,summary,cases)
-                    items=calculate.call_args.args[2][0][1]
+                    skipped=run.evaluate(edition,cases)
+                    items=calculate.call_args.args[1][0][1]
                     return skipped, [c['model'] for c,truth in items]
             skipped,covered=run_selected()
             self.assertEqual(len(skipped),5)

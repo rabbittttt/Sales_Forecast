@@ -14,12 +14,13 @@ def snapshot_key(cutoff, hour):
     return cutoff + ('@' + str(hour) if hour is not None else '')
 
 
-def build(edition, summary, rows):
+def build(edition, rows):
     """Share identical objects, preserving the candidate order and the mask at each cutoff."""
     points = sorted({snapshot_key(r['cutoff'], r.get('hourEnd')) for r in rows if not r.get('skip')})
     version = study.digest([Path(__file__)])
-    engine = study.engine_version(getattr(edition, 'weight_settings', None))
-    key = sha256(study.json_text([version, engine, edition.signature, points]).encode()).hexdigest()
+    engine = study.engine_version(edition.weight_settings)
+    identity = [version, engine, edition.signature, edition.source_sha256, points]
+    key = sha256(study.json_text(identity).encode()).hexdigest()
     path = study.STORE / 'comparison' / (key + '.json')
     if path.is_file():
         try:
@@ -41,7 +42,7 @@ def build(edition, summary, rows):
     snapshots = {}
     for i, label in enumerate(points, 1):
         stamp, _, hour = label.partition('@')
-        payload = edition.payload(summary, date.fromisoformat(stamp), int(hour) if hour else None)
+        payload = edition.payload(date.fromisoformat(stamp), int(hour) if hour else None)
         snapshots[label] = {
             name: [intern(item) for item in items] if isinstance(items, list) else intern(items)
             for name, items in (payload or {}).items() if name != 'target'

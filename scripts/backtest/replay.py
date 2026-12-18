@@ -158,11 +158,19 @@ class Edition:
             sheets.append(Sheet(sheet.title, sheet.header, visible))
         return WorkbookView(sheets)
 
-    def payload(self, summary, cutoff, hour_end):
+    @property
+    def cutoff(self):
+        return (self.as_of - DAY).isoformat()
+
+    def payload(self, cutoff, hour_end):
         business_day = cutoff if hour_end is not None else cutoff + DAY
         module = SalesForecastModule()
         module.set_config({'forecast_as_of_date': business_day.isoformat(), 'sandbox_replay': True})
-        with summary_scope(summary, self.censored_book(cutoff, hour_end)):
+        # The path identifies the module's context only. Supply all rows from the
+        # in-memory snapshot, including when the live files have been replaced.
+        with summary_scope(module.summary_path, self.censored_book(cutoff, hour_end)) as active:
+            if not active.get('visible'):
+                raise ValueError('回测快照缺少当前预测表')
             dashboard = module.build(None, Subject('backtest', '全部车型', 'group'))
         if dashboard is None:
             return None

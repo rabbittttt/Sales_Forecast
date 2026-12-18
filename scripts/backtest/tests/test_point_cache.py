@@ -22,17 +22,16 @@ class PointTests(TestCase):
             self.enterContext(patch.object(run, 'browser_runtime', return_value=('node', {})))
             start = self.enterContext(patch.object(run.subprocess, 'Popen'))
             self.enterContext(redirect_stdout(StringIO()))
-            summary = store / 'summary'
-            summary.write_bytes(b'1')
             inputs = {1: 20, 2: 21}
             aliases = {'B':'2', 'A':'1'}
             truth = {'A': None, 'B': 30}
-            edition = SimpleNamespace(signature='original', terminal=lambda model, metric: truth[model],
-                                      payload=lambda summary, day, hour: {'input':inputs[day.day], 'model_aliases': aliases})
+            edition = SimpleNamespace(signature='original', source_sha256='one', weight_settings={},
+                                      terminal=lambda model, metric: truth[model],
+                                      payload=lambda day, hour: {'input':inputs[day.day], 'model_aliases': aliases})
             cases = [dict(stage='small', model=model, cutoff=f'2026-12-0{i}') for i, model in enumerate('AB',1)]
             def evaluate(batch):
                 edition.signature = batch
-                return run.evaluate(edition, summary, cases)
+                return run.evaluate(edition, cases)
             worker = start.return_value
             worker.wait.return_value = 0
             worker.stdout.readline.return_value = json.dumps([[dict(method='小订预测', metric='small_orders', prediction=25)]])
@@ -40,7 +39,7 @@ class PointTests(TestCase):
             self.assertEqual(worker.stdin.write.call_count, 2)
             truth['A'] = 40
             aliases = {'A':'1', 'B':'2'}
-            summary.write_bytes(b'2')
+            edition.source_sha256 = 'two'
             self.assertEqual(evaluate('second')[0]['error'], -15)
             start.assert_called_once()
             self.assertEqual(worker.stdin.write.call_count, 2)
@@ -57,14 +56,16 @@ class PointTests(TestCase):
         changed = {'revision': 1, 'groups': {'small.hourly': {
             'hour_slope': .42, 'hour_progress': .24, 'release_hour': .16, 'series': .1, 'price': .08}}}
         with tempfile.TemporaryDirectory() as tmp, patch.object(run.study, 'STORE', Path(tmp)):
-            summary = Path(tmp) / 'summary'
-            summary.write_bytes(b'unchanged')
-            before = run.cache_directory(summary, 'batch', initial)
+            edition = SimpleNamespace(source_sha256='unchanged', signature='batch', weight_settings=initial)
+            before = run.cache_directory(edition)
             pinned = run.study.version(initial)
             with patch('core.score_weights.read_weights', return_value=changed):
-                self.assertNotEqual(run.cache_directory(summary, 'batch'), before)
+                updated = SimpleNamespace(source_sha256='unchanged', signature='batch', weight_settings=changed)
+                self.assertNotEqual(run.cache_directory(updated), before)
                 self.assertNotEqual(run.study.version(), pinned)
-                self.assertEqual(run.cache_directory(summary, 'batch', initial), before)
+                self.assertEqual(run.cache_directory(edition), before)
+                edition.source_sha256 = 'different'
+                self.assertNotEqual(run.cache_directory(edition), before)
                 self.assertEqual(run.study.version(initial), pinned)
 
     def test_style_and_research_navigation_are_not_engine_inputs(self):

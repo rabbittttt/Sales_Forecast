@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / 'scripts' / 'generate_html'))
 from core.build_lock import file_lock
 from core.data_paths import assert_output_is_private, forecast_database_path, forecast_summary_path
 from core.summary_sqlite import open_workbook
+from core.summary_temp import publication_lock
 from replay import DAY, Edition, as_date, checkpoints, quantity, steady_periods
 from backtest_runtime import OUTPUTS, REPORT, browser_runtime
 from report import publish
@@ -63,11 +64,26 @@ def score(case, truth, predictions):
                'status': status, 'reason': reason}
 
 
-def cache_directory(summary, edition_signature='', weight_settings=None):
-    # Each result belongs to the exact data edition and production/replay code.
-    digest = hashlib.sha256(summary.read_bytes())
-    digest.update(str(edition_signature).encode())
-    digest.update(study.engine_version(weight_settings).encode())
+def load_edition():
+    """Pin one verified XLSX/SQLite pair without locking the publisher during replay."""
+    summary = forecast_summary_path()
+    with publication_lock(summary):
+        book = open_workbook(forecast_database_path(), source_path=summary)
+        snapshot_at = datetime.now().isoformat(timespec='microseconds')
+    # open_workbook already detached the SQLite backup from the published file.
+    with book:
+        edition = Edition(book)
+        edition.signature = book.signature
+        edition.source_sha256 = book.source_sha256
+        edition.snapshot_at = snapshot_at
+    print(f'已固定回测快照，批次={edition.signature}，数据截止={edition.cutoff}，取数时间={snapshot_at}', flush=True)
+    return edition
+
+
+def cache_directory(edition):
+    # Never re-read the shared XLSX after the snapshot has been verified.
+    identity = [edition.source_sha256, edition.signature, study.engine_version(edition.weight_settings)]
+    digest = hashlib.sha256(study.json_text(identity).encode())
     folder = study.STORE / digest.hexdigest()
     folder.mkdir(parents=True, exist_ok=True)
     return folder
@@ -78,9 +94,9 @@ def cache_path(folder, case):
     return folder / (hashlib.sha256(key).hexdigest() + '.json')
 
 
-def evaluate(edition, summary, cases, workers=1):
+def evaluate(edition, cases, workers=1):
     grouped, rows = defaultdict(list), []
-    cache = cache_directory(summary, getattr(edition, 'signature', ''), getattr(edition, 'weight_settings', None))
+    cache = cache_directory(edition)
     for case in cases:
         truth = expected(case, edition)
         # Schedule work only. Never pass future coverage or truth to the calculator.
@@ -105,21 +121,21 @@ def evaluate(edition, summary, cases, workers=1):
         workers = min(workers, len(batches))
         print(f'运行 {len(batches)} 个数据截点，{workers} 个工作线程。', flush=True)
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            jobs = [pool.submit(run_batches, edition, summary, batches[i::workers], i + 1, cache) for i in range(workers)]
+            jobs = [pool.submit(run_batches, edition, batches[i::workers], i + 1, cache) for i in range(workers)]
             for job in jobs:
                 rows.extend(job.result())
     return rows
 
 
-def run_batches(edition, summary, batches, number, cache):
+def run_batches(edition, batches, number, cache):
     """Reuse only predictions with identical replay inputs, never actuals or scores."""
     rows = []
     worker = None
-    engine = study.engine_version(getattr(edition, 'weight_settings', None)).encode()
+    engine = study.engine_version(edition.weight_settings).encode()
     reused = computed = 0
     try:
         for i, ((cutoff, hour), items) in enumerate(batches, 1):
-            data = edition.payload(summary, as_date(cutoff), hour)
+            data = edition.payload(as_date(cutoff), hour)
             # Hash the exact payload seen by the browser, including reference
             # data and their order. Keep one previous result per checkpoint.
             # Aliases are an unordered lookup built from a set. Their insertion
@@ -220,7 +236,7 @@ def _cleanup_report_stages(batches):
 
 @contextmanager
 def report_stage(batches):
-    # Serialize only staging and the final rename, not browser evaluation.
+    # Serialize report assembly and index publication, never the replay or live updates.
     with file_lock(batches.parent / '.backtest-stage.lock'):
         _cleanup_report_stages(batches)
         with tempfile.TemporaryDirectory(dir=batches, prefix='.backtest-') as folder:
@@ -245,39 +261,46 @@ def main():
     report = destination / REPORT.name
     if args.if_missing and report.exists():
         return
-    summary = forecast_summary_path()
-    with open_workbook(forecast_database_path(), source_path=summary) as workbook:
-        edition, signature = Edition(workbook), workbook.signature
-    edition.signature = signature
+    edition = load_edition()
     cases = list(checkpoints(edition, days, args.stage or ('small', 'launch', 'steady'), args.model, include_open=True))
     if not cases:
         parser.error('指定条件未找到可回测的历史活动')
     params = study.version(edition.weight_settings)
-    raw = evaluate(edition, summary, cases, args.workers)
-    # Reject an edition change between loading, browser evaluation and publication.
-    with open_workbook(forecast_database_path(), source_path=summary, signature=signature):
-        pass
+    raw = evaluate(edition, cases, args.workers)
     if params != study.version():
         raise RuntimeError('回放期间算法或参数版本已变化，请重新运行')
     from selection import enrich
     rows = enrich(edition, raw)
     for row in rows:
-        row.update(batch=signature, params=params, source='现有汇总回算')
-    study.mark_test_batch(signature)
+        row.update(batch=edition.signature, params=params, source='现有汇总回算')
+    study.mark_test_batch(edition.signature)
     destination.mkdir(parents=True, exist_ok=True)
     batches = destination / '批次'
     batches.mkdir(exist_ok=True)
     with report_stage(batches) as stage:
-        publish(stage, rows, edition.as_of.isoformat(), signature, args.days)
+        if report.exists():
+            from report_job import report_info
+            if args.if_missing or report_info(report).get('snapshot_at', '') > edition.snapshot_at:
+                print('已有更新的回测报告，保留现有报告。', flush=True)
+                return
+        publish(stage, rows, edition, args.days)
         # Report preparation also builds the comparison inputs and can span a settings change.
         if params != study.version():
             raise RuntimeError('报告生成期间算法或参数版本已变化，请重新运行')
         name = datetime.now().strftime('%Y%m%d-%H%M%S') + '-' + uuid4().hex[:8]
         stage.rename(batches / name)
+        publish_index(report, name, edition, params, args.if_missing)
+    print(f'报告已生成 {destination}；{len(cases)} 个业务时点，{len(rows)} 条指标记录。')
+
+
+def publish_index(report, name, edition, params, if_missing):
     # Publish the index only after all of its immutable CSVs are available.
+    destination = report.parent
+    batches = destination / '批次'
     index = (batches / name / '回测报告.html').read_text(encoding='utf-8')
     info = dict(revision=name, generated_at=datetime.now().isoformat(timespec='seconds'),
-                cutoff=(edition.as_of - DAY).isoformat(), signature=signature, params=params)
+                cutoff=edition.cutoff, signature=edition.signature, params=params,
+                snapshot_at=edition.snapshot_at, source_sha256=edition.source_sha256)
     def linked(html):
         html = html.replace('<head>', '<head><!--forecast-run ' + study.json_text(info) + ' -->', 1)
         for filename in ('回测明细.csv', '分时点汇总.csv', '方法对比.csv'):
@@ -290,26 +313,19 @@ def main():
     with tempfile.NamedTemporaryFile(dir=destination, mode='w', encoding='utf-8', delete=False) as handle:
         handle.write(index)
     temporary = Path(handle.name)
-    # Report assembly (including archived inputs) may be lengthy too.
     try:
-        with open_workbook(forecast_database_path(), source_path=summary, signature=signature):
-            pass
         if params != study.version():
             raise RuntimeError('发布前算法或参数版本已变化，请重新运行')
-    except Exception:
+        if if_missing:
+            # Do not replace a report published manually during a long replay.
+            try:
+                report.hardlink_to(temporary)
+            except FileExistsError:
+                return
+        else:
+            temporary.replace(report)
+    finally:
         temporary.unlink(missing_ok=True)
-        raise
-    if args.if_missing:
-        # Do not replace a report published manually during a long replay.
-        try:
-            report.hardlink_to(temporary)
-        except FileExistsError:
-            return
-        finally:
-            temporary.unlink(missing_ok=True)
-    else:
-        temporary.replace(report)
-    print(f'报告已生成 {destination}；{len(cases)} 个业务时点，{len(rows)} 条指标记录。')
 
 
 if __name__ == '__main__':
