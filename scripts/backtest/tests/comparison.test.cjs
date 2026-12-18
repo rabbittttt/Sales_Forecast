@@ -94,6 +94,9 @@ test('overlapping launch reuses ranks only with identical small-order evidence',
   evaluate({scoring:'adaptive'});
   evaluate({scoring:'adaptive',main:80});
   assert.equal(calls,7);
+  evaluate({scores:{'small.daily':{calendar:20}}});
+  evaluate({scores:{'small.daily':{calendar:20}},main:80});
+  assert.equal(calls,8);
 });
 
 test('rule presets preserve current defaults and separate the launch experiment from small and steady',()=>{
@@ -101,7 +104,7 @@ test('rule presets preserve current defaults and separate the launch experiment 
   assert.deepEqual(preset('launch',1),{scoring:'levels'});
   assert.deepEqual(preset('launch',2),{scoring:'adaptive'});
   assert.deepEqual(preset('small',1),{});
-  assert.deepEqual(preset('small',2),{scoring:'adaptive'});
+  assert.deepEqual(preset('small',2),{scoring:'previous'});
   assert.deepEqual(preset('steady',2),{});
   for(const day of [1,2,3,4,6,7,13,14,20,21,27,28])assert.ok(isScoringPoint({stage:'launch',day}));
   assert.ok(isScoringPoint({stage:'small',preOpen:true,day:0}));

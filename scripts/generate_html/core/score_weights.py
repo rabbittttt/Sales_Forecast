@@ -11,15 +11,16 @@ from core.data_paths import PROJECT_ROOT, assert_output_is_private, project_outp
 _HOURLY = "release_hour hour_slope hour_progress"
 _FIELDS = {
     "small": "slope d1 size tier node energy days",
+    "small.daily": "slope d1 size tier node energy days calendar",
     "small.hourly": _HOURLY,
     "steady": "tier energy node launch_shape steady_shape",
     "launch.hourly": _HOURLY,
-    "launch.small_progress": "tier energy days size earlySmall smallSlope dnSmallShape curve recentDailySlope",
-    "launch.direct_progress": "tier node weekday period days earlyDirect directSlope dnDirectShape curve recentDailySlope",
-    "launch.conversion": "tier energy days size earlySmall smallSlope dnSmallShape earlyCancel final recentDailySlope",
-    "launch.direct_share": "tier node period days size earlyDirect directSlope dnDirectShape recentDailySlope",
+    "launch.small_progress": "tier energy days size earlySmall smallSlope dnSmallShape recentDailySlope",
+    "launch.direct_progress": "tier node weekday period days earlyDirect directSlope dnDirectShape recentDailySlope",
+    "launch.conversion": "tier energy days size earlySmall smallSlope dnSmallShape earlyCancel cumulativeConversion recentDailySlope",
+    "launch.direct_share": "tier node period days size earlyDirect directSlope dnDirectShape cumulativeDirectShare recentDailySlope",
     "launch.lock": "tier energy days size earlyCancel lock recentDailySlope",
-    "launch.daily": "tier days holiday weekday curve recentDailySlope",
+    "launch.daily": "tier days holiday weekday recentDailySlope",
     "launch.daily_slope": "tier days holiday dailySlopeMatch curve",
     "launch.scale": "tier energy days size",
 }

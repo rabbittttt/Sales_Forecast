@@ -127,9 +127,10 @@ const ComparisonReplay=(()=>{
       const key=pointKey(point);
       const calendar=JSON.stringify(['workday','weekend','holiday'].map((k,i)=>config.calendar?.[k]??[1,1.15,1.3][i]));
       return (task,history,compute,target)=>{
-        const group=task.startsWith('small.')&&task!=='small.hourly'?'small':task;
+        const group=task==='small.daily'&&config.scoring!=='previous'?task:
+          task.startsWith('small.')&&task!=='small.hourly'?'small':task;
         const upstream=includeSmall&&task.startsWith('launch.')?
-          [target?.small,target?.smallEstimated,config.cumulative,config.scores?.small,config.scores?.['small.hourly']]:null;
+          [target?.small,target?.smallEstimated,config.cumulative,config.scores?.small,config.scores?.['small.daily'],config.scores?.['small.hourly']]:null;
         const k=JSON.stringify([key,task,config.scoring||'current',calendar,config.scores?.[group],upstream]);
         const prior=rankings.get(k);
         if(prior)return prior.map(([i,eligible,score])=>({item:history[i],eligible,score}));

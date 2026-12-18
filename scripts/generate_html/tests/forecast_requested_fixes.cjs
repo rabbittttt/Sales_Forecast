@@ -40,11 +40,40 @@ const {scoreSummary:score,scoredForTask,rankedForTask}=new Function(
   candidate=>ForecastMath.launchStage(candidate,asOf),()=>({}),()=>NaN,String,
   ()=>'',(item,task)=>item[task],historyList,()=>asOf);
 
+// Reading a pre-upgrade publication does not reset or overwrite the saved task.
+const savedConversion=Object.freeze({series:.05,price:.08,dnSmallShape:.1001,recentDailySlope:.2999,
+  earlyCancel:.02,final:.01,earlySmall:.165,smallSlope:.145,tier:.04,energy:.02,days:.02,size:.05});
+const published={groups:{'launch.conversion':savedConversion}};
+const migration=new Function('publishedWeights',
+  'const sandboxMode=false,weightAdmin=true,officialTasks=new Map();'+
+  section('  function compatibleScoreWeights(', '  function bindSandboxControls(')+
+  ';return {compatibleScoreWeights,sandboxWeights,officialTasks};')(published);
+const project=migration.compatibleScoreWeights;
+const converted=project('launch.conversion',savedConversion);
+const points=group=>Object.fromEntries(Object.entries(group).map(([key,value])=>[key,Math.round(value*10000)]));
+const bp=points(converted);
+assert.equal(bp.series,500);
+assert.equal(bp.price,800);
+assert.equal(bp.earlyCancel,300);
+assert.equal(bp.cumulativeConversion,2001);
+assert(!('final' in converted));
+assert.equal(Object.values(bp).reduce((sum,n)=>sum+n,0),10000);
+const defaults={...converted,cumulativeConversion:.2,earlySmall:.1651};
+assert.deepEqual(migration.sandboxWeights('launch.conversion',defaults),converted);
+assert.deepEqual(migration.officialTasks.get('launch.conversion').base,defaults);
+assert.equal(savedConversion.final,.01);
+assert.equal(project('launch.conversion',{...converted,cumulativeConversion:0}).cumulativeConversion,0);
+assert.deepEqual(points(project('launch.direct_share',{dnDirectShape:.1,recentDailySlope:.3})),
+  {dnDirectShape:500,recentDailySlope:1500,cumulativeDirectShare:2000});
+assert.deepEqual(points(project('launch.daily',{curve:.1,days:.14,holiday:.08})),{days:1900,holiday:1300});
+assert.deepEqual(points(project('launch.small_progress',{curve:.02,dnSmallShape:.1})),{dnSmallShape:1200});
+assert.deepEqual(points(project('launch.direct_progress',{curve:.02,dnDirectShape:.1})),{dnDirectShape:1200});
+
 for (const date of ['2026-11-09', '2026-11-12']) {
   asOf=date;
   const beforeShare=score(reference,'direct_share',target);
   // Pre-launch: exclude the unobserved slope, unavailable price and post-launch metrics.
-  assert.equal(Math.round(beforeShare.configuredWeight*100),21);
+  assert.equal(Math.round(beforeShare.configuredWeight*100),19);
   assert.equal(Math.round(beforeShare.effectiveWeight*100),19);
   assert(!beforeShare.parts.some(part=>part.key==='price'));
   const pricedTarget={...target,price_yuan:400000};
@@ -54,7 +83,7 @@ for (const date of ['2026-11-09', '2026-11-12']) {
   assert(near.score>other.score && other.score>far.score);
   assert.equal(near.parts.find(part=>part.key==='price').value,.95);
   assert.equal(near.parts.find(part=>part.key==='series').value,1);
-  assert.equal(Math.round(near.configuredWeight*100),29);
+  assert.equal(Math.round(near.configuredWeight*100),27);
   assert(beforeShare.parts.some(part=>part.key==='size'&&part.label.includes('小订预测')));
   assert.deepEqual(rankedForTask('direct_share',target).map(row=>row.item.model),[reference.model]);
   for(const task of ['small_progress','direct_progress']){
@@ -70,7 +99,7 @@ assert(conversion.parts.some(part=>part.key==='size'&&part.label.includes('小�
 assert(rankedForTask('conversion',{...target,small:NaN,smallEstimated:false}).length>0);
 
 asOf='2026-11-13';
-assert.equal(Math.round(score(reference,'direct_share',target).configuredWeight*100),21);
+assert.equal(Math.round(score(reference,'direct_share',target).configuredWeight*100),19);
 assert(rankedForTask('direct_share',{...target,small:NaN}).length>0);
 assert(rankedForTask('small_progress',target).some(row=>row.item===reference));
 asOf='2026-11-14';
@@ -98,7 +127,7 @@ const d1Only=score(prior,'small_progress',target);
 assert.equal(byKey(d1Only,'series').weight,.05);
 assert.equal(byKey(d1Only,'series').contribution,5);
 assert.equal(byKey(d1Only,'earlySmall').weight,.165);
-assert(Math.abs(byKey(d1Only,'earlySmall').appliedWeight-.95*.165/(.165+.16))<1e-10);
+assert(Math.abs(byKey(d1Only,'earlySmall').appliedWeight-.95*.165/(.165+.14))<1e-10);
 assert(!byKey(d1Only,'smallSlope'));
 assert(!byKey(d1Only,'recentDailySlope'));
 assert(score({...prior,model:'其他 RX 2024款'},'small_progress',target).score >
@@ -112,7 +141,7 @@ for(const task of ['small_progress','direct_progress','conversion','direct_share
   assert.equal(byKey(result,'price').contribution,8);
   assert.equal(byKey(result,direct?'earlyDirect':'earlySmall').weight,.165);
   assert.equal(byKey(result,direct?'directSlope':'smallSlope').weight,.145);
-  assert(Math.abs(result.parts.reduce((sum,p)=>sum+p.contribution,0)-result.score*100)<1e-9);
+  assert(Math.abs(result.parts.reduce((sum,p)=>sum+p.contribution,0)+result.neutralPoints-result.score*100)<1e-9);
 }
 assert(!score(reference,'direct_share',target).parts.some(p=>p.key==='final'));
 assert(!score(reference,'direct_share',{...target,tier:'未知',node:'—'}).parts.some(p=>['tier','node'].includes(p.key)));

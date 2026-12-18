@@ -519,19 +519,21 @@ class ForecastMathTests(unittest.TestCase):
         script = read_template(ROOT / "templates/dashboard.js")
         start = script.index("    const scoreSpecs=")
         end = script.index("    const calendarByTarget=", start)
-        weights = self.run_node("(()=>{const window={ForecastMath:m};" + script[start:end] + """
+        daily = script[script.index("    const dailyDefaults="):script.index("    const calendarRule=")]
+        weights = self.run_node("(()=>{const window={ForecastMath:m},defaults=m.smallScoreWeights;" + daily + script[start:end] + """
             const groups = Object.fromEntries(Object.entries(scoreSpecs).map(([task, specs]) =>
                 [task, Object.fromEntries(specs.map(([,key,w]) => [key,w]))]));
             return {...groups, small:m.smallScoreWeights, small_hourly:m.smallHourlyScoreWeights,
-                    steady:m.steadyScoreWeights};
+                    small_daily:dailyDefaults, steady:m.steadyScoreWeights};
         })()""")
         expected = {
             'small': dict(d1=.205, size=.165, slope=.40),
+            'small_daily': dict(d1=.1025, size=.0825, slope=.40, days=.1125, calendar=.0925),
             'hourly': dict(hour_slope=.435, hour_progress=.275, release_hour=.16),
-            'small_progress': dict(earlySmall=.165, smallSlope=.145, dnSmallShape=.10, recentDailySlope=.30),
-            'direct_progress': dict(earlyDirect=.165, directSlope=.145, dnDirectShape=.10, recentDailySlope=.30),
-            'conversion': dict(earlySmall=.165, smallSlope=.145, dnSmallShape=.10, recentDailySlope=.30),
-            'direct_share': dict(earlyDirect=.165, directSlope=.145, dnDirectShape=.10, recentDailySlope=.30),
+            'small_progress': dict(earlySmall=.165, smallSlope=.145, dnSmallShape=.12, recentDailySlope=.30),
+            'direct_progress': dict(earlyDirect=.165, directSlope=.145, dnDirectShape=.12, recentDailySlope=.30),
+            'conversion': dict(earlySmall=.165, smallSlope=.145, dnSmallShape=.05, recentDailySlope=.15, cumulativeConversion=.20),
+            'direct_share': dict(earlyDirect=.165, directSlope=.145, dnDirectShape=.05, recentDailySlope=.15, cumulativeDirectShare=.20),
             'lock': dict(earlyCancel=.107, recentDailySlope=.435),
             'daily': dict(recentDailySlope=.47),
             'daily_slope': dict(dailySlopeMatch=.39),
@@ -540,7 +542,7 @@ class ForecastMathTests(unittest.TestCase):
         }
         expected['small_hourly'] = expected['hourly']
         self.assertEqual(weights.keys(), expected.keys())
-        field_sets = {k if k in {"small", "steady"} else "small.hourly" if k == "small_hourly"
+        field_sets = {k if k in {"small", "steady"} else k.replace("_", ".") if k in {"small_hourly", "small_daily"}
                       else "launch." + k: set(v) for k, v in weights.items()}
         self.assertEqual(field_sets, FIELDS)
         for task, changes in expected.items():

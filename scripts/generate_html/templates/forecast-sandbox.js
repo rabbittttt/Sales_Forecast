@@ -20,8 +20,42 @@
     if(button && officialTasks.has(button.dataset.editWeight))openForecastSandbox(button.dataset.editWeight);
   });
 
+  // Project a saved task onto the new fields without altering the stored revision.
+  // Split in hundredths of a percent so odd legacy weights still total 100.00%.
+  function compatibleScoreWeights(group, values) {
+    if(!values||typeof values!=='object')return values;
+    const result={...values};
+    const split=(key,to)=>{
+      const part=Math.round(result[key]*5000)/10000;
+      result[key]-=part;
+      result[to]=(result[to]||0)+part;
+    };
+    const move=(key,to)=>{
+      if(!Number.isFinite(result[key])||!Number.isFinite(result[to]))return;
+      result[to]+=result[key];
+      delete result[key];
+    };
+    if(group==='launch.conversion'||group==='launch.direct_share'){
+      const conversion=group==='launch.conversion';
+      const level=conversion?'cumulativeConversion':'cumulativeDirectShare';
+      const shape=conversion?'dnSmallShape':'dnDirectShape';
+      if(!(level in result)&&Number.isFinite(result[shape])&&Number.isFinite(result.recentDailySlope)){
+        split(shape,level);
+        split('recentDailySlope',level);
+      }
+      if(conversion)move('final','earlyCancel');
+    }
+    if(group==='launch.small_progress')move('curve','dnSmallShape');
+    if(group==='launch.direct_progress')move('curve','dnDirectShape');
+    if(group==='launch.daily'&&Number.isFinite(result.curve)){
+      split('curve','days');
+      move('curve','holiday');
+    }
+    return result;
+  }
+
   function sandboxWeights(group, defaults, labels={}) {
-    const base = defaults, saved = publishedWeights.groups[group];
+    const base = defaults, saved = compatibleScoreWeights(group,publishedWeights.groups[group]);
     if(saved && Object.keys(base).every(k=>Number.isFinite(saved[k]))){
       defaults=Object.fromEntries(Object.keys(base).map(key=>[key,saved[key]]));
     }
@@ -37,7 +71,7 @@
       catch { sandboxOverrides = {}; }
     }
     sandboxGroups.set(group,{defaults,labels});
-    let weights = sandboxOverrides[group];
+    let weights = compatibleScoreWeights(group,sandboxOverrides[group]);
     if (weights && typeof weights==='object') {
       // Older drafts predate one or more metrics. Preserve their relative mix.
       const keys=Object.keys(defaults);
@@ -105,7 +139,7 @@
     document.body.append(dlg);
     dlg.onclose=()=>dlg.remove();
     const groups=dlg.querySelector('select'),fields=dlg.querySelector('fieldset'),legend=fields.querySelector('legend'),totalEl=fields.querySelector('[data-weight-total]');
-    const labels={small:'小订累计完成度',steady:'平销参考','small.hourly':'小订 D1 分时'};
+    const labels={small:'小订累计完成度','small.daily':'小订到天基础曲线',steady:'平销参考','small.hourly':'小订 D1 分时'};
     const launchNames={hourly:'D1 分时',small_progress:'小转大累计进度',direct_progress:'直接大定累计进度',conversion:'小订转化率',direct_share:'直接大定占比',lock:'大定到锁单率',daily:'到天基础曲线',daily_slope:'每日斜率',scale:'总量校验'};
     const save=dlg.querySelector('[data-save]'),restore=dlg.querySelector('[data-default]');
     for(const key of tasks.keys())groups.add(new Option(labels[key]||'首销 · '+(launchNames[key.split('.')[1]]||key),key));

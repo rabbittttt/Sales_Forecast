@@ -78,33 +78,34 @@
       small_progress:[
         ['产品档位','tier',.04],['能源类型','energy',.02],['首销天数','days',.03],
         ['总小订量级','size',.05],['D1可观测小转大结构','earlySmall',.165],['D2可观测小转大斜率','smallSlope',.145],
-        ['D1～当前Dn归一化斜率','dnSmallShape',.10],['历史累计曲线可用性','curve',.02],['小转大近期日环比','recentDailySlope',.30],
+        ['D1～当前Dn归一化斜率','dnSmallShape',.12],['小转大全程日环比','recentDailySlope',.30],
       ],
       direct_progress:[
         ['产品档位','tier',.03],['发布类型','node',.03],['发布星期','weekday',.02],
         ['发布时段','period',.02],['首销天数','days',.04],['D1可观测直接大结构','earlyDirect',.165],
-        ['D2可观测直接大斜率','directSlope',.145],['D1～当前Dn归一化斜率','dnDirectShape',.10],['历史累计曲线可用性','curve',.02],
-        ['直接大定近期日环比','recentDailySlope',.30],
+        ['D2可观测直接大斜率','directSlope',.145],['D1～当前Dn归一化斜率','dnDirectShape',.12],
+        ['直接大定全程日环比','recentDailySlope',.30],
       ],
       conversion:[
         ['产品档位','tier',.04],['能源类型','energy',.02],['首销天数','days',.02],
         ['总小订量级','size',.05],['D1可观测小转大结构','earlySmall',.165],['D2可观测小转大斜率','smallSlope',.145],
-        ['D1～当前Dn归一化斜率','dnSmallShape',.10],['早期退订质量','earlyCancel',.02],['最终转化率可用','final',.01],
-        ['小转大近期日环比','recentDailySlope',.30],
+        ['同期累计小订转化率','cumulativeConversion',.20],['D1～当前Dn归一化斜率','dnSmallShape',.05],
+        ['早期退订质量','earlyCancel',.03],['小转大全程日环比','recentDailySlope',.15],
       ],
       direct_share:[
         ['产品档位','tier',.03],['发布类型','node',.02],['发布时段','period',.02],
         ['首销天数','days',.03],['总小订量级','size',.06],['D1订单来源结构','earlyDirect',.165],
-        ['D2订单来源斜率','directSlope',.145],['D1～当前Dn归一化斜率','dnDirectShape',.10],['直接大定近期日环比','recentDailySlope',.30],
+        ['D2订单来源斜率','directSlope',.145],['同期累计直接大定占比','cumulativeDirectShare',.20],
+        ['D1～当前Dn归一化斜率','dnDirectShape',.05],['直接大定全程日环比','recentDailySlope',.15],
       ],
       lock:[
         ['产品档位','tier',.08],['能源类型','energy',.032],['首销天数','days',.048],
         ['总小订量级','size',.048],['早期退订质量','earlyCancel',.107],['锁单留存数据','lock',.12],
-        ['总大定近期日环比','recentDailySlope',.435],
+        ['总大定全程日环比','recentDailySlope',.435],
       ],
       daily:[
-        ['产品档位','tier',.04],['首销天数','days',.14],['假期与调休结构','holiday',.08],
-        ['发布星期','weekday',.04],['到天曲线完整性','curve',.10],['总大定近期日环比','recentDailySlope',.47],
+        ['产品档位','tier',.04],['首销天数','days',.19],['假期与调休结构','holiday',.13],
+        ['发布星期','weekday',.04],['总大定全程日环比','recentDailySlope',.47],
       ],
       daily_slope:[
         ['产品档位','tier',.12],['首销天数','days',.16],['假期与调休结构','holiday',.12],
@@ -141,13 +142,14 @@
       calendarByTarget.set(target,calendar);
       return calendar;
     }
+    const slopeEvidence=window.ForecastMath.launchDailySlopeEvidence;
     function launchSlopeEvidence(target,item,task){
       const [,field,referenceField]=slopeTasks[task], {factor,series}=launchScoreCalendar(target);
       if(!series.has(field)){
         const current=actualSignals(target).days.map(row=>row[field]);
         const currentFactor=index=>factor(target.launchDate,index);
         const inputs={current,currentDays:target.days,currentFactor};
-        const available=window.ForecastMath.recentDailySlopeEvidence({...inputs,reference:current,referenceDays:target.days,referenceFactor:currentFactor});
+        const available=slopeEvidence({...inputs,reference:current,referenceDays:target.days,referenceFactor:currentFactor});
         series.set(field,{inputs,available,byItem:new WeakMap()});
       }
       const {inputs,available,byItem}=series.get(field);
@@ -155,7 +157,7 @@
       if(!byItem.has(item)){
         const closedDays=Math.max(0,dayIndexForDate(item.launch_date,launchScoreCutoff()));
         const reference=(item[referenceField]||[]).slice(0,closedDays);
-        byItem.set(item,window.ForecastMath.recentDailySlopeEvidence({...inputs,reference,referenceDays:item.days,referenceFactor:index=>factor(item.launch_date,index)}));
+        byItem.set(item,slopeEvidence({...inputs,reference,referenceDays:item.days,referenceFactor:index=>factor(item.launch_date,index)}));
       }
       return byItem.get(item);
     }
@@ -165,30 +167,72 @@
         for(const spec of specs)spec[2]=weights[spec[1]];
       }
     }
-    const scoreSpecsForStage=(task,stage,target)=>{
-      let specs=scoreSpecs[task]||[];
-      if(slopeTasks[task]&&(stage==='before'||!launchSlopeEvidence(target,null,task))){
-        specs=specs.filter(([,key])=>key!=='recentDailySlope');
+    // The stage mask depends on this vehicle's observations, never on candidate coverage.
+    const byScoreTarget=new WeakMap();
+    const levelKeyFor=task=>({conversion:'cumulativeConversion',direct_share:'cumulativeDirectShare'})[task];
+    const scoreWindow=(task,target)=>{
+      const signals=actualSignals(target);
+      if(!byScoreTarget.has(signals))byScoreTarget.set(signals,new Map());
+      const windows=byScoreTarget.get(signals);
+      if(windows.has(task))return windows.get(task);
+      const {days,d1,d2}=signals;
+      const small=task==='small_progress'||task==='conversion';
+      const direct=task==='direct_progress'||task==='direct_share';
+      const unavailable=new Set();
+      for(const key of ['tier','energy','node','period','weekday']){
+        if(!window.ForecastMath.isKnownAttribute(target[key]))unavailable.add(key);
       }
-      const progress=task==='small_progress'||task==='direct_progress';
-      if(stage==='before'&&progress)return [];
-      if((progress&&!actualSignals(target).d1)||(stage==='before'&&['conversion','direct_share','lock'].includes(task)))
-        return specs.filter(([,key])=>!['earlySmall','smallSlope','dnSmallShape','earlyCancel','earlyDirect','directSlope','dnDirectShape'].includes(key));
-      return specs;
+      if(!(observed(target.small)>0))unavailable.add('size');
+      if(![d1,d2].some(row=>Number.isFinite(ratio(row?.daily_cancel,target.small))))unavailable.add('earlyCancel');
+      if(days.length<3)unavailable.add('dailySlopeMatch');
+      const slope=slopeTasks[task]?launchSlopeEvidence(target,null,task):null;
+      const strength=slope?.strength??(slope?1:0);
+      if(!strength)unavailable.add('recentDailySlope');
+      const levelKey=levelKeyFor(task);
+      let level=NaN;
+      if(small||direct){
+        const field=small?'small_to_big':'direct';
+        const first=observed(d1?.[field]),second=observed(d2?.[field]);
+        if(!Number.isFinite(ratio(first,d1?.gross))&&!(small&&Number.isFinite(ratio(first,target.small))))
+          unavailable.add(small?'earlySmall':'earlyDirect');
+        if(!Number.isFinite(ratio(second,d2?.gross))&&!(first+second>0))
+          unavailable.add(small?'smallSlope':'directSlope');
+        const orders=days.map(row=>observed(row[field]));
+        if(days.length<3||!(orders.reduce((total,v)=>total+v,0)>0))unavailable.add(small?'dnSmallShape':'dnDirectShape');
+        if(levelKey){
+          level=window.ForecastMath.launchCumulativeRate(days.length,orders,small?target.small:days.map(row=>row.gross));
+          if(!Number.isFinite(level))unavailable.add(levelKey);
+        }
+      }
+      const levelStrength=1;
+      const specs=(scoreSpecs[task]||[]).filter(([,key])=>!unavailable.has(key)).map(([label,key,weight])=>{
+        const multiplier=key==='recentDailySlope'?strength:key===levelKey?levelStrength:1;
+        return [label,key,weight*multiplier];
+      });
+      const result={specs,level,strength};
+      windows.set(task,result);
+      return result;
+    };
+    const scoreSpecsForStage=(task,stage,target)=>{
+      if(stage==='before'&&['small_progress','direct_progress'].includes(task))return [];
+      if(task==='hourly')return scoreSpecs.hourly;
+      return scoreWindow(task,target).specs;
     };
     const scoreRuleText={
       ...Object.fromEntries(vehicleRules.map(rule=>[rule.key,rule.rule])),
       tier:'产品档位完全一致100%；同为SUV、MPV或轿车95%；档位关键词相近68%；其他40%。',
-      energy:'历史车型能源字段包含当前能源类型100%；否则55%。',
+      energy:'按能源类型集合比较。得分为55%加上45%乘以交并比，能源顺序不影响评分。',
       node:'发布类型完全一致100%；其他类型62%。',
       weekday:'发布星期一致100%；不一致45%。',
-      release_hour:'发布时间越接近越相似：1−小时差/12；优先采用表格时段，留白才用D1首个正数订单小时。',hour_slope:'在共同已观测窗口内，逐小时新增量各自归一后比较，不使用D1绝对量。',hour_progress:'在共同已观测窗口内，比较各小时累计量占该窗口总量的比例，不使用预测全天量作分母。',period:'发布时段一致100%；不一致或未维护50%。',
+      release_hour:'发布时间越接近越相似：1−小时差/12；优先采用表格时段，留白才用D1首个正数订单小时。',hour_slope:'在共同已观测窗口内，逐小时新增量各自归一后比较，不使用D1绝对量。',hour_progress:'在共同已观测窗口内，比较各小时累计量占该窗口总量的比例，不使用预测全天量作分母。',period:'发布时段一致100%；不一致50%，未维护时跳过。',
       days:'1−|两车首销天数差|÷max(当前首销天数,35)，最低为0%。',
       size:'min(两车总小订)÷max(两车总小订)；当前小订未结束时采用有效小订预测终值并标注；尚无预测终值时跳过规模项，继续按其他有效证据推荐。',
       holiday:'假期天数相似度×50%＋前14日日期类型一致率×35%＋调休工作日相似度×15%。',
       earlySmall:'比较D1小转大/总小订、D1小转大/D1大定，最小阈值分别为2、5个百分点，两个相似度取平均。',
       smallSlope:'比较D2小转大/D2大定、D2/D1小转大、D1小转大占前两日，最小阈值分别为5、10、10个百分点，跨日项先剔除日历影响，三个相似度取平均。',
-      recentDailySlope:'双方真实日量先除以各自首销日历系数，再比较最近3个日环比。跳过D2/D1，至少需要2组；收官两天按距结束天数对齐，取环比倍率相似度中位数。',
+      cumulativeConversion:'D3 起比较同一日序内累计小转大量占总小订量的比例，最小阈值为2个百分点。小订未结束时仅用当时可用的总小订预测。',
+      cumulativeDirectShare:'D3 起比较同一日序内累计直接大定量占累计总大定量的比例，最小阈值为3个百分点。',
+      recentDailySlope:'各自剔除日历影响，从 D3/D2 起比较完整日环比，末两日按距结束天数对齐。最近三组权重加倍。有效组数从一组增至三组时，权重由三分之一增至全额。',
       dailySlopeMatch:'至少2个有效日环比（通常需3个完整真实日）；双方逐日大定先剔除日历影响，再比较当天÷前一天−1。按10个百分点最小阈值计算相似度并取平均，预测日、缺失日及前一天为0的比值不计。',
       dnSmallShape:'至少3个完整真实日；双方日量先剔除日历影响，累计小转大各自归一到当前Dn=100%，按5个百分点最小阈值逐日比较（末日固定100%不计），再取平均。',
       earlyDirect:'比较D1直接大定/D1大定，按3个百分点最小阈值计算相似度。',
@@ -196,11 +240,18 @@
       dnDirectShape:'至少3个完整真实日；双方日量先剔除日历影响，累计直接大定各自归一到当前Dn=100%，按5个百分点最小阈值逐日比较（末日固定100%不计），再取平均。',
       earlyCancel:'双方均按首销D1、D2当日退订及两日合计÷总小订比较，不含首销前退订；缺失值不参与。最小阈值分别为2、2、3个百分点，有效相似度取平均。',
       curve:'历史曲线存在且可用100%；缺失35%。',
-      final:'历史最终指标在0–100%内且口径校验通过100%；否则不参与评分。',
       lock:'留存大定率和大定到锁单率每可用一项计50%，两项均可用100%。',
     };
     const scoreRuleFor=(key,task)=>key==='curve'&&task==='daily_slope'?'至少有一个有效相邻日比值100%；否则35%。':key==='curve'&&task==='hourly'?'D1分时累计曲线存在且可用100%；缺失35%。':key==='curve'&&task==='daily'?'到天大定曲线存在且可用100%；缺失35%。':scoreRuleText[key]||'采用当前任务配置的标准化相似度规则。';
-    const scoreMissingRule=key=>({curve:'缺失仍按35%计分',lock:'按可用项数计0%/50%/100%'}[key]||'任一侧缺失时不计分');
+    const dynamicEvidence={
+      small_progress:['earlySmall','smallSlope','dnSmallShape','recentDailySlope'],
+      direct_progress:['earlyDirect','directSlope','dnDirectShape','recentDailySlope'],
+      conversion:['earlySmall','smallSlope','dnSmallShape','recentDailySlope','cumulativeConversion'],
+      direct_share:['earlyDirect','directSlope','dnDirectShape','recentDailySlope','cumulativeDirectShare'],
+    };
+    const scoreMissingRule=(key,task)=>dynamicEvidence[task]?.includes(key)
+      ? '当前未形成时跳过。历史缺项按中性分保留权重，不计有效证据。'
+      : ({curve:'缺失仍按35%计分',lock:'按可用项数计0%/50%/100%'}[key]||'任一侧缺失时不计分');
     const scoreParts=(item,task,target,specs=scoreSpecs[task]||[])=>{
       if(!specs.length||!item||sameModel(item.model,target.name))return [];
       if(task==='hourly'){
@@ -217,7 +268,7 @@
         });
       }
       const signals=actualSignals(target),known=window.ForecastMath.isKnownAttribute,words=['旗舰','豪华','大型','中大型','中型','MPV','SUV','轿车'].filter(word=>String(target.tier||'').includes(word)),itemTier=String(item.tier||''),exactBody=['MPV','SUV','轿车'].some(word=>String(target.tier||'').includes(word)&&itemTier.includes(word));
-      const values={tier:known(target.tier)&&known(itemTier)?(target.tier.replace(/\s/g,'')===itemTier.replace(/\s/g,'')?1:exactBody?.95:words.some(word=>itemTier.includes(word))?.68:.4):NaN,energy:known(target.energy)&&known(item.energy)?(String(item.energy||'').includes(target.energy)?1:.55):NaN,node:known(target.node)&&known(item.node)?(target.node===item.node?1:.62):NaN,days:Number(target.days)>0&&Number(item.days)>0?Math.max(0,1-Math.abs(Number(item.days)-target.days)/Math.max(target.days,35)):NaN,weekday:known(target.weekday)&&known(item.launch_weekday)?(target.weekday===item.launch_weekday?1:.45):NaN,period:known(target.period)&&known(item.launch_period)?(target.period===item.launch_period?1:.5):NaN,size:target.small>0&&Number(item.small)>0?Math.min(target.small,Number(item.small))/Math.max(target.small,Number(item.small)):NaN,holiday:NaN};
+      const values={tier:known(target.tier)&&known(itemTier)?(target.tier.replace(/\s/g,'')===itemTier.replace(/\s/g,'')?1:exactBody?.95:words.some(word=>itemTier.includes(word))?.68:.4):NaN,energy:window.ForecastMath.energySimilarity(target.energy,item.energy),node:known(target.node)&&known(item.node)?(target.node===item.node?1:.62):NaN,days:Number(target.days)>0&&Number(item.days)>0?Math.max(0,1-Math.abs(Number(item.days)-target.days)/Math.max(target.days,35)):NaN,weekday:known(target.weekday)&&known(item.launch_weekday)?(target.weekday===item.launch_weekday?1:.45):NaN,period:known(target.period)&&known(item.launch_period)?(target.period===item.launch_period?1:.5):NaN,size:target.small>0&&Number(item.small)>0?Math.min(target.small,Number(item.small))/Math.max(target.small,Number(item.small)):NaN,holiday:NaN};
       const targetCalendar=calendarProfile(target.launchDate,target.days),itemCalendar=calendarProfile(item.launch_date,item.days);values.holiday=calendarSimilarity(targetCalendar,itemCalendar);
       const d1=signals.d1,d2=signals.d2,targetD1SmallRate=ratio(d1?.small_to_big,target.small),itemD1SmallRate=ratio(item.d1_small,item.small),targetD1SmallShare=ratio(d1?.small_to_big,d1?.gross),targetD2SmallShare=ratio(d2?.small_to_big,d2?.gross),targetD1DirectShare=ratio(d1?.direct,d1?.gross),targetD2DirectShare=ratio(d2?.direct,d2?.gross);
       const {factor}=launchScoreCalendar(target);
@@ -250,21 +301,22 @@
       if(specs.some(([,key])=>key==='dnDirectShape'))values.dnDirectShape=adjustedShape('direct','daily_direct');
       const recent=specs.some(([,key])=>key==='recentDailySlope')?launchSlopeEvidence(target,item,task):null;
       values.recentDailySlope=recent?.value??NaN;
-      const curveField={hourly:'hourly_curve',small_progress:'small_progress',direct_progress:'direct_progress',daily:'daily_orders',daily_slope:'daily_orders'}[task],curve=task==='daily'?!dailyUnavailable(item,target.days):task==='daily_slope'?window.ForecastMath.dailySlope(observedDailyPrefix(item.daily_orders||[])).some(Number.isFinite):curveField?(item[curveField]||[]).some(Number):false,lockData=['net_rate','lock_rate'].filter(field=>Number.isFinite(window.ForecastMath.referenceParameter([{item,weight:1}],field).value)).length/2;
+      const curve=task==='daily_slope'&&window.ForecastMath.dailySlope(observedDailyPrefix(item.daily_orders||[])).some(Number.isFinite);
+      const lockData=['net_rate','lock_rate'].filter(field=>Number.isFinite(window.ForecastMath.referenceParameter([{item,weight:1}],field).value)).length/2;
       if(task==='daily_slope'){
         const current=window.ForecastMath.dailySlope(adjustedSeries(signals.days.map(row=>row.gross),target.launchDate));
         const reference=window.ForecastMath.dailySlope(adjustedSeries(observedDailyPrefix(item.daily_orders||[]).slice(0,referenceClosedDays),item.launch_date));
         const scores=current.map((value,i)=>closeness(value,reference[i],.1)).filter(Number.isFinite);
         values.dailySlopeMatch=scores.length>=2?scores.reduce((a,b)=>a+b,0)/scores.length:NaN;
       }
-      const issues=String(item.quality_issues||''),finalField=task==='conversion'?'conversion':'direct_share',finalValue=window.ForecastMath.referenceParameter([{item,weight:1}],finalField).value;
-      values.curve=curve?1:.35;values.final=Number.isFinite(finalValue)&&finalValue>=0&&finalValue<=1&&!issues.includes(task==='conversion'?'小订转化率':'直接大定占比')?1:NaN;values.lock=lockData;
-      const curveDetail=task==='small_progress'?`累计小转大曲线${curve?'可用':'缺失'}；${adaptationText([item],'small_progress',target.days)}`:task==='direct_progress'?`累计直接大定曲线${curve?'可用':'缺失'}；${adaptationText([item],'direct_progress',target.days)}`:task==='hourly'?`D1分时曲线${curve?'完整':'缺失'}；不比较绝对数量`:task==='daily'?(dailyUnavailable(item,target.days)?'不能参与分配：'+dailyUnavailable(item,target.days):'完整首销到天曲线'):curve?'完整':'缺失';
+      values.curve=curve?1:.35;
+      values.lock=lockData;
+      const curveDetail=curve?'完整':'缺失';
       const calendarText=profile=>`${profile.holidays||0}天假期 / ${profile.weekends||0}天周末 / ${profile.adjusted_workdays||0}天调休工作日${profile.holiday_names?.length?`（${profile.holiday_names.join('、')}）`:''}`;
       const pairEvidence=(label,left,right)=>Number.isFinite(left)&&Number.isFinite(right)?`${label} ${(left*100).toFixed(1)}% ↔ ${(right*100).toFixed(1)}%`:'';
       const evidenceList=(...items)=>items.filter(Boolean).join('；');
       const percentValue=(label,value)=>Number.isFinite(value)?`${label} ${(value*100).toFixed(1)}%`:'';
-      const shapeDay=signals.days.length,evidence={recentDailySlope:recent?.evidence,dailySlopeMatch:Number.isFinite(values.dailySlopeMatch)?`仅比较D1～D${shapeDay}已结束真实日，剔除日历影响后相似度${(values.dailySlopeMatch*100).toFixed(1)}%`:'至少需要2个有效真实日环比；预测值不参与',tier:`${target.tier||'未维护'} ↔ ${item.tier||'未维护'}`,energy:`${target.energy||'未维护'} ↔ ${item.energy||'未维护'}`,node:`${target.node||'未维护'} ↔ ${item.node||'未维护'}`,days:`${target.days}天 ↔ ${item.days||0}天`,weekday:`${target.weekday} ↔ ${item.launch_weekday||'未维护'}`,period:`${target.period} ↔ ${item.launch_period||'未维护'}`,size:`${fmt(target.small)} ↔ ${fmt(item.small)}`,holiday:`${calendarText(targetCalendar)} ↔ ${calendarText(itemCalendar)}（系统识别）`,earlySmall:d1&&item.d1_valid!==false?evidenceList(pairEvidence('D1小转大/总小订',targetD1SmallRate,itemD1SmallRate),pairEvidence('D1小转大/D1大定',targetD1SmallShare,observed(item.d1_small_share))):'D1未结束或参考D1口径异常，暂不评分',smallSlope:Number.isFinite(values.smallSlope)?evidenceList(pairEvidence('D2小转大/D2大定',targetD2SmallShare,observed(item.d2_small_share)),pairEvidence('D2/D1小转大',targetSmallD2D1,refSmallD2D1),pairEvidence('D1小转大占前两日',targetSmallD1D12,refSmallD1D12)):'D2未结束或参考D1/D2口径异常，暂不评分',earlyDirect:d1&&item.d1_valid!==false?pairEvidence('D1直接大/D1大定',targetD1DirectShare,observed(item.d1_direct_share)):'D1未结束或参考D1口径异常，暂不评分',directSlope:Number.isFinite(values.directSlope)?evidenceList(pairEvidence('D2直接大/D2大定',targetD2DirectShare,observed(item.d2_direct_share)),pairEvidence('D2/D1直接大',targetDirectD2D1,refDirectD2D1),pairEvidence('D1直接大占前两日',targetDirectD1D12,refDirectD1D12)):'D2未结束或参考D1/D2口径异常，暂不评分',dnSmallShape:Number.isFinite(values.dnSmallShape)?`当前与历史D1～D${shapeDay}累计小转大各自归一到D${shapeDay}=100%后比较，形状相似度${(values.dnSmallShape*100).toFixed(1)}%`:`至少需要3个完整真实日`,dnDirectShape:Number.isFinite(values.dnDirectShape)?`当前与历史D1～D${shapeDay}累计直接大定各自归一到D${shapeDay}=100%后比较，形状相似度${(values.dnDirectShape*100).toFixed(1)}%`:`至少需要3个完整真实日`,earlyCancel:Number.isFinite(values.earlyCancel)?evidenceList(pairEvidence('D1退订率',targetD1CancelRate,observed(item.d1_cancel_rate)),pairEvidence('D2单日退订率',targetD2CancelRate,observed(item.d2_cancel_rate)),pairEvidence('D1+D2累计退订率',targetD12CancelRate,observed(item.d12_cancel_rate))):'当前无可用早期退订数据，暂不评分',curve:curveDetail,final:values.final===1?`${(finalValue*100).toFixed(1)}%`:`该最终指标缺失或口径异常，不参与评分`,lock:`${Math.round(lockData*2)}/2项可用（留存大定率、大定到锁单率）`};
+      const shapeDay=signals.days.length,evidence={recentDailySlope:recent?.evidence,dailySlopeMatch:Number.isFinite(values.dailySlopeMatch)?`仅比较D1～D${shapeDay}已结束真实日，剔除日历影响后相似度${(values.dailySlopeMatch*100).toFixed(1)}%`:'至少需要2个有效真实日环比；预测值不参与',tier:`${target.tier||'未维护'} ↔ ${item.tier||'未维护'}`,energy:`${target.energy||'未维护'} ↔ ${item.energy||'未维护'}`,node:`${target.node||'未维护'} ↔ ${item.node||'未维护'}`,days:`${target.days}天 ↔ ${item.days||0}天`,weekday:`${target.weekday} ↔ ${item.launch_weekday||'未维护'}`,period:`${target.period} ↔ ${item.launch_period||'未维护'}`,size:`${fmt(target.small)} ↔ ${fmt(item.small)}`,holiday:`${calendarText(targetCalendar)} ↔ ${calendarText(itemCalendar)}（系统识别）`,earlySmall:d1&&item.d1_valid!==false?evidenceList(pairEvidence('D1小转大/总小订',targetD1SmallRate,itemD1SmallRate),pairEvidence('D1小转大/D1大定',targetD1SmallShare,observed(item.d1_small_share))):'D1未结束或参考D1口径异常，暂不评分',smallSlope:Number.isFinite(values.smallSlope)?evidenceList(pairEvidence('D2小转大/D2大定',targetD2SmallShare,observed(item.d2_small_share)),pairEvidence('D2/D1小转大',targetSmallD2D1,refSmallD2D1),pairEvidence('D1小转大占前两日',targetSmallD1D12,refSmallD1D12)):'D2未结束或参考D1/D2口径异常，暂不评分',earlyDirect:d1&&item.d1_valid!==false?pairEvidence('D1直接大/D1大定',targetD1DirectShare,observed(item.d1_direct_share)):'D1未结束或参考D1口径异常，暂不评分',directSlope:Number.isFinite(values.directSlope)?evidenceList(pairEvidence('D2直接大/D2大定',targetD2DirectShare,observed(item.d2_direct_share)),pairEvidence('D2/D1直接大',targetDirectD2D1,refDirectD2D1),pairEvidence('D1直接大占前两日',targetDirectD1D12,refDirectD1D12)):'D2未结束或参考D1/D2口径异常，暂不评分',dnSmallShape:Number.isFinite(values.dnSmallShape)?`当前与历史D1～D${shapeDay}累计小转大各自归一到D${shapeDay}=100%后比较，形状相似度${(values.dnSmallShape*100).toFixed(1)}%`:`至少需要3个完整真实日`,dnDirectShape:Number.isFinite(values.dnDirectShape)?`当前与历史D1～D${shapeDay}累计直接大定各自归一到D${shapeDay}=100%后比较，形状相似度${(values.dnDirectShape*100).toFixed(1)}%`:`至少需要3个完整真实日`,earlyCancel:Number.isFinite(values.earlyCancel)?evidenceList(pairEvidence('D1退订率',targetD1CancelRate,observed(item.d1_cancel_rate)),pairEvidence('D2单日退订率',targetD2CancelRate,observed(item.d2_cancel_rate)),pairEvidence('D1+D2累计退订率',targetD12CancelRate,observed(item.d12_cancel_rate))):'当前无可用早期退订数据，暂不评分',curve:curveDetail,lock:`${Math.round(lockData*2)}/2项可用（留存大定率、大定到锁单率）`};
       const comparison={
         recentDailySlope:recent,
         dailySlopeMatch:{current:`D1～D${shapeDay}已结束真实日环比`,reference:'历史对应日环比（剔除日历影响）'},
@@ -275,26 +327,62 @@
         directSlope:{current:evidenceList(percentValue('D2直接大/D2大定',targetD2DirectShare),percentValue('D2/D1直接大',targetDirectD2D1),percentValue('D1占前两日',targetDirectD1D12)),reference:evidenceList(percentValue('D2直接大/D2大定',observed(item.d2_direct_share)),percentValue('D2/D1直接大',refDirectD2D1),percentValue('D1占前两日',refDirectD1D12))},
         dnSmallShape:{current:`D1～D${shapeDay}真实累计曲线`,reference:`D1～D${shapeDay}历史累计曲线`},dnDirectShape:{current:`D1～D${shapeDay}真实累计曲线`,reference:`D1～D${shapeDay}历史累计曲线`},
         earlyCancel:{current:evidenceList(percentValue('D1退订率',targetD1CancelRate),percentValue('D2退订率',targetD2CancelRate),percentValue('D1+D2退订率',targetD12CancelRate)),reference:evidenceList(percentValue('D1退订率',observed(item.d1_cancel_rate)),percentValue('D2退订率',observed(item.d2_cancel_rate)),percentValue('D1+D2退订率',observed(item.d12_cancel_rate)))},
-        curve:{current:task==='hourly'?'当前D1分时进度':task==='daily'?`目标${target.days}天到天曲线`:`目标${target.days}天累计曲线`,reference:curveDetail},final:{current:'当前预测环节',reference:`历史最终值 ${(finalValue*100).toFixed(1)}%`},lock:{current:'留存大定率、大定到锁单率',reference:`${Math.round(lockData*2)}/2项可用`},
+        curve:{current:'历史日环比',reference:curveDetail},lock:{current:'留存大定率、大定到锁单率',reference:`${Math.round(lockData*2)}/2项可用`},
       };
+      const levelKey=levelKeyFor(task);
+      if(levelKey&&specs.some(([,key])=>key===levelKey)){
+        const conversion=task==='conversion',current=scoreWindow(task,target).level;
+        const reference=referenceClosedDays>=shapeDay&&item.d1_valid!==false&&item.d2_valid!==false&&item.d12_valid!==false
+          ? window.ForecastMath.launchCumulativeRate(shapeDay,conversion?item.daily_small:item.daily_direct,conversion?item.small:item.daily_orders||[])
+          : NaN;
+        const windowLabel='D1～D'+shapeDay;
+        values[levelKey]=closeness(current,reference,conversion ? .02 : .03);
+        comparison[levelKey]={
+          current:percentValue(windowLabel,current)+(conversion&&target.smallEstimated?'（总小订为预测值）':''),
+          reference:percentValue(windowLabel,reference)
+        };
+        evidence[levelKey]=pairEvidence(windowLabel,current,reference);
+      }
       for(const part of window.ForecastMath.vehicleMatch(target,item).parts){
         values[part.key]=part.value;
         comparison[part.key]=part;
         evidence[part.key]=part.evidence;
       }
-      return specs.map(([label,key,weight])=>({label:key==='size'&&target.smallEstimated?label+'（小订预测）':label,key,weight,value:Number(values[key]),evidence:evidence[key],current:comparison[key]?.current||'数据不足',reference:comparison[key]?.reference||'数据不足'})).filter(part=>Number.isFinite(part.value));
+      return specs.map(([label,key,weight])=>{
+        if(key==='recentDailySlope'&&recent?.strength){
+          const strength=scoreWindow(task,target).strength;
+          if(strength>recent.strength)weight*=recent.strength/strength;
+        }
+        return {label:key==='size'&&target.smallEstimated?label+'（小订预测）':label,key,weight,
+          value:Number(values[key]),evidence:evidence[key],current:comparison[key]?.current||'数据不足',
+          reference:comparison[key]?.reference||'数据不足'};
+      }).filter(part=>Number.isFinite(part.value));
     };
     const scoreSummary=(item,task,target)=>{
       const stage=['conversion','direct_share','lock'].includes(task)&&!actualSignals(target).d1
         ? 'before' : absoluteStage(target).key;
       const specs=scoreSpecsForStage(task,stage,target);
       const rawParts=scoreParts(item,task,target,specs);
-      const {parts,score,effectiveWeight}=window.ForecastMath.scoredEvidence(rawParts);
-      // A missing vehicle price must not disqualify a previously usable reference.
+      // Reserve neutral points only for observations the current vehicle already
+      // has. The reserve never counts as observed evidence or satisfies a gate.
+      const keys=dynamicEvidence[task];
+      const signals=keys?specs.filter(([,key,w])=>w>0&&keys.includes(key)):[];
+      let missing=0;
+      for(const [,key,weight] of signals){
+        const present=rawParts.find(p=>p.key===key)?.weight||0;
+        missing+=Math.max(0,weight-present);
+      }
+      const scored=window.ForecastMath.scoredEvidence(missing>0
+        ? [...rawParts,{key:'missingSignal',weight:missing,value:.5}] : rawParts);
+      const parts=scored.parts.filter(p=>p.key!=='missingSignal').sort((a,b)=>b.contribution-a.contribution);
+      const neutralPoints=scored.parts.find(p=>p.key==='missingSignal')?.contribution||0;
+      const eligible=!signals.length||parts.some(p=>keys.includes(p.key));
+      const effectiveWeight=parts.reduce((sum,p)=>sum+p.weight,0);
       const hasPrice=rawParts.some(part=>part.key==='price');
       const configuredWeight=specs.reduce((sum,[,key,weight])=>sum+(key==='price'&&!hasPrice?0:weight),0);
-      parts.sort((a,b)=>b.contribution-a.contribution);
-      return {score:effectiveWeight?score:-1,parts,effectiveWeight,configuredWeight,coverage:configuredWeight?effectiveWeight/configuredWeight:0,text:parts.slice(0,3).map(part=>`${part.label}：${part.evidence}（贡献${part.contribution.toFixed(1)}分）`).join('；')};
+      const coverage=configuredWeight?Math.min(1,effectiveWeight/configuredWeight):0;
+      return {score:effectiveWeight?scored.score:-1,parts,effectiveWeight,configuredWeight,coverage,eligible,neutralPoints,
+        text:parts.slice(0,3).map(part=>`${part.label}：${part.evidence}（贡献${part.contribution.toFixed(1)}分）`).join('；')};
     };
     const updateWeightSummary=card=>{const values=[...card.querySelectorAll('[data-forecast-ref-weight]')].map(input=>Math.max(Number(input.value||0),0)),total=values.reduce((a,b)=>a+b,0),node=card.querySelector('[data-forecast-weight-total]');if(node){node.textContent=Math.abs(total-100)<.01?'合计100%':`合计${total.toFixed(0)}% · 自动归一`;node.classList.toggle('warn',Math.abs(total-100)>=.01)}};
     const updatePickerCount=card=>{const node=card.querySelector('[data-forecast-picker-count]');if(node)node.textContent=`${card.querySelectorAll('[data-forecast-chart-ref]:checked').length}项`};
@@ -313,14 +401,14 @@
     };
     const scoreEligibility=(task,target,item,summary)=>{
       const unavailable=task==='daily' && dailyUnavailable(item,target.days);
-      const eligible=!unavailable && summary.coverage>=(task==='hourly'?.2:minimumScoreCoverage)
+      const eligible=!unavailable && summary.eligible!==false && summary.coverage>=(task==='hourly'?.2:minimumScoreCoverage)
         && (!['small_progress','direct_progress'].includes(task)||rebasedForecastCompletionCurve(item,task,target.days).some(Number.isFinite))
         && (!['conversion','direct_share','lock'].includes(task)||window.ForecastMath.referenceParameter([{item,weight:1}],task==='lock'?'lock_rate':task).used.length>0);
       return {eligible,unavailable};
     };
     const rankedForTask=(task,target,limit=historyList.length)=>scoredForTask(task,target).filter(({item,summary})=>scoreEligibility(task,target,item,summary).eligible).slice(0,limit);
     const renderScoreDashboard=target=>{
-      // Ranking for recommendations is unchanged; build the large explanation only on demand.
+      // Build the scoring table only for the active view.
       if(state.forecastStage!=='launch'||state.forecastView!=='score')return;
       const node=root.querySelector('[data-forecast-score-dashboard]');if(!node)return;
       const taskList=data.tasks||[];
@@ -334,17 +422,19 @@
         const selectedRefs=[...(card?.querySelectorAll('[data-forecast-ref]')||[])].map(select=>select.value);
         const specs=scoreSpecsForStage(taskKey,['conversion','direct_share','lock'].includes(taskKey)&&!d1?'before':stageInfo.key,target);
         for(const [label,key,weight] of specs){
-          const rule=scoreRuleFor(key,taskKey),id=JSON.stringify([key,label,rule]);
-          if(!rules.has(id))rules.set(id,{label,rule,missing:scoreMissingRule(key),weights:[]});
+          const rule=scoreRuleFor(key,taskKey),id=JSON.stringify([key,label,rule,scoreMissingRule(key,taskKey)]);
+          if(!rules.has(id))rules.set(id,{label,rule,missing:scoreMissingRule(key,taskKey),weights:[]});
           rules.get(id).weights.push(`${task.label} ${Math.round(weight*10000)/100}%`);
         }
-        const candidates=scored.slice(0,scoreCandidateLimit).map(({item,summary})=>{
-          const {eligible,unavailable}=scoreEligibility(taskKey,target,item,summary);
+        // Keep the same order as automatic selection, including hourly priority.
+        const ordered=scored.map(row=>({...row,...scoreEligibility(taskKey,target,row.item,row.summary)}))
+          .sort((a,b)=>Number(b.eligible)-Number(a.eligible));
+        const candidates=ordered.slice(0,scoreCandidateLimit).map(({item,summary,eligible,unavailable})=>{
           const role=item.model===selectedRefs[0]?'主参考':item.model===selectedRefs[1]?'辅助参考':'';
           const quality=item.quality_status&&item.quality_status!=='通过'?[item.quality_status,item.quality_issues].filter(Boolean).join(' · '):'';
           return {name:item.model,role,eligible,score:summary.score,
             effectiveWeight:summary.effectiveWeight,configuredWeight:summary.configuredWeight,
-            quality:[unavailable && '不参与分配 · '+unavailable,quality].filter(Boolean).join('；'),
+            quality:[summary.neutralPoints>0&&`缺项中性分 ${summary.neutralPoints.toFixed(1)}`,unavailable && '不参与分配 · '+unavailable,quality].filter(Boolean).join('；'),
             parts:new Map(summary.parts.map(part=>[part.key,part]))};
         });
         const metrics=specs.map(([label,key,weight])=>({label,key,weight:`${Math.round(weight*10000)/100}%`}));
@@ -353,7 +443,7 @@
         sections.push(`<section class="forecast-score-detail" data-launch-score-task="${esc(taskKey)}" tabindex="-1"><div class="forecast-score-section-head"><div><h4>${esc(task.label)}</h4>${weightButton('launch.'+taskKey)}${purpose}</div><span>TOP ${scoreCandidateLimit}</span></div>${ranking}</section>`);
       }
       const ruleRows=[...rules.values()].map(({label,weights,rule,missing})=>`<tr><td><b>${esc(label)}</b></td><td>${weights.map(esc).join(' · ')}</td><td>${esc(rule)}</td><td>${esc(missing)}</td></tr>`).join('');
-      node.innerHTML=`<div class="forecast-score-page">${sections.join('')}<section class="forecast-score-methodology"><div class="forecast-score-formula"><h3>评分规则与缺失处理</h3><span>各项贡献分之和</span><strong>= 有效总分</strong></div><p data-score-explanation>当前阶段 · <b>${esc(stage)}</b>。车系、价格按配置权重封顶，其余有效项按比例分配剩余权重。自动推荐要求有效权重覆盖率达到 45%，D1 分时按发布时间和已有小时曲线初选。结构、斜率和累计曲线只比较真实已发生部分；总小订量级可引用上一阶段小订预测，并明确标注。</p><div class="forecast-score-rule-box"><p class="forecast-score-similarity-formula">数值型相似度统一为：1 − |当前值 − 历史值| ÷ max（|当前值|，|历史值|，该指标最小阈值），结果限制在0–100%。</p><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>适用任务及配置权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div><p>候选车型有效总分 = Σ（单项相似度 × 配置权重）÷ Σ有效指标权重。某项不参与时，其权重从分母移除，不按0分处理；明确规定缺失分的曲线可用性指标除外。</p></div></section></div>`;
+      node.innerHTML=`<div class="forecast-score-page">${sections.join('')}<section class="forecast-score-methodology"><div class="forecast-score-formula"><h3>评分规则与缺失处理</h3><span>有效项贡献分＋缺项中性分</span><strong>= 有效总分</strong></div><p data-score-explanation>当前阶段 · <b>${esc(stage)}</b>。车系、价格按配置权重封顶。自动推荐要求当期有效权重覆盖率达到45%，分时为20%。有可比进度或比例实绩时，至少匹配一项相应实绩。分时优先匹配开售小时。</p><div class="forecast-score-rule-box"><p class="forecast-score-similarity-formula">比例相似度为 1 − |当前值 − 历史值| ÷ max（|当前值|，|历史值|，该指标最小阈值），结果限制在0–100%。</p><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>适用任务及配置权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div></div></section></div>`;
     };
     root._renderLaunchScoreDashboard=()=>renderScoreDashboard(targetState());
     const refreshCardExplanation=(card,target)=>{
@@ -773,7 +863,7 @@
       if(history?.daily_actual!==false)(history?.dates||[]).forEach((date,i)=>{if(!rows.some(row=>row.date===date))rows.push({date,value:history.daily_orders?.[i]});});
       return rows;
     }});
-    const lifecycleContext={generatedAt:DATA.meta?.generated_at,sameModel,findTarget,findActual,findStageActual,targetState,todayIso,calendarType,planBridge:(stage,args)=>planBridge(root,calendarType,stage,args),factors:stage=>bridgeSettings(root,stage,0).factors,onForecast:()=>scheduleForecastUpdate()};bindSmallOrderForecast(root,data,lifecycleContext);bindSteadyForecast(root,data,{...lifecycleContext,targetState:extendedTargetState});
+    const lifecycleContext={generatedAt:DATA.meta?.generated_at,sameModel,findTarget,findActual,findStageActual,targetState,todayIso,calendarType,calendarProfile,calendarSimilarity,planBridge:(stage,args)=>planBridge(root,calendarType,stage,args),factors:stage=>bridgeSettings(root,stage,0).factors,onForecast:()=>scheduleForecastUpdate()};bindSmallOrderForecast(root,data,lifecycleContext);bindSteadyForecast(root,data,{...lifecycleContext,targetState:extendedTargetState});
     root.querySelectorAll('[data-bridge-control]').forEach(input=>{let timer;const apply=()=>{
       root.dataset.forecastDirty='true';
       if(['workday','weekend','holiday'].includes(input.dataset.bridgeControl)){

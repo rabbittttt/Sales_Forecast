@@ -2,21 +2,23 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path');
 const read = name => fs.readFileSync(path.resolve(__dirname, name), 'utf8');
-const math = read('../../generate_html/templates/forecast-math.js')
-  .replace('    recentDailySlopeEvidence,', '    dailySlopePairs, recentDailySlopeEvidence,');
-const ForecastMath = new Function('globalThis', math + '\nreturn globalThis.ForecastMath;')({});
+const ForecastMath = require('../../generate_html/templates/forecast-math.js');
 const launch = read('../../generate_html/templates/launch-workspace.js');
-const research = read('../launch_scoring.js');
+const python = require('../../generate_html/tests/shared_python.cjs')(process.env.PYTHON);
+const trial = require('node:child_process').execFileSync(python, ['-c',
+  'import lab_engine, sys; sys.stdout.buffer.write(lab_engine.bundle().encode("utf-8"))'],
+  {cwd:path.resolve(__dirname,'..'),encoding:'utf8',maxBuffer:4*1024*1024});
 
 // Exercise the actual Dn cutoff, stage specs, raw evidence and official summary.
-const bind = new Function('window', 'DATA', 'actual', 'config', 'specialDay',
+const compile = source => new Function('window', 'DATA', 'actual', 'config', 'specialDay',
   'const root={}, findActual=()=>actual, sameModel=(a,b)=>a===b, fmt=String,' +
   'calendarProfile=()=>({}), calendarSimilarity=()=>1, adaptationText=()=>"", dailyUnavailable=()=>false,' +
   'observedDailyPrefix=rows=>rows,bridgeSettings=()=>({factors:{regular:1,special:2}}),' +
   'calendarType=(date,index)=>({date,type:specialDay(date,index)?"special":"regular"}),' +
   'dayIndexForDate=(start,date)=>Math.round((Date.parse(date)-Date.parse(start))/86400000);' +
-  launch.slice(launch.indexOf('    const configuredAsOfDate='), launch.indexOf('    const updateWeightSummary=')) +
-  research + '\nreturn {scoreSummary,scoreSpecs,scoreSpecsForStage,scoreParts,actualSignals,absoluteStage,researchLaunchScore};');
+  source.slice(source.indexOf('    const configuredAsOfDate='), source.indexOf('    const updateWeightSummary=')) +
+  '\nreturn {scoreSummary,scoreSpecs};');
+const official=compile(launch), research=compile(trial);
 const date = n => new Date(Date.UTC(2026, 0, n)).toISOString().slice(0, 10);
 const targetBase = {name:'智界 RX 2027款', tier:'中大型SUV', energy:'增程', node:'全新发布', period:'下午',
   launchDate:date(1), days:14, small:1000, price_yuan:300000};
@@ -31,30 +33,42 @@ function run(scoring, task, n, {reference={}, target={}, rows={}, specialDay=()=
   const current = {...targetBase, ...target}, item = {...history, ...reference};
   const actual = {days:repeat(null).map((_,i)=>({date:date(i+1), small_to_big:60, direct:40, gross:100,
     daily_cancel:0, ...rows[i+1]}))};
+  const bind = scoring === 'official' ? official : research;
   const app = bind({ForecastMath}, {config:{forecast_as_of_date:date(n+1)}}, actual, {scoring}, specialDay);
   for (const spec of app.scoreSpecs[task]) if (spec[1] in weights) spec[2] = weights[spec[1]];
-  if (scoring === 'official') {
-    const {text, ...result} = app.scoreSummary(item, task, current);
-    return {...result, eligible:true};
-  }
-  const before = ['conversion','direct_share','lock'].includes(task) && !app.actualSignals(current).d1;
-  const specs = app.scoreSpecsForStage(task, before ? 'before' : app.absoluteStage(current).key, current);
-  const rawParts = app.scoreParts(item, task, current, specs);
-  specs.forEach(Object.freeze);
-  rawParts.forEach(Object.freeze);
-  return app.researchLaunchScore({item, task, target:current, specs, rawParts});
+  const {text, ...result} = app.scoreSummary(item, task, current);
+  return result;
 }
 const find = (result,key) => result.parts.find(p => p.key === key);
 const close = (a,b) => assert.ok(Math.abs(a-b)<1e-10, a+' != '+b);
 
-test('A matches production and B changes only the two parameters from D3', () => {
+test('A matches production and trial curves leave pre-D3 scores intact', () => {
   for (const task of ['conversion','direct_share','small_progress','direct_progress','lock','scale','daily','daily_slope']) {
     for (const n of [-1,1,2,3,5]) {
       const baseline = run('official',task,n);
       assert.deepEqual(run('current',task,n),baseline);
-      if (n<3 || !['conversion','direct_share'].includes(task)) assert.deepEqual(run('levels',task,n),baseline);
+      if (n<3) assert.deepEqual(run('levels',task,n),baseline);
     }
   }
+});
+test('Formal parameter scoring uses D1 through Dn levels separately from shape', () => {
+  for (const n of [1,2,3,4,5]) {
+    const conversion = run('official','conversion',n);
+    const share = run('official','direct_share',n);
+    if (n<3) {
+      assert.ok(!find(conversion,'cumulativeConversion'));
+      assert.ok(!find(share,'cumulativeDirectShare'));
+      continue;
+    }
+    close(find(conversion,'cumulativeConversion').weight,.20);
+    close(find(share,'cumulativeDirectShare').weight,.20);
+    close(find(conversion,'recentDailySlope').weight,.05*Math.min(n-2,3));
+  }
+  const lower = run('official','conversion',3,{reference:{daily_small:repeat(30)}});
+  close(find(lower,'dnSmallShape').value,1);
+  close(find(lower,'cumulativeConversion').value,.5);
+  assert.ok(run('official','conversion',3).score>lower.score);
+  assert.match(find(run('official','conversion',3,{target:{smallEstimated:true}}),'cumulativeConversion').current,/预测值/);
 });
 test('B measures same-age levels independently of normalized shape and terminal ratios', () => {
   const normal = run('levels','conversion',3);
@@ -66,12 +80,12 @@ test('B measures same-age levels independently of normalized shape and terminal 
   const other = run('levels','direct_share',4,{reference:{daily_direct:repeat(20), direct_share:.95}});
   close(find(other,'cumulativeDirectShare').value,.5);
   close(find(other,'cumulativeDirectShare').weight,.20);
-  const custom = run('levels','conversion',4,{weights:{dnSmallShape:.2,recentDailySlope:.12}});
+  const custom = run('levels','conversion',4,{weights:{cumulativeConversion:.16,recentDailySlope:.19}});
   close(find(custom,'cumulativeConversion').weight,.16);
   close(find(custom,'earlySmall').weight,.165);
   close(find(custom,'smallSlope').weight,.145);
 });
-for (const mode of ['levels','adaptive']) {
+for (const mode of ['official','levels','adaptive']) {
   test(mode + ' rejects short, missing or invalid prefixes and preserves observed zero', () => {
     for (const options of [{target:{small:0}}, {reference:{small:null}}, {reference:{daily_small:[60,60]}},
       {reference:{daily_small:[60,null,60]}}, {reference:{days:2}}, {reference:{d1_valid:false}},
@@ -87,24 +101,24 @@ for (const mode of ['levels','adaptive']) {
     assert.deepEqual(run(mode,'direct_share',3,later),run(mode,'direct_share',3));
   });
 }
-test('C keeps pre-open fallback but requires observable order evidence after opening', () => {
-  assert.equal(run('adaptive','conversion',-1).eligible,true);
-  assert.equal(run('adaptive','conversion',1,{reference:{d1_valid:false}}).eligible,false);
-  const unavailable = run('adaptive','conversion',1,{rows:{1:{small_to_big:null}}});
+test('Formal scoring keeps pre-open fallback but requires observable order evidence after opening', () => {
+  assert.equal(run('official','conversion',-1).eligible,true);
+  assert.equal(run('official','conversion',1,{reference:{d1_valid:false}}).eligible,false);
+  const unavailable = run('official','conversion',1,{rows:{1:{small_to_big:null}}});
   assert.equal(unavailable.eligible,true);
   close(unavailable.coverage,1);
-  const zero = run('adaptive','conversion',1,{rows:{1:{small_to_big:0}},reference:{d1_valid:false}});
+  const zero = run('official','conversion',1,{rows:{1:{small_to_big:0}},reference:{d1_valid:false}});
   assert.equal(zero.eligible,false);
-  const noVolume = run('adaptive','conversion',3,{rows:{1:{small_to_big:0},2:{small_to_big:0},3:{small_to_big:0}}});
+  const noVolume = run('official','conversion',3,{rows:{1:{small_to_big:0},2:{small_to_big:0},3:{small_to_big:0}}});
   close(find(noVolume,'cumulativeConversion').value,0);
   assert.ok(!find(noVolume,'dnSmallShape'));
-  const first = run('adaptive','conversion',1);
+  const first = run('official','conversion',1);
   close(first.coverage,1);
   close(find(first,'series').contribution,5);
   close(find(first,'price').contribution,8);
   assert.ok(!find(first,'final'));
-  for (const task of ['daily','small_progress','direct_progress']) assert.ok(!find(run('adaptive',task,1),'curve'));
-  assert.ok(find(run('adaptive','lock',1),'lock'));
+  for (const task of ['daily','small_progress','direct_progress']) assert.ok(!find(run('official',task,1),'curve'));
+  assert.ok(find(run('official','lock',1),'lock'));
 });
 test('C enters gradually, retains older changes and adjusts each calendar separately', () => {
   for (const n of [3,4,5,6]) {
@@ -118,15 +132,15 @@ test('C enters gradually, retains older changes and adjusts each calendar separa
   close(find(run('adaptive','small_progress',4,special),'recentDailySlope').value,1);
   close(find(run('adaptive','small_progress',6,{reference:{daily_small:[60,60,30,null]}}),'recentDailySlope').weight,.10);
 });
-test('C scores mixed energy types symmetrically', () => {
-  const part = (a,b) => find(run('adaptive','conversion',1,{target:{energy:a},reference:{energy:b}}),'energy');
+test('Formal scoring scores mixed energy types symmetrically', () => {
+  const part = (a,b) => find(run('official','conversion',1,{target:{energy:a},reference:{energy:b}}),'energy');
   close(part('增程/纯电','增程').value,part('增程','增程/纯电').value);
   close(part('增程/纯电','纯电/增程').value,1);
 });
 
-test('C reserves neutral weight for a missing historical prefix without counting it as evidence',()=>{
-  const full=run('adaptive','conversion',4);
-  const partial=run('adaptive','conversion',4,{reference:{daily_small:[60,60,60,null]}});
+test('Formal scoring reserves neutral weight for a missing historical prefix without counting it as evidence',()=>{
+  const full=run('official','conversion',4);
+  const partial=run('official','conversion',4,{reference:{daily_small:[60,60,60,null]}});
   assert.ok(partial.eligible);
   assert.ok(partial.coverage<full.coverage);
   assert.ok(partial.score<full.score);

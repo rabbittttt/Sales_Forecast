@@ -244,6 +244,14 @@
     return Boolean(normalized) && !['未维护', '待维护', '未知', '缺失', '—', '-'].includes(normalized);
   }
 
+  function energySimilarity(left, right) {
+    const energySet = value => new Set(String(value ?? '').split(/[\s/、,，+|]+/).filter(isKnownAttribute));
+    const a = energySet(left), b = energySet(right);
+    if (!a.size || !b.size) return NaN;
+    const shared = [...a].filter(k => b.has(k)).length;
+    return .55 + .45 * shared / (a.size + b.size - shared);
+  }
+
   function closeness(leftValue, rightValue) {
     const left = Number(leftValue);
     const right = Number(rightValue);
@@ -458,8 +466,7 @@
     };
   }
 
-  function smallDailySlopeEvidence(input) {
-    const pairs = dailySlopePairs(input, true);
+  function weightedDailySlope(pairs) {
     if (!pairs.length) return null;
     // Each valid pair contributes once. Count the latest three twice, so an
     // early difference still matters when the most recent trajectories agree.
@@ -469,8 +476,40 @@
     const display = pairs.length > 4 ? [pairs[0], null, ...recent] : pairs;
     const left = display.map(p => p ? slopeLabel(p.left, p.i) : '…').join('、');
     const right = display.map(p => p ? slopeLabel(p.right, p.j) : '…').join('、');
-    const evidence = `D1起共${pairs.length}组 · ${left} ↔ ${right}`;
-    return {value, evidence};
+    return {value, count:pairs.length, current:left, reference:right};
+  }
+
+  function smallDailySlopeEvidence(input) {
+    const result = weightedDailySlope(dailySlopePairs(input, true));
+    if (!result) return null;
+    return {value:result.value, evidence:`D1起共${result.count}组 · ${result.current} ↔ ${result.reference}`};
+  }
+
+  function launchDailySlopeEvidence(input) {
+    // D2/D1 is already scored separately in the launch structure.
+    const result = weightedDailySlope(dailySlopePairs(input, true).filter(pair => pair.i > 1));
+    if (!result) return null;
+    return {...result, strength:Math.min(result.count, 3) / 3,
+      evidence:`共${result.count}组 · ${result.current} ↔ ${result.reference}`};
+  }
+
+  // Both sides must describe the same closed D1…Dn prefix. Do not stretch
+  // a shorter reference to Dn or use a terminal rate to fill missing days.
+  function launchCumulativeRate(n, quantities, denominator) {
+    if (!Number.isInteger(n) || n < 3) return NaN;
+    const share = Array.isArray(denominator);
+    let sum = 0, total = share ? 0 : observedQuantity(denominator);
+    for (let i=0; i<n; i++) {
+      const quantity = observedQuantity(quantities?.[i]);
+      if (!Number.isFinite(quantity)) return NaN;
+      if (share) {
+        const gross = observedQuantity(denominator[i]);
+        if (!(gross >= quantity)) return NaN;
+        total += gross;
+      }
+      sum += quantity;
+    }
+    return sum <= total ? observedRatio(sum,total) : NaN;
   }
 
   function smallReferenceScore(item = {}, target = {}, current = {}, minimumEvidence = 3, weights = smallScoreWeights) {
@@ -874,8 +913,7 @@
     add('tier', isKnownAttribute(target.tier) && isKnownAttribute(item.tier)
       ? (target.tier === item.tier ? 1 : 0.5) : NaN,
     `${target.tier || '未维护'} ↔ ${item.tier || '未维护'}`);
-    add('energy', isKnownAttribute(target.energy) && isKnownAttribute(item.energy)
-      ? (target.energy === item.energy ? 1 : 0.55) : NaN,
+    add('energy', energySimilarity(target.energy,item.energy),
     `${target.energy || '未维护'} ↔ ${item.energy || '未维护'}`);
     add('node', isKnownAttribute(target.node) && isKnownAttribute(item.node)
       ? (target.node === item.node ? 1 : 0.62) : NaN,
@@ -1325,6 +1363,9 @@
     resolveBridgeWeights,
     dailySlope,
     recentDailySlopeEvidence,
+    launchDailySlopeEvidence,
+    launchCumulativeRate,
+    energySimilarity,
     smallDailyEvidence,
     anchoredAllocate,
     completedSmallOrderDays,

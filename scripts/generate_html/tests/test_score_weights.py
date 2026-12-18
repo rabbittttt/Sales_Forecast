@@ -76,6 +76,22 @@ class OfficialWeightsTests(TestCase):
         self.assertNotIn("manager", page)
         self.assertNotIn("a"*64, page)
 
+    def test_publish_independent_new_score_fields(self):
+        weights = {
+            "small.daily": {"calendar": 925, "days": 1125, "slope": 4000, "d1": 1025, "size": 825,
+                            "tier": 400, "node": 250, "energy": 150, "series": 500, "price": 800},
+            "launch.conversion": {"cumulativeConversion": 2200, "earlySmall": 1650, "smallSlope": 1450,
+                                  "dnSmallShape": 500, "recentDailySlope": 1300, "earlyCancel": 300,
+                                  "tier": 400, "energy": 200, "days": 200, "size": 500, "series": 500, "price": 800},
+            "launch.direct_share": {"cumulativeDirectShare": 1800, "earlyDirect": 1650, "directSlope": 1450,
+                                    "dnDirectShape": 500, "recentDailySlope": 1700, "tier": 300, "node": 200,
+                                    "period": 200, "days": 300, "size": 600, "series": 500, "price": 800},
+        }
+        for revision, (group, points) in enumerate(weights.items()):
+            self.assertEqual(self.call(dict(group=group, revision=revision, basisPoints=points))[0], 200)
+        saved = read_weights(self.db)["groups"]
+        self.assertEqual(saved, {g: {k: n / 10000 for k, n in items.items()} for g, items in weights.items()})
+
     def test_whole_task_and_exact_total_required(self):
         for changes in [dict(group="unknown"), dict(revision=False), dict(basisPoints={}),
                         dict(basisPoints={**self.points, "extra":0}), dict(basisPoints=dict(self.points, series=1001)),
@@ -84,4 +100,4 @@ class OfficialWeightsTests(TestCase):
                         dict(basisPoints=dict(self.points, price=800.0)), dict(actor="admin")]:
             self.assertEqual(self.call(dict(self.body, **changes))[0], 400, changes)
         self.assertFalse(self.db.exists())
-        self.assertEqual(len(FIELDS), 12)
+        self.assertEqual(len(FIELDS), 13)

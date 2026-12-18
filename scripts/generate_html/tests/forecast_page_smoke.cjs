@@ -356,7 +356,7 @@ async function checkLayout(page, frame, {singleCampaign}) {
         assert.equal(await methodology.getByRole('heading', {name:'评分规则与缺失处理', exact:true}).count(), 1);
         assert.equal(await methodology.locator('summary').count(), 0);
         const formulas = methodology.locator('.forecast-score-formula');
-        assert.equal(await formulas.count(), stage === 'small' ? 2 : 1);
+        assert.equal(await formulas.count(), stage === 'small' ? 3 : 1);
         for (const formula of await formulas.all()) assert(await formula.isVisible());
         if (stage !== 'small') {
           // A pending forecast update replaces the score DOM. Resolve and measure
@@ -580,10 +580,11 @@ async function checkLayout(page, frame, {singleCampaign}) {
         await page.setViewportSize({width:1440,height:900});
         if (stage === 'small') {
           const scopes = await scores.locator('.forecast-score-scope').allTextContents();
-          assert.equal(scopes.length, 2);
-          for (const ref of ['小订累计完成度','小订到天基础曲线','每日斜率（仅展示）']) assert(scopes[0].includes(ref));
-          assert(scopes[1].includes('D1 小订分时预测'));
-          assert.deepEqual(await methodology.locator('.forecast-score-formula > h4').allTextContents(), ['小订逐日','D1 分时']);
+          assert.equal(scopes.length, 3);
+          assert(scopes[0].includes('小订累计完成度'));
+          assert(scopes[1].includes('逐日分配'));
+          assert(scopes[2].includes('D1 小订分时预测'));
+          assert.deepEqual(await methodology.locator('.forecast-score-formula > h4').allTextContents(), ['小订逐日','到天基础曲线','D1 分时']);
           assert.equal(await methodology.locator(':scope > h4').count(), 0);
           assert.equal(await frame.locator('#small-forecast-pane-evidence .forecast-evidence-controls [data-small-source]').count(), 0);
         }

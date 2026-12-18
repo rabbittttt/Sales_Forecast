@@ -3,12 +3,13 @@ const ComparisonLab=(()=>{
   'use strict';
   const codes=['A','B','C'],inks=['#667894','#2859f5','#c17714'];
   const rules={
-    launch:{current:'现行评分',levels:'累计比例',adaptive:'累计比例＋动态评分'},
-    small:{current:'现行评分',adaptive:'分阶段评分'}
+    launch:{current:'现行评分',levels:'累计比例＋近期环比',adaptive:'累计比例渐入'},
+    small:{current:'现行评分',previous:'原小订评分'}
   };
   function preset(stage,i){
     if(stage==='launch'&&i===1)return {scoring:'levels'};
-    return i===2&&rules[stage]?{scoring:'adaptive'}:{};
+    if(stage==='small'&&i===2)return {scoring:'previous'};
+    return stage==='launch'&&i===2?{scoring:'adaptive'}:{};
   }
   const trialLabel=(stage,cfg)=>rules[stage]?.[cfg?.scoring]||'试算';
   const number=Number.isFinite;
@@ -488,7 +489,7 @@ const ComparisonLab=(()=>{
       chart(r,ids,list,curve);
     }
     const groupLabels={
-      small:'小订参考车','small.hourly':'D1 分时参考车',steady:'平销参考车',
+      small:'小订累计完成度','small.daily':'小订到天基础曲线','small.hourly':'D1 分时参考车',steady:'平销参考车',
       'launch.hourly':'D1 分时参考车','launch.small_progress':'小转大进度','launch.direct_progress':'直接大定进度',
       'launch.conversion':'小订转化率','launch.direct_share':'直接大定占比','launch.lock':'大定到锁单率',
       'launch.daily':'到天分配','launch.daily_slope':'到天斜率'

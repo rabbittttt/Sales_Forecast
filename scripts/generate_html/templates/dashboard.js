@@ -1244,6 +1244,7 @@
   }
   const scoreCandidateLimit = 5;
   function lifecycleScoreMarkup({title,weightGroup,targetName,ruleLabel='',referenceScope='',orderLabel='按有效总分降序',description,rules,rows,selected,empty,minimumEvidence=3,weighted=false}, methodologyHeading) {
+    const smallVolume=weightGroup==='small'||weightGroup==='small.daily';
     const metrics = rules.map(rule => ({
       key:rule.key,
       label:rule.label,
@@ -1264,8 +1265,10 @@
       }));
       return {
         name:row.item.model, role, eligible:row.eligible !== false, quality:row.meta || '', parts,
-        effectiveWeight:weighted ? effectiveWeight : null,
-        configuredWeight,
+        effectiveWeight:weighted ? (row.effectiveWeight??effectiveWeight) : null,
+        configuredWeight:row.configuredWeight??configuredWeight,
+        maximum:smallVolume?row.configuredWeight:null,
+        neutralPoints:row.neutralPoints,
         score:row.score,
       };
     });
@@ -1273,7 +1276,7 @@
     const scope = referenceScope ? `<small class="forecast-score-scope">${esc(referenceScope)}</small>` : '';
     const ranking = `<section class="forecast-score-detail"><div class="forecast-score-section-head"><div><h4>${esc(title)}</h4>${weightGroup?weightButton(weightGroup):''}${scope}</div><span>TOP ${scoreCandidateLimit} · ${esc(orderLabel)}</span></div>${table}</section>`;
     const ruleRows = rules.map((rule, index) => `<tr><td><b>${esc(rule.label)}</b></td><td>${metrics[index].weight}</td><td>${esc(rule.rule)}</td><td>${esc(rule.missing || '任一侧缺失时不计分')}</td></tr>`).join('');
-    const methodology = `<div class="forecast-score-formula">${methodologyHeading}${ruleLabel ? `<h4>${esc(ruleLabel)}</h4>` : ''}${weighted ? '<span>各项贡献分之和</span>' : '<span>有效单项相似度之和</span><i>÷</i><span>有效项数</span>'}<strong>= 有效总分</strong></div><p data-score-explanation>${esc(description)}${weighted ? ' 车系、价格按配置权重封顶，其余有效项按比例分配剩余权重。' : ''} 自动推荐至少需 ${minimumEvidence} 项有效证据，证据不足的车型仍可人工选择。</p><div class="forecast-score-rule-box"><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div></div>`;
+    const methodology = `<div class="forecast-score-formula">${methodologyHeading}${ruleLabel ? `<h4>${esc(ruleLabel)}</h4>` : ''}${weighted ? (smallVolume?'<span>有效项贡献分＋缺项中性分</span>':'<span>各项贡献分之和</span>') : '<span>有效单项相似度之和</span><i>÷</i><span>有效项数</span>'}<strong>= 有效总分</strong></div><p data-score-explanation>${esc(description)}${weighted && !smallVolume ? ' 车系、价格按配置权重封顶，其余有效项按比例分配剩余权重。' : ''} 自动推荐至少需 ${minimumEvidence} 项有效证据，证据不足的车型仍可人工选择。</p><div class="forecast-score-rule-box"><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div></div>`;
     return {ranking, methodology};
   }
   const observedDailyPrefix=values=>{const gap=values.findIndex(value=>value===null||value===undefined||value===''||!Number.isFinite(Number(value))||Number(value)<0);return gap<0?values:values.slice(0,gap)};
@@ -1290,20 +1293,22 @@
       return `<details><summary>${entries.length} 项对比</summary>${entries.map(value=>`<div>${esc(value)}</div>`).join('')}</details>`;
     };
     if(!candidates.length)return `<div class="empty-image">${esc(empty)}</div>`;
-    const headers=candidates.map(({name,role,eligible,score,parts,effectiveWeight,configuredWeight,quality},index)=>{
+    const headers=candidates.map(({name,role,eligible,score,parts,effectiveWeight,configuredWeight,maximum,neutralPoints,quality},index)=>{
       const points=Math.round(score*100);
+      const maxPoints=maximum>0?Math.round(maximum*10000)/100:100;
+      const extra=neutralPoints>0?' · 缺项中性分 '+neutralPoints.toFixed(1):'';
       const roleStyle=role==='辅助参考' ? ' secondary' : ' selected';
       const roleAttr=role==='主参考'?' data-candidate-role="primary"':role==='辅助参考'?' data-candidate-role="secondary"':'';
-      const coverage=`有效项 ${parts.size}/${metrics.length}项`+(effectiveWeight==null?'':` · 有效/配置权重 ${Math.round(effectiveWeight*100)}% / ${Math.round(configuredWeight*100)}%`);
+      const coverage=`有效项 ${parts.size}/${metrics.length}项`+(effectiveWeight==null?'':` · 有效/配置权重 ${Math.round(effectiveWeight*100)}% / ${Math.round(configuredWeight*100)}%`)+extra;
       return `<th scope="colgroup" colspan="3" data-candidate-rank="${index+1}"${roleAttr}>
         <div class="forecast-ranking-card">
           <div class="forecast-ranking-name"><span class="forecast-ranking-rank">${index+1}</span><b>${esc(name)}</b></div>
           <div class="forecast-ranking-summary">
-            <span class="forecast-score-bar" role="progressbar" aria-label="${esc(name)}有效总分" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${points}"><b>${points}分</b></span>
+            <span class="forecast-score-bar" role="progressbar" aria-label="${esc(name)}有效总分" aria-valuemin="0" aria-valuemax="${maxPoints}" aria-valuenow="${Math.min(points,maxPoints)}"><b>${points}分</b></span>
             ${!eligible||!role?`<em class="forecast-score-status">${eligible?'候选':'证据不足'}</em>`:''}
             ${role?`<em class="forecast-score-status${roleStyle}">${esc(role)}${eligible?'':'·人工'}</em>`:''}
           </div>
-          <small class="forecast-ranking-coverage">${esc(coverage)}</small>${quality?`<small>${esc(quality)}</small>`:''}
+          <small class="forecast-ranking-coverage">${maximum>0?'当期满分 '+maxPoints+' · ':''}${esc(coverage)}</small>${quality?`<small>${esc(quality)}</small>`:''}
         </div>
       </th>`;
     }).join('');

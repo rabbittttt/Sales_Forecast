@@ -13,7 +13,7 @@
     const steadyScoreRules=[
       ...window.ForecastMath.vehicleScoreRules,
       {key:'tier',label:'产品档位',rule:'完全一致100%；其他已维护档位50%。'},
-      {key:'energy',label:'能源类型',rule:'完全一致100%；不一致55%。'},
+      {key:'energy',label:'能源类型',rule:'按能源类型交并比从55%到100%计分。'},
       {key:'node',label:'发布类型',rule:'完全一致100%；不一致62%。'},
       {key:'launch_shape',label:'全首销直接大定曲线',rule:'全周期按相对进度适配，仅比较当前已有真实段；日历还原后比较归一化形状，不比较绝对量。'},
       {key:'steady_shape',label:'平销实际趋势',rule:'以首销开始日为起点，每7天一周，仅比较双方完整的同龄周，剔除日历影响并归一，不比较绝对量。'},

@@ -100,6 +100,16 @@ if(scenario==='active'){
   reference.daily_orders=[250,250,250,250];
 }
 const history=[reference];
+const before=scenario.startsWith('pre-open');
+if(before){
+  target.primary_generation='问界 M7 2027款';
+  actual.small_daily_days=[];
+  Object.assign(reference,{daily_actual:true,daily_orders:[250,250,250,250],d1_share:.25});
+  history.push({...reference,event_id:'same-series',model:'问界 M7 2026款',tier:'轿车',total:2000,
+    daily_orders:[500,500,500,500]});
+  select.options.push({value:'same-series',dataset:{model:'问界 M7 2026款'}});
+  if(scenario==='pre-open-manual')select.value='ref';
+}
 if(ended){
   const hasDaily=['ended-transition','ended-maintained','ended-daily'].includes(scenario);
   actual.small_daily_days=hasDaily?[5,0,2,3].map((orders,index)=>({date:'2026-09-0'+(index+1),orders})):[];
@@ -109,7 +119,7 @@ if(ended){
     days:target.smallDays,reported_total:reported,total:reported,total_complete:reported>0,daily_actual:false,total_source:'车型汇总'});
 }
 bindSmallOrderForecast(root,{small_order_history:history},{sameModel:(a,b)=>a===b,targetState:()=>target,
-  findActual:()=>actual,findStageActual:()=>actual,todayIso:()=>ended?'2026-09-06':'2026-09-03',
+  findActual:()=>actual,findStageActual:()=>actual,todayIso:()=>before?'2026-08-31':ended?'2026-09-06':'2026-09-03',
   calendarType,planBridge,factors:()=>({workday:1,weekend:1,holiday:1})});
 const kpi=key=>node(`[data-small-kpi="${key}"]`).textContent;
 console.log(JSON.stringify({status,reference:select.value,total:kpi('total'),actual:kpi('actual'),completion:kpi('completion'),error:node('[data-small-error]').textContent,hidden:node('[data-small-error]').hidden}));
@@ -117,6 +127,12 @@ console.log(JSON.stringify({status,reference:select.value,total:kpi('total'),act
         result = subprocess.run(['node', '-e', script, scenario], capture_output=True, encoding='utf-8')
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
+
+    def test_pre_open_reference_score_changes_forecast_and_preserves_manual_selection(self):
+        auto = self.render_small_workspace('pre-open')
+        manual = self.render_small_workspace('pre-open-manual')
+        self.assertEqual((auto['reference'], auto['total']), ('same-series', '2000'))
+        self.assertEqual((manual['reference'], manual['total']), ('ref', '1000'))
 
     def test_active_small_initializes_and_predicts_without_current_final_total(self):
         data = self.render_small_workspace('active')

@@ -20,26 +20,16 @@ def _adapt(source, marker, replacement):
 
 
 def _research_rules(source):
-    """Install trial rules only in the report's detached calculator."""
-    launch = (HERE / 'launch_scoring.js').read_text(encoding='utf-8')
-    small = (HERE / 'small_scoring.js').read_text(encoding='utf-8')
-    marker = 'const scoreSummary=(item,task,target)=>{'
-    source = _adapt(source, marker, launch + '\n' + marker)
-    marker = 'const rawParts=scoreParts(item,task,target,specs);'
-    source = _adapt(source, marker, marker + """
-      if(config.scoring==='levels'||config.scoring==='adaptive'){
-        const trial=researchLaunchScore({item,task,target,specs,rawParts});
-        return {...trial,score:trial.effectiveWeight?trial.score:-1};
-      }""")
-    source = _adapt(source, 'const eligible=!unavailable && summary.coverage',
-                    'const eligible=!unavailable && summary.eligible!==false && summary.coverage')
-    source = _adapt(source, 'todayIso,calendarType,planBridge:(stage,args)=>',
-                    'todayIso,calendarType,calendarProfile,calendarSimilarity,planBridge:(stage,args)=>')
-    marker = "const ranked=(task='progress')=>{"
-    source = _adapt(source, marker, small + '\n' + marker)
-    return _adapt(source, 'hourly?scoreHourly(item,current):scoreResult(item,target,current)',
-                  "hourly?scoreHourly(item,current):config.scoring==='adaptive'?"
-                  "adaptiveSmallScore(task,item,target,current):scoreResult(item,target,current)")
+    """Keep A on the unmodified production path. Only change the trial signals."""
+    source = _adapt(source, 'const slopeEvidence=window.ForecastMath.launchDailySlopeEvidence;',
+                    """const slopeEvidence=config.scoring==='levels'?
+                    window.ForecastMath.recentDailySlopeEvidence:window.ForecastMath.launchDailySlopeEvidence;""")
+    source = _adapt(source, 'const levelStrength=1;',
+                    """const levelStrength=config.scoring==='adaptive'||config.scoring==='levels'?
+                    .25+.75*strength:1;""")
+    return _adapt(source, 'hourly?scoreHourly(item,current):scoreResult(item,target,current,task)',
+                  "hourly?scoreHourly(item,current):config.scoring==='previous'?"
+                  "baseScore(item,target,current):scoreResult(item,target,current,task)")
 
 
 def bundle():
@@ -119,7 +109,6 @@ def bundle():
     return document.querySelector('.forecast-workspace');
     }""")
     math = _adapt(read('forecast-math.js'), 'startHour,cumulativeWeight=.5}', 'startHour,cumulativeWeight=mix}')
-    math = _adapt(math, '    recentDailySlopeEvidence,', '    dailySlopePairs, recentDailySlopeEvidence,')
     code = (HERE / 'lab_replay.js').read_text(encoding='utf-8')
     code = _adapt(code, '/* @workspace */', source)
     code = _adapt(code, '/* @math */', math)

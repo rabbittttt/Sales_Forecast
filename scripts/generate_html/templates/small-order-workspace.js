@@ -13,7 +13,7 @@
       ...window.ForecastMath.vehicleScoreRules.map(rule=>({...rule})),
       {key:'tier',label:'产品档位',rule:'完全一致100%；同为SUV、MPV或轿车85%；其他已维护档位45%。'},
       {key:'node',label:'发布类型',rule:'完全一致100%；不一致62%。'},
-      {key:'energy',label:'能源类型',rule:'完全一致100%；不一致55%。'},
+      {key:'energy',label:'能源类型',rule:'按能源类型的交集与并集比较，完全一致 100%，无交集 55%。'},
       {key:'days',label:'小订窗口天数',rule:'1 − |两车小订天数差| ÷ max（当前小订天数，36），最低为0%。'},
     ];
     const defaults=window.ForecastMath.smallScoreWeights;
@@ -21,6 +21,17 @@
       ? sandboxWeights('small',defaults,Object.fromEntries(smallScoreRules.map(rule=>[rule.key,rule.label])))
       : defaults;
     for (const rule of smallScoreRules) rule.weight=scoreWeights[rule.key];
+    const dailyDefaults={...defaults,d1:.1025,size:.0825,days:.1125,calendar:.0925};
+    const calendarRule={
+      key:'calendar',label:'假期与调休结构',
+      rule:'假期天数占 50%，前 14 日日期类型一致率占 35%，调休天数占 15%。',
+      missing:'仅比较完整覆盖小订期的已发布日历。',
+    };
+    const dailyRules=[...smallScoreRules,calendarRule].map(rule=>({...rule}));
+    const dailyWeights=typeof sandboxWeights==='function'
+      ? sandboxWeights('small.daily',dailyDefaults,Object.fromEntries(dailyRules.map(rule=>[rule.key,rule.label])))
+      : dailyDefaults;
+    for(const rule of dailyRules)rule.weight=dailyWeights[rule.key];
     const hourlyRules=[{key:'release_hour',label:'发布时间',rule:'起始小时差越小越相似，差12小时为0分。'},{key:'hour_slope',label:'小时增量斜率',rule:'已发生小时新增占比的差异越小越相似；不比较D1绝对量。'},{key:'hour_progress',label:'前几小时累计占比',rule:'各小时累计占已发生总量的比例，与历史同期归一化曲线比较。'}];
     hourlyRules.push(...window.ForecastMath.vehicleScoreRules.map(rule=>({...rule})));
     const hourlyDefaults=window.ForecastMath.smallHourlyScoreWeights;
@@ -36,7 +47,74 @@
       observation.factor=(date,i)=>factors[context.calendarType(date,i).type];
       return observation;
     };
-    const scoreResult=(item,target,current)=>smallReferenceScore(item,target,current,minimumEvidence,scoreWeights);
+    const baseScore=(item,target,current,weights=scoreWeights)=>smallReferenceScore(item,target,current,minimumEvidence,weights);
+    const calendarProfiles=new Map();
+    const coveredProfile=(start,days)=>{
+      if(!start||!Number.isInteger(days)||days<=0||!context.calendarType(start,0).date)return null;
+      const key=start+'/'+days;
+      if(!calendarProfiles.has(key)){
+        const profile=context.calendarProfile?.(start,days);
+        calendarProfiles.set(key,profile?.covered?profile:null);
+      }
+      return calendarProfiles.get(key);
+    };
+    // The denominator comes from this campaign's observations, independently
+    // of which history rows happen to be complete.
+    const scoreWindow=(target,current)=>{
+      const math=window.ForecastMath,days=Number(target.smallDays);
+      const keys=new Set(math.vehicleMatch(target,target).parts.map(p=>p.key));
+      for(const key of ['tier','node','energy'])if(math.isKnownAttribute(target[key]))keys.add(key);
+      if(Number.isInteger(days)&&days>0)keys.add('days');
+      const orders=current.completedOrders||[];
+      if(orders.length||current.d1Hours)keys.add('d1');
+      if(orders.length>=2){
+        keys.add('size');
+        const valid=i=>{
+          const factor=current.factor(target.smallStartDate,i);
+          return Number.isFinite(factor)&&factor>0;
+        };
+        if(typeof current.factor==='function'&&target.smallStartDate&&context.calendarType(target.smallStartDate,0).date&&
+          orders.some((v,i)=>i>0&&i<days&&orders[i-1]>0&&Number.isFinite(v)&&valid(i-1)&&valid(i)))keys.add('slope');
+      }
+      return keys;
+    };
+    const scoreResult=(item,target,current,task='progress')=>{
+      if(task==='slope')return baseScore(item,target,current);
+      const math=window.ForecastMath,weights=task==='daily'?dailyWeights:scoreWeights;
+      const raw=baseScore(item,target,current,weights).parts;
+      const available=scoreWindow(target,current);
+      if(weights.calendar>0){
+        const left=coveredProfile(target.smallStartDate,Number(target.smallDays));
+        if(left){
+          available.add('calendar');
+          const right=coveredProfile(item.small_start_date||item.dates?.[0],Number(item.days));
+          const value=right?context.calendarSimilarity(left,right):NaN;
+          if(Number.isFinite(value)){
+            const summary=p=>p.holidays+' 天假期、'+p.adjusted_workdays+' 天调休';
+            raw.push({key:calendarRule.key,label:calendarRule.label,value,evidence:summary(left)+' ↔ '+summary(right)});
+          }
+        }
+      }
+      const parts=[];
+      for(const part of raw){
+        const key=part.key,weight=weights[key];
+        if(!(weight>0)||!available.has(key))continue;
+        const value=key==='energy'?math.energySimilarity(target.energy,item.energy):part.value;
+        if(Number.isFinite(value))parts.push({...part,value,weight,appliedWeight:weight,contribution:value*weight*100});
+      }
+      const configuredWeight=[...available].reduce((sum,key)=>sum+weights[key],0);
+      const effectiveWeight=parts.reduce((sum,p)=>sum+p.weight,0);
+      const missingWeight=Math.max(0,configuredWeight-effectiveWeight);
+      const neutralPoints=missingWeight*50;
+      const score=parts.reduce((sum,p)=>sum+p.value*p.weight,neutralPoints/100);
+      const observed=key=>available.has(key)&&weights[key]>0;
+      const comparable=key=>parts.some(part=>part.key===key);
+      const volumes=['d1','size'].filter(observed);
+      const eligible=parts.length>=minimumEvidence&&volumes.every(comparable)&&
+        (volumes.length>0||!observed('slope')||comparable('slope'));
+      return {parts,score,eligible,minimumEvidence,effectiveWeight,configuredWeight,
+        neutralPoints,missingWeight,evidenceCount:parts.length,coverage:configuredWeight?Math.min(1,effectiveWeight/configuredWeight):0};
+    };
     const smallHourlyBucket=(actual,date)=>window.ForecastMath.asOfHourlyBucket((actual?.small_hourly_days||[]).find(row=>row.date===date),'orders',context.generatedAt);
     const hourlyContext=()=>{const target=targetState(),bucket=smallHourlyBucket(findActual(target.name),target.smallStartDate),hours=bucket?.hourly_valid===false?[]:bucket?.hours||[],startHour=window.ForecastMath.releaseHourForTarget(target,'small',hours);return {hours,startHour,target};};
     const blindControl=workspace.querySelector('[data-small-input="blind"]');
@@ -50,7 +128,7 @@
       const target=targetState(),hourly=task==='hourly';
       const current=hourly?hourlyContext():scoreObservation(target);
       return history.filter(item=>!sameModel(item.generation||item.model,target.name)&&window.ForecastMath.smallReferenceAvailable(item,task)&&(task!=='daily'||matchesBlind(item)))
-        .map(item=>({item,...(hourly?scoreHourly(item,current):scoreResult(item,target,current))}))
+        .map(item=>({item,...(hourly?scoreHourly(item,current):scoreResult(item,target,current,task))}))
         .filter(row=>row.parts.length)
         .sort((a,b)=>(hourly
           ? window.ForecastMath.hourlyDistance(a.item,current.startHour)-window.ForecastMath.hourlyDistance(b.item,current.startHour)
@@ -117,27 +195,32 @@
         hourlyNode.innerHTML=renderLifecycleLineChart({series:hourlySeries.map(row=>({...row,values:row.values.slice(first)})),labels:hours,hourly:true,unit:'percent',title:'D1 小订分时累计进度',note,ariaLabel:target.name+'小订D1分时累计与主辅参考对比',empty:note});
       }
       const observation=scoreObservation(target);
-      workspace.querySelectorAll('[data-lifecycle-reference]').forEach(card=>{const task=card.dataset.lifecycleReference.split('-').at(-1),rows=selectedRefs(task);card.querySelector('[data-lifecycle-ref-reason]').innerHTML=renderLifecycleReferenceScores(rows,item=>task==='hourly'?scoreHourly(item,hourlyContext()):scoreResult(item,target,observation),target.name);card._refreshLifecycleControls?.();});
-
-
-
-
-
-
-
-
-
-
-      const dailyScore={
+      workspace.querySelectorAll('[data-lifecycle-reference]').forEach(card=>{
+        const task=card.dataset.lifecycleReference.split('-').at(-1),rows=selectedRefs(task);
+        card.querySelector('[data-lifecycle-ref-reason]').innerHTML=renderLifecycleReferenceScores(rows,
+          item=>task==='hourly'?scoreHourly(item,hourlyContext()):scoreResult(item,target,observation,task),target.name);
+        card._refreshLifecycleControls?.();
+      });
+      const rankingRows=task=>ranked(task).map(row=>{
+        if(!row.eligible)return row;
+        const usable=task==='daily'?referenceDailyShape(row.item,0,target.smallDays)>0:
+          stageEligible(row.item,{key:'active'})&&rebasedForecastCompletionCurve(row.item,'small_progress',target.smallDays).some(Number.isFinite);
+        return usable?row:{...row,eligible:false,meta:'缺少可用曲线'};
+      }).sort((a,b)=>Number(b.eligible)-Number(a.eligible)).slice(0,scoreCandidateLimit);
+      const progressScore={
         weightGroup:'small',targetName:target.name,
         title:'小订参考车型排名与逐项得分',ruleLabel:'小订逐日',orderLabel:'评分达标优先，组内按得分降序',
-        referenceScope:'用于小订累计完成度、小订到天基础曲线、每日斜率（仅展示）。本榜主辅标记对应累计完成度。',
+        referenceScope:'小订累计完成度',
         description:'小订量相似度取同期量的较小值÷较大值，双方为零计100%，仅一方为零计0%。当前有同期实绩而候选缺失时，该候选不自动推荐。',
-        rules:smallScoreRules,rows:ranked().slice(0,scoreCandidateLimit),selected:selects.map(select=>select.value),
+        rules:smallScoreRules,rows:rankingRows('progress'),selected:selects.map(select=>select.value),
         empty:'暂无同时具备历史最终小订和可评分字段的候选车型',minimumEvidence,weighted:true
       };
+      const dailyScore={...progressScore,weightGroup:'small.daily',title:'小订到天基础曲线',ruleLabel:'到天基础曲线',
+        referenceScope:'逐日分配',description:'按小订窗口天数和日历结构比较，保留盲订类别限制。',
+        rules:dailyRules,rows:rankingRows('daily'),selected:groups.daily.selects.map(select=>select.value),
+        empty:'暂无符合小订条件的到天参考车型'};
       const hourlyScore={weightGroup:'small.hourly',targetName:target.name,ruleLabel:'D1 分时',title:'按发布时间与分时曲线选择参考',referenceScope:'用于 D1 小订分时预测。',description:'按发布后的相对小时比较。',rules:hourlyRules,rows:ranked('hourly').slice(0,scoreCandidateLimit),selected:groups.hourly.selects.map(select=>select.value),empty:'暂无可比较的真实分时曲线',minimumEvidence:1,weighted:true};
-      workspace.querySelector('[data-small-score]').innerHTML=renderLifecycleScorePage(dailyScore,hourlyScore);
+      workspace.querySelector('[data-small-score]').innerHTML=renderLifecycleScorePage(progressScore,dailyScore,hourlyScore);
     };
     const enforceDistinctRefs=()=>{const used=new Set();selects.forEach(select=>{if(select.value&&used.has(select.value))select.value='';if(select.value)used.add(select.value)});selects.forEach(select=>{for(const option of select.options)option.disabled=!!option.value&&(sameModel(option.dataset.model||option.textContent,targetState().name)||selects.some(other=>other!==select&&other.value===option.value))})};
     let blindSignature;

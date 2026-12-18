@@ -39,7 +39,6 @@ def engine_version(weight_settings=None):
 
 def version(weight_settings=None):
     analysis = ('lab_inputs.py', 'lab_engine.py', 'lab_replay.js', 'selection.py', 'study.py',
-                'launch_scoring.js', 'small_scoring.js',
                 'intervals.py', 'attribution.py', 'records.py', 'archive.js', 'verify.js')
     return digest([HERE / name for name in analysis])[:12] + '-' + engine_version(weight_settings)[:12]
 
