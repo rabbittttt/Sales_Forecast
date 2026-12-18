@@ -70,49 +70,49 @@
     const averageCloseness=pairs=>{const values=pairs.map(([a,b,floor])=>closeness(a,b,floor)).filter(Number.isFinite);return values.length?values.reduce((sum,value)=>sum+value,0)/values.length:NaN};
     const normalizedCumulative=values=>{const known=values.map(observed);if(!known.every(Number.isFinite))return [];let running=0;const cumulative=known.map(value=>(running+=value)),terminal=cumulative.at(-1)||0;return terminal>0?cumulative.map(value=>value/terminal):[]};
     const curveShapeCloseness=(currentDaily,referenceDaily)=>{const count=Math.min(currentDaily.length,referenceDaily.length);if(count<3)return NaN;const current=normalizedCumulative(currentDaily.slice(0,count)),reference=normalizedCumulative(referenceDaily.slice(0,count));if(!current.length||!reference.length)return NaN;const values=current.slice(0,-1).map((value,index)=>closeness(value,reference[index],.05)).filter(Number.isFinite);return values.length?values.reduce((sum,value)=>sum+value,0)/values.length:NaN};
-    // 直接使用最终权重，车系与年款、价格合计占其余 18%。
+    // 直接使用最终权重，车系与年款、价格合计占其余 13%。
     const scoreSpecs={
       hourly:[
-        ['发布时间','release_hour',.16],['小时新增归一化形状','hour_slope',.41],['观测窗口累计占比','hour_progress',.25],
+        ['发布时间','release_hour',.16],['小时新增归一化形状','hour_slope',.435],['观测窗口累计占比','hour_progress',.275],
       ],
       small_progress:[
         ['产品档位','tier',.04],['能源类型','energy',.02],['首销天数','days',.03],
-        ['总小订量级','size',.05],['D1可观测小转大结构','earlySmall',.14],['D2可观测小转大斜率','smallSlope',.12],
+        ['总小订量级','size',.05],['D1可观测小转大结构','earlySmall',.165],['D2可观测小转大斜率','smallSlope',.145],
         ['D1～当前Dn归一化斜率','dnSmallShape',.10],['历史累计曲线可用性','curve',.02],['小转大近期日环比','recentDailySlope',.30],
       ],
       direct_progress:[
         ['产品档位','tier',.03],['发布类型','node',.03],['发布星期','weekday',.02],
-        ['发布时段','period',.02],['首销天数','days',.04],['D1可观测直接大结构','earlyDirect',.14],
-        ['D2可观测直接大斜率','directSlope',.12],['D1～当前Dn归一化斜率','dnDirectShape',.10],['历史累计曲线可用性','curve',.02],
+        ['发布时段','period',.02],['首销天数','days',.04],['D1可观测直接大结构','earlyDirect',.165],
+        ['D2可观测直接大斜率','directSlope',.145],['D1～当前Dn归一化斜率','dnDirectShape',.10],['历史累计曲线可用性','curve',.02],
         ['直接大定近期日环比','recentDailySlope',.30],
       ],
       conversion:[
         ['产品档位','tier',.04],['能源类型','energy',.02],['首销天数','days',.02],
-        ['总小订量级','size',.05],['D1可观测小转大结构','earlySmall',.14],['D2可观测小转大斜率','smallSlope',.12],
+        ['总小订量级','size',.05],['D1可观测小转大结构','earlySmall',.165],['D2可观测小转大斜率','smallSlope',.145],
         ['D1～当前Dn归一化斜率','dnSmallShape',.10],['早期退订质量','earlyCancel',.02],['最终转化率可用','final',.01],
         ['小转大近期日环比','recentDailySlope',.30],
       ],
       direct_share:[
         ['产品档位','tier',.03],['发布类型','node',.02],['发布时段','period',.02],
-        ['首销天数','days',.03],['总小订量级','size',.06],['D1订单来源结构','earlyDirect',.14],
-        ['D2订单来源斜率','directSlope',.12],['D1～当前Dn归一化斜率','dnDirectShape',.10],['直接大定近期日环比','recentDailySlope',.30],
+        ['首销天数','days',.03],['总小订量级','size',.06],['D1订单来源结构','earlyDirect',.165],
+        ['D2订单来源斜率','directSlope',.145],['D1～当前Dn归一化斜率','dnDirectShape',.10],['直接大定近期日环比','recentDailySlope',.30],
       ],
       lock:[
         ['产品档位','tier',.08],['能源类型','energy',.032],['首销天数','days',.048],
-        ['总小订量级','size',.048],['早期退订质量','earlyCancel',.082],['锁单留存数据','lock',.12],
-        ['总大定近期日环比','recentDailySlope',.41],
+        ['总小订量级','size',.048],['早期退订质量','earlyCancel',.107],['锁单留存数据','lock',.12],
+        ['总大定近期日环比','recentDailySlope',.435],
       ],
       daily:[
         ['产品档位','tier',.04],['首销天数','days',.14],['假期与调休结构','holiday',.08],
-        ['发布星期','weekday',.04],['到天曲线完整性','curve',.10],['总大定近期日环比','recentDailySlope',.42],
+        ['发布星期','weekday',.04],['到天曲线完整性','curve',.10],['总大定近期日环比','recentDailySlope',.47],
       ],
       daily_slope:[
         ['产品档位','tier',.12],['首销天数','days',.16],['假期与调休结构','holiday',.12],
-        ['真实日环比相似度','dailySlopeMatch',.34],['斜率曲线可用性','curve',.08],
+        ['真实日环比相似度','dailySlopeMatch',.39],['斜率曲线可用性','curve',.08],
       ],
       scale:[
         ['产品档位','tier',.32],['能源类型','energy',.08],['首销天数','days',.16],
-        ['总小订量级','size',.26],
+        ['总小订量级','size',.31],
       ],
     };
     const slopeTasks={

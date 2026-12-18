@@ -515,7 +515,7 @@ class ForecastMathTests(unittest.TestCase):
         self.assertEqual([r['parts'][0]['value'] for r in result], [1, 1, 0, 0, .65, 0])
         self.assertEqual([p['value'] for r in result for p in r['parts'] if p['key'] == 'price'], [.9, .8])
 
-    def test_default_reference_weights_allocate_ten_percent_to_series(self):
+    def test_default_reference_weights_allocate_five_percent_to_series(self):
         script = read_template(ROOT / "templates/dashboard.js")
         start = script.index("    const scoreSpecs=")
         end = script.index("    const calendarByTarget=", start)
@@ -526,17 +526,17 @@ class ForecastMathTests(unittest.TestCase):
                     steady:m.steadyScoreWeights};
         })()""")
         expected = {
-            'small': dict(d1=.18, size=.14, slope=.40),
-            'hourly': dict(hour_slope=.41, hour_progress=.25, release_hour=.16),
-            'small_progress': dict(earlySmall=.14, smallSlope=.12, dnSmallShape=.10, recentDailySlope=.30),
-            'direct_progress': dict(earlyDirect=.14, directSlope=.12, dnDirectShape=.10, recentDailySlope=.30),
-            'conversion': dict(earlySmall=.14, smallSlope=.12, dnSmallShape=.10, recentDailySlope=.30),
-            'direct_share': dict(earlyDirect=.14, directSlope=.12, dnDirectShape=.10, recentDailySlope=.30),
-            'lock': dict(earlyCancel=.082, recentDailySlope=.41),
-            'daily': dict(recentDailySlope=.42),
-            'daily_slope': dict(dailySlopeMatch=.34),
-            'scale': dict(size=.26),
-            'steady': dict(launch_shape=.49, steady_shape=.21),
+            'small': dict(d1=.205, size=.165, slope=.40),
+            'hourly': dict(hour_slope=.435, hour_progress=.275, release_hour=.16),
+            'small_progress': dict(earlySmall=.165, smallSlope=.145, dnSmallShape=.10, recentDailySlope=.30),
+            'direct_progress': dict(earlyDirect=.165, directSlope=.145, dnDirectShape=.10, recentDailySlope=.30),
+            'conversion': dict(earlySmall=.165, smallSlope=.145, dnSmallShape=.10, recentDailySlope=.30),
+            'direct_share': dict(earlyDirect=.165, directSlope=.145, dnDirectShape=.10, recentDailySlope=.30),
+            'lock': dict(earlyCancel=.107, recentDailySlope=.435),
+            'daily': dict(recentDailySlope=.47),
+            'daily_slope': dict(dailySlopeMatch=.39),
+            'scale': dict(size=.31),
+            'steady': dict(launch_shape=.515, steady_shape=.235),
         }
         expected['small_hourly'] = expected['hourly']
         self.assertEqual(weights.keys(), expected.keys())
@@ -546,7 +546,7 @@ class ForecastMathTests(unittest.TestCase):
         for task, changes in expected.items():
             with self.subTest(task=task):
                 self.assertAlmostEqual(sum(weights[task].values()), 1)
-                for key, value in dict(series=.10, price=.08, **changes).items():
+                for key, value in dict(series=.05, price=.08, **changes).items():
                     self.assertAlmostEqual(weights[task][key], value, key)
 
     def test_vehicle_contributions_are_capped_with_missing_observations(self):
@@ -558,18 +558,18 @@ class ForecastMathTests(unittest.TestCase):
                 m.smallReferenceScore(item,target,{completedOrders:[100]}),
                 m.smallHourlyReferenceScore(item,{startHour:18,target,hours:[{hour:18,orders:100}]}),
                 m.steadyReferenceScore(item,target,{direct_curve:[10,5,1]}),
-                m.scoredEvidence([{key:'series',value:1,weight:.10},{key:'d1',value:NaN,weight:.40}]),
+                m.scoredEvidence([{key:'series',value:1,weight:.05},{key:'d1',value:NaN,weight:.40}]),
                 m.scoredEvidence([{key:'series',value:1,weight:.25},{key:'d1',value:0,weight:.75}]),
                 m.scoredEvidence([{key:'series',value:1,weight:0},{key:'d1',value:1,weight:0}]),
             ];
         })()""")
         for case in cases[:3]:
             parts = {p['key']: p for p in case['parts']}
-            self.assertAlmostEqual(parts['series']['contribution'], 10)
+            self.assertAlmostEqual(parts['series']['contribution'], 5)
             self.assertAlmostEqual(parts['price']['contribution'], 8)
             self.assertAlmostEqual(sum(p['appliedWeight'] for p in case['parts']), 1)
             self.assertAlmostEqual(sum(p['contribution'] for p in case['parts']), 100 * case['score'])
-        self.assertAlmostEqual(cases[3]['score'], .10)
+        self.assertAlmostEqual(cases[3]['score'], .05)
         self.assertAlmostEqual(cases[4]['score'], .25)
         self.assertEqual(cases[5]['score'], 0)
         self.assertFalse(cases[5]['eligible'])
@@ -590,7 +590,7 @@ class ForecastMathTests(unittest.TestCase):
             self.assertGreater(same['score'], near['score'])
             self.assertGreater(near['score'], far['score'])
             parts = {p['key']: p['weight'] for p in same['parts']}
-            self.assertAlmostEqual(parts['series'], .10)
+            self.assertAlmostEqual(parts['series'], .05)
             self.assertAlmostEqual(parts['price'], .08)
         self.assertIn('steady_shape', parts)
 
@@ -605,11 +605,11 @@ class ForecastMathTests(unittest.TestCase):
         self.assertEqual(baseline, future, 'Historical D3 and final total cannot affect a D2 score')
         parts = {part['key']: part for part in different_d1['parts']}
         self.assertEqual({key: part['weight'] for key, part in parts.items()},
-                         {'d1': .18, 'size': .14, 'tier': .04, 'node': .025, 'energy': .015, 'days': .02})
+                         {'d1': .205, 'size': .165, 'tier': .04, 'node': .025, 'energy': .015, 'days': .02})
         self.assertEqual(parts['d1']['value'], .5)
         self.assertEqual(parts['size']['value'], 1)
         self.assertAlmostEqual(baseline['score'], 1)
-        self.assertAlmostEqual(different_d1['score'], (.18*.5 + .24)/.42)
+        self.assertAlmostEqual(different_d1['score'], (.205*.5 + .265)/.47)
         first_keys = {part['key'] for part in first_day['parts']}
         self.assertIn('d1', first_keys)
         self.assertNotIn('size', first_keys, 'Do not count the first day twice')

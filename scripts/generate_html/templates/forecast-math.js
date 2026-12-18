@@ -304,7 +304,7 @@
   }
 
   const vehicleScoreRules = Object.freeze([
-    {key:'series', label:'车系与年款', weight:.10, rule:'按配置权重封顶。同车系不同年款 100%，同车系其他版本 65%，不同车系 0%。'},
+    {key:'series', label:'车系与年款', weight:.05, rule:'按配置权重封顶。同车系不同年款 100%，同车系其他版本 65%，不同车系 0%。'},
     {key:'price', label:'价格相似度', weight:.08, rule:'按配置权重封顶。两车起售价取低价除以高价。', missing:'任一方缺价时不计分。'},
   ]);
 
@@ -317,7 +317,7 @@
 
   const vehicleWeights = Object.fromEntries(vehicleScoreRules.map(({key,weight})=>[key,weight]));
   const smallScoreWeights = Object.freeze({
-    slope:.40, d1:.18, size:.14, tier:.04, node:.025, energy:.015, days:.02, ...vehicleWeights,
+    slope:.40, d1:.205, size:.165, tier:.04, node:.025, energy:.015, days:.02, ...vehicleWeights,
   });
 
   function smallScoreObservation(target, today, actual, history, generatedAt) {
@@ -589,7 +589,7 @@
     });
   }
 
-  const smallHourlyScoreWeights=Object.freeze({release_hour:.16,hour_slope:.41,hour_progress:.25,...vehicleWeights});
+  const smallHourlyScoreWeights=Object.freeze({release_hour:.16,hour_slope:.435,hour_progress:.275,...vehicleWeights});
 
   function smallHourlyReferenceScore(item = {}, current = {}, minimumEvidence = 1, weights = smallHourlyScoreWeights) {
     const hours = (current.hours || []).filter(row => Number.isInteger(row.hour) && Number.isFinite(row.orders) && row.orders >= 0);
@@ -825,7 +825,7 @@
     return {weeks:pairs.map(row=>row.week),current:pairs.map(row=>row.level),reference:pairs.map(row=>lookup.get(row.week))};
   }
 
-  const steadyScoreWeights = Object.freeze({tier:.04,energy:.04,node:.04,launch_shape:.49,steady_shape:.21,...vehicleWeights});
+  const steadyScoreWeights = Object.freeze({tier:.04,energy:.04,node:.04,launch_shape:.515,steady_shape:.235,...vehicleWeights});
 
   function steadyReferenceStart(today) {
     const date = new Date(today+'T00:00:00Z');
