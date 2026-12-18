@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 import re
+import shutil
 import stat
 import time
 from contextlib import contextmanager
@@ -297,7 +298,6 @@ def publish_index(report, name, edition, params, if_missing):
     # Publish the index only after all of its immutable CSVs are available.
     destination = report.parent
     batches = destination / '批次'
-    index = (batches / name / '回测报告.html').read_text(encoding='utf-8')
     info = dict(revision=name, generated_at=datetime.now().isoformat(timespec='seconds'),
                 cutoff=edition.cutoff, signature=edition.signature, params=params,
                 snapshot_at=edition.snapshot_at, source_sha256=edition.source_sha256)
@@ -309,11 +309,18 @@ def publish_index(report, name, edition, params, if_missing):
 
     online = batches / name / 'online.html'
     online.write_text(linked(online.read_text(encoding='utf-8')), encoding='utf-8')
-    index = linked(index)
-    with tempfile.NamedTemporaryFile(dir=destination, mode='w', encoding='utf-8', delete=False) as handle:
-        handle.write(index)
+    # Header and CSV links precede all embedded data. Copy the large inline
+    # blocks verbatim instead of rebuilding the whole report for each link.
+    handle = tempfile.NamedTemporaryFile(dir=destination, delete=False)
     temporary = Path(handle.name)
     try:
+        with handle, (batches / name / '回测报告.html').open('rb') as source:
+            for line in source:
+                if line.lstrip().startswith(b'<script type="application/json"'):
+                    handle.write(line)
+                    shutil.copyfileobj(source, handle)
+                    break
+                handle.write(linked(line.decode('utf-8')).encode('utf-8'))
         if params != study.version():
             raise RuntimeError('发布前算法或参数版本已变化，请重新运行')
         if if_missing:

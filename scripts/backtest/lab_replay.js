@@ -112,6 +112,26 @@ const ComparisonReplay=(()=>{
     return Math.min((days?elapsed:weeks*7)/(7*blendWeeks),1);
   }
 
+  function chunkReader(size,load){
+    const chunks=new Map();
+    return async(name,index)=>{
+      const part=Math.floor(index/size),key=name+'-'+part;
+      try{
+        if(!chunks.has(key)){
+          const task=load(name,part);
+          chunks.set(key,task);
+          task.catch(()=>chunks.delete(key));
+          if(chunks.size>64)chunks.delete(chunks.keys().next().value);
+        }
+        const record=(await chunks.get(key))[index%size];
+        if(record===undefined)throw Error('批次记录缺失');
+        return record;
+      }catch(cause){
+        throw Object.assign(Error('回测输入分块读取失败 '+key+': '+cause.message),{inputChunk:true});
+      }
+    };
+  }
+
   function create(bundle){
     const memory=new Map(),models=new Map(),schemas=new Map();
     const rankings=new Map();
@@ -193,5 +213,5 @@ const ComparisonReplay=(()=>{
     }
     return {calculate,schemas};
   }
-  return {create,trendShape,dateKey,metricKey,pointKey,ownWeight};
+  return {create,chunkReader,trendShape,dateKey,metricKey,pointKey,ownWeight};
 })();

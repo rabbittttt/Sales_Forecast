@@ -18,6 +18,34 @@ import study
 
 
 class ComparisonTests(TestCase):
+    def test_verification_sends_only_an_index_and_reads_frozen_chunks(self):
+        import lab_engine
+        import report
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pool = ['payload-' + str(i) for i in range(130)]
+            snapshots = {str(i): {'history': [0, i, i]} for i in range(130)}
+            inputs = dict(key='test', points=snapshots, pool=pool)
+            index = report.stage_inputs(root, inputs)
+            points = [{'cutoff': '129'}, {'cutoff': '64'}, {'cutoff': '0'}]
+            with patch.object(lab_engine, 'browser_runtime', return_value=('node', {})), \
+                 patch.object(lab_engine, 'bundle', return_value='calculator'), \
+                 patch.object(lab_engine.subprocess, 'run', return_value=Mock(stdout='[]')) as worker:
+                lab_engine._run_checks(dict(index, directory=tmp, chunkSize=report.CHUNK_SIZE,
+                                            pool=pool), points)
+            raw = worker.call_args.kwargs['input']
+            self.assertNotIn('payload-', raw)
+            sent = json.loads(raw)
+            self.assertEqual(sent['inputs'], index)
+            self.assertEqual(sent['points'], points)
+
+            def read(name, offset):
+                chunk, item = divmod(offset, sent['chunkSize'])
+                return json.loads((root / f'{name}-{chunk}.json').read_bytes())[item]
+            for key, position in sent['inputs']['points'].items():
+                ids = read('points', position)['history']
+                self.assertEqual([read('pool', i) for i in ids], [pool[0], pool[int(key)], pool[int(key)]])
+
     def test_real_calendar_origin_is_relative_to_each_activity(self):
         self.assertEqual(selection.relative_week(date(2025, 12, 31), date(2026, 1, 5)), 2)
         self.assertEqual(selection.relative_week(date(2025, 12, 29), date(2026, 1, 5)), 2)

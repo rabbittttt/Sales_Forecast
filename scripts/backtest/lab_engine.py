@@ -117,7 +117,9 @@ def bundle():
 
 def _run_checks(inputs, points):
     node, env = browser_runtime()
-    source = dict(calculator=bundle(), inputs=inputs, points=points)
+    # Never serialize the whole compressed pool into one Node or CDP string.
+    source = dict(calculator=bundle(), inputs=dict(key=inputs['key'], points=inputs['points']),
+                  directory=inputs['directory'], chunkSize=inputs['chunkSize'], points=points)
     result = subprocess.run([node, str(HERE / 'verify.js')], input=study.json_text(source),
                             text=True, encoding='utf-8', stdout=subprocess.PIPE, env=env, check=True)
     return json.loads(result.stdout)

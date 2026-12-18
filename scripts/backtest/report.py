@@ -2,6 +2,7 @@
 from pathlib import Path
 from collections import defaultdict
 import csv
+from hashlib import sha256
 from html import escape
 import json
 import re
@@ -33,25 +34,31 @@ def csv_file(path, header, rows):
         writer.writerows(rows)
 
 
-def compact_data(out, content):
-    """Index the same immutable results for HTTP. The offline copy stays self-contained."""
+CHUNK_SIZE = 64
+
+
+def write_chunks(out, name, records):
     import study
-    size = 64
+    for start in range(0, len(records), CHUNK_SIZE):
+        path = out / f'{name}-{start // CHUNK_SIZE}.json'
+        path.write_text(study.json_text(records[start:start+CHUNK_SIZE]), encoding='utf-8')
 
-    def chunks(name, records):
-        for start in range(0, len(records), size):
-            path = out / f'{name}-{start // size}.json'
-            path.write_text(study.json_text(records[start:start+size]), encoding='utf-8')
 
-    def mapping(name, records):
-        chunks(name, list(records.values()))
-        return {key: i for i, key in enumerate(records)}
+def indexed_chunks(out, name, records):
+    write_chunks(out, name, list(records.values()))
+    return {key: i for i, key in enumerate(records)}
 
-    inputs = content['inputs']
-    chunks('pool', inputs['pool'])
-    result = dict(stages=STAGE, metrics=METRIC, chunkSize=size,
-                  inputs=dict(key=inputs['key'], points=mapping('points', inputs['points'])),
-                  curves=mapping('curves', content['curves']))
+
+def stage_inputs(out, inputs):
+    """Verification and HTTP replay read exactly the same masked snapshots."""
+    write_chunks(out, 'pool', inputs['pool'])
+    return dict(key=inputs['key'], points=indexed_chunks(out, 'points', inputs['points']))
+
+
+def compact_data(out, content, index):
+    """Index the same immutable results for HTTP. The offline copy stays self-contained."""
+    result = dict(stages=STAGE, metrics=METRIC, chunkSize=CHUNK_SIZE,
+                  inputs=index, curves=indexed_chunks(out, 'curves', content['curves']))
     keep = set(('id stage model label day metric asOf cutoff start end activity method prediction actual '
                 'error pending settled status skip mismatch check baseline reason hourEnd hours preOpen '
                 'periodStart periodEnd params source stamp unexplained referenceKey').split())
@@ -61,7 +68,7 @@ def compact_data(out, content):
         for row in content[name]:
             result[name].append(dict({k:v for k,v in row.items() if k in keep}, chunkIndex=len(details)))
             details.append(row)
-    chunks('details', details)
+    write_chunks(out, 'details', details)
     return result
 
 
@@ -74,7 +81,8 @@ def publish(out, rows, edition, days):
     signature = edition.signature
     inputs = lab_inputs.build(edition, rows)
     from lab_engine import verify
-    verify(inputs, rows)
+    index = stage_inputs(out, inputs)
+    verify(dict(index, directory=str(out.resolve()), chunkSize=CHUNK_SIZE), rows)
     curves = lab_inputs.actual_curves(edition, rows)
     parameters = {'testBatch': study.test_batch(signature)}
     import intervals
@@ -136,8 +144,12 @@ def publish(out, rows, edition, days):
     summary = summarize(rows)
     if summary:
         csv_file(out / '方法对比.csv', list(summary[0]), ([item.get(k) for k in summary[0]] for item in summary))
-    content = {'tuning':parameters, 'archived':archived, 'inputs':inputs, 'curves':curves, 'rows':rows, 'summary':summary, 'stages':STAGE, 'metrics':METRIC}
-    payload = json.dumps(content, ensure_ascii=False, allow_nan=False, separators=(',', ':')).replace('<', r'\u003c')
+    content = {'tuning':parameters, 'archived':archived, 'curves':curves, 'rows':rows, 'summary':summary, 'stages':STAGE, 'metrics':METRIC}
+    # Keep the offline file self-contained without asking the browser to
+    # materialize the entire base64 pool as a single DOM / JSON string.
+    pool_count = (len(inputs['pool']) + CHUNK_SIZE - 1) // CHUNK_SIZE
+    content['inputs'] = dict(key=inputs['key'], points=inputs['points'], poolChunkSize=CHUNK_SIZE, poolChunks=pool_count)
+    payload = study.json_text(content).replace('<', r'\u003c')
     meta = (f"数据判定日 {edition.as_of.isoformat()}　·　实绩截至 {edition.cutoff}　·　现有汇总回算"
             f"　·　收盘日序 {escape(days)}　·　平销按锁单验真，不代表交付")
     if parameters['testBatch']:
@@ -146,8 +158,9 @@ def publish(out, rows, edition, days):
     {BASIS}
     <code>{escape(metadata)} · {escape(str(rows[0].get('params','')) if rows else '')}</code></details>
     <p><a href="方法对比.csv">方法对比</a>　<a href="分时点汇总.csv">分时点汇总</a>　<a href="回测明细.csv">回测明细</a></p>"""
-    (out / '回测报告.html').write_text(render_view(meta, appendix, payload), encoding='utf-8')
-    compact = study.json_text(compact_data(out, content)).replace('<', r'\u003c')
+    chunks = ((out / f'pool-{part}.json').read_bytes() for part in range(pool_count))
+    write_offline(out / '回测报告.html', render_view(meta, appendix, payload), chunks)
+    compact = study.json_text(compact_data(out, content, index)).replace('<', r'\u003c')
     (out / 'online.html').write_text(render_view(meta, appendix, compact), encoding='utf-8')
 
 
@@ -157,6 +170,39 @@ BASIS = """<p>活动日程按当前配置重建，历史补录、人工改参和
 
 
 DATA_TAG = '<script type="application/json" id="study-data">'
+POOL_TAG = b'<script type="application/json" id="pool-'
+
+
+def write_offline(path, html, chunks):
+    """Keep each pool block independently readable, even on a file:// page."""
+    before, after = html.split(DATA_TAG, 1)
+    with path.open('wb') as handle:
+        handle.write(before.encode('utf-8'))
+        for part, chunk in enumerate(chunks):
+            handle.write(POOL_TAG + str(part).encode() + b'">')
+            handle.write(chunk.replace(b'<', b'\\u003c'))
+            handle.write(b'</script>\n')
+        handle.write((DATA_TAG + after).encode('utf-8'))
+
+
+def read_shell(path):
+    """Strip the inline pool for view refresh, preserving its bytes and order."""
+    digest = sha256()
+    chunks = []
+    shell = bytearray()
+    with path.open('rb') as source:
+        for line in source:
+            digest.update(line)
+            block = line.strip()
+            if not block.startswith(POOL_TAG):
+                shell.extend(line)
+                continue
+            prefix = POOL_TAG + str(len(chunks)).encode() + b'">'
+            if not block.startswith(prefix) or not block.endswith(b'</script>'):
+                raise ValueError('回测输入分块格式不兼容，未覆盖原报告')
+            start = source.tell() - len(line.lstrip()) + len(prefix)
+            chunks.append((start, len(block) - len(prefix) - len(b'</script>')))
+    return shell.decode('utf-8'), chunks, digest.digest()
 
 
 def render_view(meta, appendix, payload):
@@ -196,7 +242,7 @@ def refresh_view():
     """Rebuild the private index only. Its batch links and model outputs stay frozen."""
     if REPORT.resolve(strict=True) != REPORT:
         raise ValueError('回测报告路径重定向，已停止刷新')
-    original = REPORT.read_bytes().decode('utf-8')
+    original, chunks, fingerprint = read_shell(REPORT)
     front, marker, rest = original.partition(DATA_TAG)
     payload, closing, _ = rest.partition('</script>')
     header, details, content = front.partition('<details><summary>口径与样本</summary>')
@@ -213,6 +259,8 @@ def refresh_view():
             or not all(isinstance(data.get(k), dict) for k in ('stages', 'metrics'))
             or not (isinstance(data.get('timing'), dict) or isinstance(data.get('inputs'), dict))):
         raise ValueError('回测数据结构不兼容，未覆盖原报告')
+    if len(chunks) != (data.get('inputs') or {}).get('poolChunks', 0):
+        raise ValueError('回测输入分块不完整，未覆盖原报告')
     if 'steadyPairs' in data and '<code>' in appendix:
         # Keep the immutable payload and links, but retire the old decision notes and tables.
         appendix = re.sub(r'(<summary>口径与样本</summary>).*?<code>', r'\1\n    ' + BASIS + '\n    <code>',
@@ -236,8 +284,20 @@ def refresh_view():
     with tempfile.NamedTemporaryFile(dir=REPORT.parent, delete=False) as handle:
         temporary = Path(handle.name)
     try:
-        temporary.write_bytes(html.encode('utf-8'))
-        if REPORT.read_bytes().decode('utf-8') != original:
+        if chunks:
+            with REPORT.open('rb') as source:
+                def blocks():
+                    for start, length in chunks:
+                        source.seek(start)
+                        yield source.read(length)
+                write_offline(temporary, html, blocks())
+        else:
+            temporary.write_bytes(html.encode('utf-8'))
+        current = sha256()
+        with REPORT.open('rb') as source:
+            for block in iter(lambda: source.read(1024 * 1024), b''):
+                current.update(block)
+        if current.digest() != fingerprint:
             raise ValueError('报告已由其他任务更新，请重试')
         if compact:
             dynamic_html = render_view(meta[1], appendix, compact)

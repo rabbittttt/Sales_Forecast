@@ -9,27 +9,21 @@
     if(integrated)parent.postMessage({type,values},location.protocol==='file:'?'*':location.origin);
   }
   const data=JSON.parse(document.querySelector('#study-data').textContent);
-  // The offline HTML contains the same arrays in full. HTTP requests stay
+  // The offline HTML carries its own pool blocks. HTTP requests stay
   // pinned to the batch in the CSV links, including during an index refresh.
   if(data.chunkSize){
     const base=new URL('.',document.querySelector('a[href$="方法对比.csv"]').href);
-    const chunks=new Map();
-    data.read=async(name,index)=>{
-      const file=name+'-'+Math.floor(index/data.chunkSize)+'.json';
-      if(!chunks.has(file)){
-        const task=fetch(new URL(file,base)).then(res=>{
-          if(!res.ok)throw Error('批次文件读取失败');
-          return res.json();
-        });
-        chunks.set(file,task);
-        task.catch(()=>chunks.delete(file));
-        if(chunks.size>64)chunks.delete(chunks.keys().next().value);
-      }
-      const record=(await chunks.get(file))[index%data.chunkSize];
-      if(record===undefined)throw Error('批次记录缺失');
-      return record;
-    };
+    data.read=ComparisonReplay.chunkReader(data.chunkSize,async(name,part)=>{
+      const res=await fetch(new URL(name+'-'+part+'.json',base));
+      if(!res.ok)throw Error('批次文件读取失败');
+      return res.json();
+    });
     data.inputs.read=data.read;
+  }else if(data.inputs?.poolChunkSize){
+    data.inputs.read=ComparisonReplay.chunkReader(data.inputs.poolChunkSize,async(name,part)=>{
+      if(name!=='pool')throw Error('回测输入索引无效');
+      return JSON.parse(document.getElementById('pool-'+part).textContent);
+    });
   }
   const el=id=>document.getElementById(id);
   const escape=value=>String(value??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

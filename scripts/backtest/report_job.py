@@ -159,7 +159,14 @@ class ReportJob:
                     elif match := re.search(r'方案 A 核对 (\d+/\d+)', line):
                         with self.lock:
                             self.progress = '核对 A ' + match[1]
-                    if 'playwright' in line.lower() or 'browserType.launch' in line:
+                    # A CalledProcessError can mention playwright/driver/node.exe
+                    # even when Node failed before launching a browser.
+                    if 'ERR_STRING_TOO_LONG' in line or 'Cannot create a string longer than' in line:
+                        message = '回测数据超过单次处理的长度上限'
+                    elif '回测输入分块读取失败' in line:
+                        message = '回测方案输入读取失败'
+                    elif ('browserType.launch:' in line or '回测缺少浏览器运行环境' in line
+                          or re.search(r"Cannot find module ['\"][^'\"]*playwright|No module named ['\"]playwright", line, re.I)):
                         message = '回测浏览器环境不可用'
                     elif '未找到可回测的历史活动' in line:
                         message = '没有可回测的历史活动'

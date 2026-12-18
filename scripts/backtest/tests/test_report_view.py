@@ -102,6 +102,26 @@ class ReportViewTests(unittest.TestCase):
                 self.assertIn('<code>batch-id</code>', view)
                 self.assertIn(self.payload, view)
 
+    def test_refresh_preserves_inline_blocks_and_excludes_them_from_online_shell(self):
+        data = json.loads(self.payload)
+        data['inputs'] = dict(points={}, poolChunkSize=64, poolChunks=2)
+        html = self.old.replace(self.payload, json.dumps(data)).replace(
+            report.DATA_TAG, '\n    ' + report.DATA_TAG)
+        chunks = [b'["QUJD","REVG"]', b'["QUJD"]']
+        report.write_offline(self.path, html, chunks)
+        online = self.path.parent / '批次' / '20260103-011213-0123abcd' / 'online.html'
+        online.parent.mkdir(parents=True)
+        online.write_text(report.DATA_TAG+'{"chunkSize":64}</script>', encoding='utf-8')
+        for _ in range(2):
+            report.refresh_view()
+            raw = self.path.read_bytes()
+            for i, block in enumerate(chunks):
+                self.assertIn(report.POOL_TAG + str(i).encode() + b'">' + block + b'</script>', raw)
+            self.assertNotIn(report.POOL_TAG, online.read_bytes())
+        self.path.write_bytes(raw.replace(b'id="pool-1"', b'id="pool-3"'))
+        with self.assertRaisesRegex(ValueError, '分块'):
+            report.refresh_view()
+
     def test_incompatible_reports_leave_previous_index_intact(self):
         for value in ('<html>旧报告</html>', self.old.replace(self.payload, '{}'),
                       self.old.replace('0123abcd/回测明细', '0123ffff/回测明细'),

@@ -95,6 +95,22 @@ class ReportRouteTests(unittest.TestCase):
             self.assertEqual(self.request('/forecast/backtest/?section=overview')[2], b'complete')
             launch.assert_called_once()
 
+    def test_node_path_does_not_mask_the_report_failure(self):
+        from io import StringIO
+        from unittest.mock import MagicMock
+        job = ReportJob(self.report / '回测报告.html')
+        for error, expected in (
+                ("code: 'ERR_STRING_TOO_LONG'", '回测数据超过单次处理的长度上限'),
+                ("Error: 回测输入分块读取失败 pool-0", '回测方案输入读取失败'),
+                ('Error: browserType.launch: Executable not found', '回测浏览器环境不可用'),
+                ("Error: Cannot find module 'playwright'", '回测浏览器环境不可用'),
+                ('Error: unrelated', '回测报告生成失败')):
+            with self.subTest(error=error), self.assertLogs('report_job', 'ERROR'):
+                process = MagicMock(returncode=1)
+                process.stdout = StringIO(error+'\nCalledProcessError: /playwright/driver/node.exe verify.js\n')
+                job._watch(process)
+                self.assertEqual(job.status()['message'], expected)
+
     def test_failed_report_job_is_logged_and_requires_explicit_retry(self):
         job = self.server.report_job = ReportJob(self.report / '回测报告.html')
         self.addCleanup(job.close)
