@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');
 const {test}=require('node:test');
-const {relativeWeek,paired,isQuick}=require('../comparison.js');
+const {relativeWeek,paired,isQuick,isScoringPoint,preset,diagnostics}=require('../comparison.js');
 
 test('relative weeks at year boundary, weekly origins independent of dates',()=>{
   assert.equal(relativeWeek('2025-12-31','2025-12-31'),1);
@@ -19,6 +19,8 @@ test('paired sample is identical across 3 plans, excludes unsettled and missing 
   const result=paired(rows,[0,1,2],pick);
   assert.equal(result.count,3);
   assert.deepEqual(result.values[0],{accuracy:87.5,bias:-10});
+  assert.equal(result.checks[0].wape,12.5);
+  assert.equal(paired([{actual:1,p:[4]}],[0],pick).checks[0].wape,300);
   assert.deepEqual(result.values[1],{accuracy:91,bias:36});
   assert.equal(paired(rows,[0,2],pick).values[1].accuracy,98.75);
   assert.deepEqual(paired([{actual:0,p:[5]}],[0],pick).values[0],{accuracy:null,bias:5});
@@ -88,6 +90,47 @@ test('overlapping launch reuses ranks only with identical small-order evidence',
   evaluate({scores:{'small.hourly':{size:10}}});
   evaluate({},910);
   assert.equal(calls,5);
+  evaluate({scoring:'levels'});
+  evaluate({scoring:'adaptive'});
+  evaluate({scoring:'adaptive',main:80});
+  assert.equal(calls,7);
+});
+
+test('rule presets preserve current defaults and separate the launch experiment from small and steady',()=>{
+  assert.deepEqual(preset('launch',0),{});
+  assert.deepEqual(preset('launch',1),{scoring:'levels'});
+  assert.deepEqual(preset('launch',2),{scoring:'adaptive'});
+  assert.deepEqual(preset('small',1),{});
+  assert.deepEqual(preset('small',2),{scoring:'adaptive'});
+  assert.deepEqual(preset('steady',2),{});
+  for(const day of [1,2,3,4,6,7,13,14,20,21,27,28])assert.ok(isScoringPoint({stage:'launch',day}));
+  assert.ok(isScoringPoint({stage:'small',preOpen:true,day:0}));
+  assert.ok(!isScoringPoint({stage:'small',day:1,hourEnd:8}));
+});
+
+test('coverage counts non-forecasts, switches require matched consecutive closes in all plans',()=>{
+  const before={actual:100,p:[100,120,100],ref:['A','A','A']};
+  const closed={stage:'launch',day:4,actual:100,p:[100,100,100],ref:['B','A','B'],before};
+  const rows=[closed,closed,{...closed,actual:0,p:[0,null,0]},
+    {...closed,actual:null},{...closed,pending:true},{...closed,mismatch:true},
+    {...closed,before:null},{...closed,before:{...before,ref:['A','A',null]}}];
+  const summary=diagnostics(rows,[0,1,2],(r,i)=>r.p[i],r=>r.before,(r,i)=>r.ref[i]);
+  assert.deepEqual(summary.map(t=>[t.produced,t.total,t.changed,t.comparable]),[[4,4,1,1],[3,4,0,1],[4,4,1,1]]);
+});
+
+test('launch comparison tracks actual selections per target, no lock rate means no lock forecast',()=>{
+  const {extract}=require('node:vm').runInNewContext(script.replace('pointKey,ownWeight};','pointKey,ownWeight,extract};')+'; ComparisonReplay');
+  const scenario={available:true,gross:120,small:70,direct:50,rows:[]};
+  const root={_forecastComparison:{name:'M',scenarios:{progress:scenario,parameter:{...scenario,lock:0}}},
+    querySelectorAll:s=>[{value:s.split('"')[1]}],querySelector:()=>null};
+  const out=extract(root,{stage:'launch',model:'M',hasSmall:true});
+  assert.equal(out['进度法/lock'].prediction,null);
+  assert.match(out['进度法/lock'].reason,/锁单率/);
+  assert.equal(out['参数法/lock'].prediction,0);
+  assert.equal(out['进度法/gross'].prediction,120);
+  assert.deepEqual(JSON.parse(out['进度法/gross'].referenceKey),[['small_progress'],['direct_progress']]);
+  assert.deepEqual(JSON.parse(out['参数法/lock'].referenceKey),[['conversion'],['direct_share'],['lock']]);
+  assert.deepEqual(JSON.parse(out['参数法/small_to_big'].referenceKey),[['conversion']]);
 });
 
 test('weekly extraction preserves opening week, missing weeks and observed zero',()=>{

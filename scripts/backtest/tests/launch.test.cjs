@@ -61,7 +61,23 @@ test('high share is left unchanged and a real zero remains scoreable', async () 
   const gross = rows.find(r => r.method === '参数法' && r.metric === 'gross');
   assert.equal(gross.direct_share, .95);
   assert.deepEqual(applied, []);
-  assert.deepEqual(rows[0], {method: '进度法', metric: 'small_to_big', prediction: 0, predictedParts: {small_to_big: 0, direct: 7, gross: 7}, reason: ''});
+  assert.deepEqual(rows[0], {method: '进度法', metric: 'small_to_big', prediction: 0, predictedParts: {small_to_big: 0, direct: 7, gross: 7, lock: null}, reason: ''});
+});
+
+test('both methods read the workspace lock total, including observed floors, zero and missing', async () => {
+  const {root} = workspace(.2, 0);
+  const scenarios = root._forecastComparison.scenarios;
+  scenarios.progress = {available: true, small: 12, direct: 90, gross: 102, lock: 0};
+  scenarios.parameter.lock = 83;
+  const rows = await readLaunch(root, {hasSmall: true});
+  assert.deepEqual(rows.filter(r => r.metric === 'lock').map(r => [r.method, r.prediction]),
+    [['进度法', 0], ['参数法', 83]]);
+  scenarios.parameter.lock = NaN;
+  const missing = (await readLaunch(root, {hasSmall: true})).filter(r => r.method === '参数法');
+  assert.equal(missing.find(r => r.metric === 'gross').prediction, 125);
+  const lock = missing.find(r => r.metric === 'lock');
+  assert.equal(lock.prediction, null);
+  assert.match(lock.reason, /大定到锁单率/);
 });
 
 test('no reservation stage has no conversion forecast or share stress', async () => {

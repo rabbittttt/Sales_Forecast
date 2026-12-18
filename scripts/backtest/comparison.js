@@ -1,10 +1,41 @@
 // The report owns all trial values. The original rows always remain read-only.
 const ComparisonLab=(()=>{
   'use strict';
-  const codes=['A','B','C'],names=['现行','试算','试算'],inks=['#667894','#2859f5','#c17714'];
+  const codes=['A','B','C'],inks=['#667894','#2859f5','#c17714'];
+  const rules={
+    launch:{current:'现行评分',levels:'累计比例',adaptive:'累计比例＋动态评分'},
+    small:{current:'现行评分',adaptive:'分阶段评分'}
+  };
+  function preset(stage,i){
+    if(stage==='launch'&&i===1)return {scoring:'levels'};
+    return i===2&&rules[stage]?{scoring:'adaptive'}:{};
+  }
+  const trialLabel=(stage,cfg)=>rules[stage]?.[cfg?.scoring]||'试算';
   const number=Number.isFinite;
   const quickDays=[1,3,7,14,21,28];
   const isQuick=r=>r.stage==='steady'?r.week<=4:r.hourEnd==null&&!r.hours&&quickDays.includes(r.day);
+  const isScoringPoint=r=>isQuick(r)||r.preOpen||(!r.hours&&r.hourEnd==null&&[2,4,6,13,20,27].includes(r.day));
+  const isClose=r=>r.stage!=='steady'&&r.day>0&&r.hourEnd==null&&!r.hours&&!r.preOpen;
+  const closeKey=(r,day)=>JSON.stringify([r.stage,r.activity,r.method,r.metric,day]);
+  function diagnostics(records,plans,lookup,previous,refs){
+    const valid=new Map();
+    for(const r of records){
+      if(!r.pending&&!r.mismatch&&number(r.actual))valid.set(r.activity||r,r);
+    }
+    const sample=[...valid.values()];
+    const transitions=[];
+    for(const r of sample){
+      if(!isClose(r)||r.day<2||r.skip)continue;
+      const before=previous(r);
+      if(!before||before.skip||before.mismatch||before.pending||!number(before.actual))continue;
+      if(plans.every(i=>[before,r].every(t=>number(lookup(t,i))&&refs(t,i))))transitions.push([before,r]);
+    }
+    return plans.map(i=>{
+      const produced=sample.filter(r=>!r.skip&&number(lookup(r,i))).length;
+      const changed=transitions.filter(([a,b])=>refs(a,i)!==refs(b,i)).length;
+      return {produced,total:sample.length,changed,comparable:transitions.length};
+    });
+  }
   function relativeWeek(start,date){
     const day=new Date(start).getUTCDay();
     return 1+Math.floor(((Date.parse(date)-Date.parse(start))/86400000+(day+6)%7)/7);
@@ -40,7 +71,7 @@ const ComparisonLab=(()=>{
       // Compare unrounded WAPE. Dropping a row leaves the same denominator
       // on both sides, so one linear pass suffices.
       const supported=sample.length>=3&&sample.every(r=>total>r.actual);
-      checks.push({win,tie,loss,recent:accuracy(recentError,lastTotal),
+      checks.push({win,tie,loss,wape:total?100*error/total:null,recent:accuracy(recentError,lastTotal),
         stable:!supported?null:benefit<=0?'未改善':gains.every(g=>benefit>g)?'均有改善':'依赖个别活动'});
     }
     return {count:sample.length,values,checks,recentN:recent.length};
@@ -59,26 +90,31 @@ const ComparisonLab=(()=>{
       if(!states[stage]){
         const stored=initial[stage];
         states[stage]={configs:stored?.configs||[{},null,null],drafts:stored?.drafts||[],
-          singles:stored?.singles||[],scored:[null,new Set(),new Set()],active:0,selected:null,common:false};
+          singles:stored?.singles||[],scored:[null,new Set(),new Set()],active:0,selected:null,common:!!stored?.common};
       }
       return states[stage];
     }
     const store=()=>{
       try{sessionStorage.setItem(storageKey,JSON.stringify({...initial,...Object.fromEntries(
-        Object.entries(states).map(([k,{configs,drafts,singles}])=>[k,{configs,drafts,singles}]))}))}catch{}
+        Object.entries(states).map(([k,{configs,drafts,singles,common}])=>[k,{configs,drafts,singles,common}]))}))}catch{}
     };
     const current=()=>state(el('stage').value);
     // Persist point estimates only. Recreate curves on demand after a reload.
     function saveTotals(stage,i){
       const config=state(stage).configs[i];
       if(!config||!data.inputs)return;
-      const totals=[];
+      // Many rows share the same pair. Keep references once per plan in
+      // sessionStorage so daily lock and volume targets can reuse the pair.
+      const totals=[],keys=new Map();
       for(const r of rows){
         if(r.stage!==stage||r.skip||!state(stage).scored[i].has(pointKey(r)))continue;
         const item=cache.get(address(r,config))?.[metricKey(r)];
-        if(item)totals.push([r.id,item.prediction]);
+        if(!item)continue;
+        const ref=item.referenceKey;
+        if(ref&&!keys.has(ref))keys.set(ref,keys.size);
+        totals.push([r.id,item.prediction,keys.get(ref)]);
       }
-      try{sessionStorage.setItem(storageKey+'/'+stage+i,JSON.stringify([config,totals]))}catch{}
+      try{sessionStorage.setItem(storageKey+'/'+stage+i,JSON.stringify([config,totals,[...keys.keys()]]))}catch{}
     }
     const enabled=s=>codes.map((_,i)=>i).filter(i=>s.configs[i]);
     const version=(stage,config)=>JSON.stringify([stage,config]);
@@ -96,8 +132,11 @@ const ComparisonLab=(()=>{
       return {...r,prediction:q,error:number(q)&&number(r.actual)?q-r.actual:null,
         waiting:!get(r,i),reason:r.skip||get(r,i)?.failure||entry?.reason||(!entry?'待试算':'')};
     }
-    const byPoint=new Map();
+    const byPoint=new Map(),closes=new Map();
+    const references=(r,i)=>i?item(r,i)?.referenceKey:r.referenceKey;
+    const previous=r=>closes.get(closeKey(r,r.day-1));
     for(const row of rows){
+      if(isClose(row))closes.set(closeKey(row,row.day),row);
       const k=pointKey(row);
       if(!byPoint.has(k))byPoint.set(k,[]);
       byPoint.get(k).push(row);
@@ -109,15 +148,15 @@ const ComparisonLab=(()=>{
         const config=state(stage).configs[i];
         if(!config)continue;
         try{
-          const [saved,results]=JSON.parse(sessionStorage.getItem(storageKey+'/'+stage+i)||'[]');
+          const [saved,results,keys=[]]=JSON.parse(sessionStorage.getItem(storageKey+'/'+stage+i)||'[]');
           if(JSON.stringify(config)!==JSON.stringify(saved))continue;
-          for(const [id,q] of results){
+          for(const [id,q,indexKey] of results){
             const row=index.get(id);
             if(row?.stage!==stage||!(q===null||Number.isSafeInteger(q)&&q>=0))continue;
             state(stage).scored[i].add(pointKey(row));
             const key=address(row,config);
             if(!cache.has(key))cache.set(key,{restored:true});
-            cache.get(key)[metricKey(row)]={prediction:q};
+            cache.get(key)[metricKey(row)]={prediction:q,referenceKey:keys[indexKey]};
           }
         }catch{}
       }
@@ -133,7 +172,7 @@ const ComparisonLab=(()=>{
       if(pending.has(key))return pending.get(key);
       if(!curve&&!Object.keys(config).length&&!r.skip&&Object.hasOwn(r,'baseline')){
         const entries={restored:true};
-        for(const t of byPoint.get(pointKey(r)))if(!t.skip)entries[metricKey(t)]={prediction:baseline(t),reason:t.reason};
+        for(const t of byPoint.get(pointKey(r)))if(!t.skip)entries[metricKey(t)]={prediction:baseline(t),reason:t.reason,referenceKey:t.referenceKey};
         cache.set(key,entries);
         return Promise.resolve(entries);
       }
@@ -169,33 +208,43 @@ const ComparisonLab=(()=>{
     function toolbar(){
       const s=current(),ids=enabled(s);
       const complete=i=>!i||cohort.every(r=>r.skip||r.mismatch||get(r,i));
-      const common=ids.length===3&&s.common;
+      const common=ids.length>=2&&s.common;
       const shared=common?paired(cohort,ids,amount):null;
       const stats=ids.map(i=>shared||paired(cohort,i?[0,i]:[0],amount));
+      const status=diagnostics(cohort,ids,amount,previous,references);
       const mismatch=rows.filter(r=>r.stage===visible()&&r.mismatch).length;
       const stability=[];
       const summary=codes.map((code,i)=>{
         const stat=stats[ids.indexOf(i)];
-        if(!stat)return '<button data-config="'+i+'" class="add-plan">＋ 添加方案 '+code+(s.drafts[i]?' · 草稿':'')+'</button>';
-        const index=common?i:(i?1:0),v=stat.values[index],check=stat.checks[index];
+        const name=trialLabel(visible(),s.configs[i]||s.drafts[i]||preset(visible(),i));
+        if(!stat)return '<button data-config="'+i+'" class="add-plan">＋ 添加方案 '+code+
+          (s.drafts[i]?' · 草稿':name!=='试算'?' · '+name:'')+'</button>';
+        const index=common?ids.indexOf(i):(i?1:0),v=stat.values[index],check=stat.checks[index];
+        const {produced,total,changed,comparable}=status[ids.indexOf(i)];
         const base=stat.values[0].accuracy;
         const change=i&&number(v.accuracy)&&number(base)?Math.round((v.accuracy-base)*10)/10:null;
         if(i)stability.push('方案 '+code+'　'+((common?!ids.every(complete):!complete(i))?'试算未完成':check.stable||'样本不足'));
         const recent=stat.recentN?'最近 '+stat.recentN+' 个活动 <span>'+pct(check.recent)+'</span>':'';
         const outcomes='<span>改善 '+check.win+'</span><span>持平 '+check.tie+'</span><span>恶化 '+check.loss+'</span>';
-        const scope=i?'<span class="same-base">同批 A '+pct(base)+'</span> ':'';
-        return '<button data-plan="'+i+'" aria-pressed="'+(s.active===i)+'"><span>'+dot(i)+' '+names[i]+'</span>'+
+        const scope=i&&!common?'<span class="same-base">同批 A '+pct(base)+'</span> ':'';
+        const coverage=complete(i)&&total?pct(produced*100/total)+' ('+produced+'/'+total+')':'—';
+        const switches=focusRow&&isClose(focusRow)&&focusRow.day>1?
+          '<small>较前日换车 '+(comparable?pct(changed*100/comparable)+' ('+changed+'/'+comparable+')':'—')+'</small>':'';
+        return '<button data-plan="'+i+'" aria-pressed="'+(s.active===i)+'"><span>'+dot(i)+' '+(i?name:'现行')+'</span>'+
           '<b>'+pct(v.accuracy)+'</b>'+(change===null?'':'<span class="plan-delta">'+(change>0?'+':'')+change+' 个百分点</span>')+
           '<small>'+scope+'<span>可比 '+stat.count+'/'+cohort.length+'</span>'+(!complete(i)?' · 未算完':'')+'</small>'+
-          '<small>净偏差 '+delta(v.bias)+' 台</small>'+
+          '<small class="plan-counts"><span>WAPE '+pct(check.wape)+'</span><span>净偏差 '+delta(v.bias)+' 台</span></small>'+
+          '<small>出数率 '+coverage+'</small>'+switches+
           (i&&stat.count?'<small class="plan-counts">'+outcomes+'</small><small>'+recent+'</small>':'')+'</button>';
       }).join('');
       const switcher=ids.length===3?'<button data-common aria-pressed="'+common+'">三方案同样本</button>':'';
+      const shortcut=rules[visible()]&&data.inputs&&ids.length===1&&!s.drafts.some(Boolean)&&!s.singles.some(Boolean)
+        ?'<button class="main" data-compare>对比评分规则</button>':'';
       return '<div class="comparison-tools"><div><strong>'+(ids.every(complete)?'整体准确率':'已试算样本准确率')+'</strong>　<span class="muted">'+escape(s.column)+' · '+
-        escape(focusRow?.method)+(common?' · 三方共同样本':ids.length>1?' · 分别与 A 配对':'')+' · 按实绩加权</span></div><div class="run-controls">'+
-        switcher+'<button data-config="'+(s.active||1)+'">调整参数</button>'+
+        escape(focusRow?.method)+(common?(ids.length===3?' · 三方共同样本':' · 两方共同样本'):ids.length>1?' · 分别与 A 配对':'')+' · 按实绩加权</span></div><div class="run-controls">'+
+        shortcut+switcher+'<button data-config="'+(s.active||1)+'">调整参数</button>'+
         (ids.length>1?'<button data-run="quick">快速试算</button><button data-run="full" class="main">完整回测</button>':'')+
-        '</div></div><div class="plan-row">'+summary+'</div>'+
+        '</div></div><div class="plan-row'+(ids.length===2?' two-plans':'')+'">'+summary+'</div>'+
         (mismatch?'<p class="high">本阶段方案 A 核对异常，已从对比中排除 '+mismatch+' 条</p>':'')+
         (stability.length?'<details class="stability"><summary>改善稳定性</summary><p>逐个剔除活动后与 A 比较 WAPE　<span>'+stability.join('　·　')+'</span></p></details>':'')+
         '<div id="job-status" role="status"></div>';
@@ -255,11 +304,17 @@ const ComparisonLab=(()=>{
       const previous=jobs.get(id);
       if(previous)previous.cancelled=true;
       s.active=i;
-      const list=scope==='single'?[selected]:rows.filter(r=>r.stage===stage&&(scope==='full'||isQuick(r)));
+      const extra=new Set();
+      if(scope==='rules')for(const r of cohort){
+        extra.add(r.label);
+        if(isClose(r)&&r.day>1)extra.add('D'+(r.day-1)+' 收盘');
+      }
+      const list=rows.filter(r=>r.stage===stage&&(scope==='full'||
+        (scope==='rules'?isScoringPoint(r)||extra.has(r.label):isQuick(r))));
       const unique=new Map(list.filter(r=>!r.skip).map(r=>[pointKey(r),r]));
       const priority=r=>r.label===selected.label?0:r.model===selected.model?1:2;
       const items=[...unique.values()].sort((a,b)=>priority(a)-priority(b));
-      const job={i,stage,name:{single:'单车试算',quick:'关键时点',full:'完整回测'}[scope],total:items.length,done:0,missing:0};
+      const job={i,stage,name:{rules:'评分对比 · 关键时点',quick:'关键时点',full:'完整回测'}[scope],total:items.length,done:0,missing:0};
       jobs.set(id,job);
       const start=performance.now();
       redraw();
@@ -295,6 +350,18 @@ const ComparisonLab=(()=>{
     // and its four forward windows. No row may borrow a later point forecast.
     function chart(r,ids,lines,curve){
       const steady=r.stage==='steady';
+      const host=el('plan-curve');
+      if(r.stage==='launch'&&r.metric==='lock'){
+        // The launch calculator supplies a terminal lock count only.
+        const values=[r.pending?null:r.actual,...lines.map((line,j)=>
+          ids[j]===0&&line?.prediction!==baseline(r)?null:line?.prediction)];
+        const maximum=Math.max(1,...values.filter(number));
+        host.innerHTML='<div class="curve-head"><strong>首销锁单总量（台）</strong></div>'+
+          values.map((v,j)=>'<div class="terminal-lock"><span>'+(j?'方案 '+codes[ids[j-1]]:'实绩')+
+            '</span><div><i style="width:'+(number(v)?100*v/maximum:0)+'%;background:'+
+            (j?inks[ids[j-1]]:'#16233d')+'"></i></div><b>'+num(v)+'</b></div>').join('');
+        return;
+      }
       let labels=[],actual=[];
       if(steady){
         const siblings=byPoint.get(pointKey(r));
@@ -322,7 +389,6 @@ const ComparisonLab=(()=>{
       const palette=['#16233d',...ids.map(i=>inks[i])];
       const titles=['实绩',...ids.map(i=>'方案 '+codes[i])];
       const values=[actual,...series],allValues=values.flat().filter(number);
-      const host=el('plan-curve');
       if(!labels.length||!allValues.length){
         host.innerHTML='<p class="muted">暂无可比的'+(steady?'周锁单':'日订单')+'数据</p>';return;
       }
@@ -416,7 +482,7 @@ const ComparisonLab=(()=>{
         if(i===0&&list[n]?.prediction!==r.prediction)return 'A 与原回放不一致，已隐藏 A 曲线';
         if(!number(list[n]?.prediction))return codes[i]+' '+list[n]?.reason;
       }).filter(Boolean);
-      if(curve===null)problems.push('本批次实绩曲线读取失败');
+      if(curve===null&&r.metric!=='lock')problems.push('本批次实绩曲线读取失败');
       if(r.actual===0)problems.push('实绩为零，仅计算台数偏差');
       el('plan-note').textContent=[...new Set(problems)].join(' · ');
       chart(r,ids,list,curve);
@@ -424,7 +490,7 @@ const ComparisonLab=(()=>{
     const groupLabels={
       small:'小订参考车','small.hourly':'D1 分时参考车',steady:'平销参考车',
       'launch.hourly':'D1 分时参考车','launch.small_progress':'小转大进度','launch.direct_progress':'直接大定进度',
-      'launch.conversion':'小订转化率','launch.direct_share':'直接大定占比',
+      'launch.conversion':'小订转化率','launch.direct_share':'直接大定占比','launch.lock':'大定到锁单率',
       'launch.daily':'到天分配','launch.daily_slope':'到天斜率'
     };
     const editor=el('parameters');
@@ -432,14 +498,17 @@ const ComparisonLab=(()=>{
     const fields=(config,stage)=>{
       const input=(name,title,v,min,max,step=1)=>'<label>'+escape(title)+'<input name="'+escape(name)+'" type="number" min="'+min+'" max="'+max+'" step="'+step+'" required value="'+escape(v)+'"></label>';
       const scores=[...replay.schemas].filter(([k])=>k.split('.')[0]===stage&&groupLabels[k]);
-      return '<label class="mode">参考车配比<select name="auto"><option value="auto">现行自动（70/30 或 80/20）</option><option value="fixed" '+(number(config.main)?'selected':'')+'>固定主辅权重</option></select></label>'+
+      const options=rules[stage];
+      const scoring=options?'<label>参考车评分规则<select name="scoring">'+Object.entries(options).map(([key,title])=>
+        '<option value="'+key+'" '+(config.scoring===key?'selected':'')+'>'+title+'</option>').join('')+'</select></label>':'';
+      return scoring+'<label class="mode">参考车配比<select name="auto"><option value="auto">现行自动（70/30 或 80/20）</option><option value="fixed" '+(number(config.main)?'selected':'')+'>固定主辅权重</option></select></label>'+
         '<div class="field-pair" id="pair">'+input('main','主参考（%）',config.main??70,0,100)+'<label>辅助参考（%）<output></output></label></div>'+
         (stage==='small'?input('cumulative','D1 分时累计权重（%），其余取近 3 小时',config.cumulative??50,0,100):'')+
         (stage==='steady'?input('blendWeeks','本车实绩权重升至 100% 的周数',config.blendWeeks??2,1,13):'')+
         (stage==='steady'?input('trend','趋势延续系数（%）',config.trend??100,0,100):'')+
         '<h3>日历系数</h3><div class="calendar">'+[['workday','工作日',1],['weekend','周末',1.15],['holiday','节假日',1.3]].map(
           ([k,t,v])=>input(k,t,config.calendar?.[k]??v,.01,5,.01)).join('')+'</div>'+
-        (scores.length?'<h3>评分权重（按比例归一）</h3>':'')+scores.map(([k,{defaults,labels}])=>
+        (scores.length?'<h3>基础评分权重（按比例归一）</h3>':'')+scores.map(([k,{defaults,labels}])=>
           '<details data-group="'+escape(k)+'"><summary>'+escape(groupLabels[k])+'</summary><div class="field-pair">'+
           Object.keys(defaults).map(key=>input(k+'/'+key,labels[key]||key,config.scores?.[k]?.[key]??Math.round(defaults[key]*100000)/1000,0,1000,'any')).join('')+
           '</div></details>').join('');
@@ -448,6 +517,8 @@ const ComparisonLab=(()=>{
       const form=editor.querySelector('form'),values=new FormData(form);
       if(!form.reportValidity())return false;
       const config={calendar:{},scores:{}};
+      const scoring=values.get('scoring');
+      if(scoring&&scoring!=='current'&&rules[visible()]?.[scoring])config.scoring=scoring;
       if(values.get('auto')==='fixed')config.main=Number(values.get('main'));
       for(const k of ['trend','blendWeeks','cumulative'])if(values.has(k))config[k]=Number(values.get(k));
       for(const k of ['workday','weekend','holiday'])config.calendar[k]=Number(values.get(k));
@@ -523,7 +594,7 @@ const ComparisonLab=(()=>{
     };
     async function edit(i){
       tab=i;
-      drafts=current().configs.map((c,i)=>structuredClone(current().drafts[i]||c||{}));
+      drafts=current().configs.map((c,i)=>structuredClone(current().drafts[i]||c||preset(visible(),i)));
       editor.innerHTML='<p>正在加载本阶段参数…</p>';
       editor.showModal();
       const stage=visible(),hasSchema=()=>[...replay.schemas.keys()].some(k=>k.split('.')[0]===stage);
@@ -546,10 +617,24 @@ const ComparisonLab=(()=>{
       if(!btn)return;
       const d=btn.dataset,s=current();
       if('config' in d)edit(+d.config);
-      if('common' in d){s.common=!s.common;redraw()}
+      if('compare' in d){
+        const stage=visible();
+        if(!focusRow||!rules[stage]||!data.inputs||enabled(s).length>1||s.drafts.some(Boolean)||s.singles.some(Boolean))return;
+        const trials=stage==='launch'?[1,2]:[2];
+        for(const i of trials)s.configs[i]=preset(stage,i);
+        s.common=true;
+        // Prefer the paired parameter forecast when both methods are visible.
+        if(stage==='launch'&&!el('method')?.value){
+          const peer=byPoint.get(pointKey(focusRow))?.find(r=>r.method==='参数法'&&r.metric===focusRow.metric&&r.label===focusRow.label);
+          if(peer)s.selected=peer.id;
+        }
+        store();
+        for(const i of trials)run(i,'rules');
+      }
+      if('common' in d){s.common=!s.common;store();redraw()}
       if('plan' in d){s.active=+d.plan;redraw()}
       if('run' in d){
-        for(const i of (s.active?[s.active]:enabled(s).slice(1)))run(i,d.run);
+        for(const i of (s.active&&!s.common?[s.active]:enabled(s).slice(1)))run(i,d.run);
       }
       if('cancel' in d){const j=jobs.get(visible()+d.cancel);if(j)j.cancelled=true}
       if(btn.classList.contains('heat')){
@@ -561,6 +646,6 @@ const ComparisonLab=(()=>{
     return {project,choose,toolbar,selected:(r,column)=>current().selected===r.id&&current().column===column,
       after(){notify();detail()}};
   }
-  return {create,relativeWeek,isQuick,paired};
+  return {create,relativeWeek,isQuick,isScoringPoint,paired,preset,diagnostics};
 })();
 if(typeof module==='object')module.exports=ComparisonLab;

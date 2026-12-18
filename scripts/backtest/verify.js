@@ -20,7 +20,9 @@ async function main(){
         for(const row of rows){
           try {
             const result=await window.replay.calculate(row,{});
-            values.push(Object.fromEntries(Object.entries(result).map(([key,value])=>[key,value.prediction])));
+            const entries=Object.entries(result);
+            values.push({...Object.fromEntries(entries.map(([key,value])=>[key,value.prediction])),
+              references:Object.fromEntries(entries.filter(([,v])=>v.referenceKey).map(([k,v])=>[k,v.referenceKey]))});
           } catch(error) {
             values.push({failure:error.message});
           }

@@ -11,7 +11,7 @@ from backtest_runtime import REPORT
 
 
 STAGE = {'small': '小订', 'launch': '首销', 'steady': '平销'}
-METRIC = {'small_orders': '总小订', 'small_to_big': '小转大', 'direct': '直接大定', 'gross': '总大定',
+METRIC = {'small_orders': '总小订', 'small_to_big': '小转大', 'direct': '直接大定', 'gross': '总大定', 'lock': '首销期锁单',
           'W1': '起报当周锁单', 'W2': '下周锁单', 'W3': '两周后锁单', 'W4': '三周后锁单', '4W': '四周锁单合计'}
 
 
@@ -54,7 +54,7 @@ def compact_data(out, content):
                   curves=mapping('curves', content['curves']))
     keep = set(('id stage model label day metric asOf cutoff start end activity method prediction actual '
                 'error pending settled status skip mismatch check baseline reason hourEnd hours preOpen '
-                'periodStart periodEnd params source stamp unexplained').split())
+                'periodStart periodEnd params source stamp unexplained referenceKey').split())
     details = []
     for name in ('rows', 'archived'):
         result[name] = []

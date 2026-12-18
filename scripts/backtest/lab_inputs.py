@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 import study
-from replay import DAY
+from replay import DAY, LAUNCH_DAILY
 
 
 def snapshot_key(cutoff, hour):
@@ -60,7 +60,7 @@ def actual_curves(edition, rows):
     for row in rows:
         if row['stage'] == 'steady' or row['activity'] in curves:
             continue
-        metrics = ('small_orders',) if row['stage'] == 'small' else ('small_to_big', 'direct', 'gross')
+        metrics = ('small_orders',) if row['stage'] == 'small' else LAUNCH_DAILY
         start = date.fromisoformat(row['start'])
         end = min(date.fromisoformat(row['end']), edition.as_of - DAY)
         curves[row['activity']] = {

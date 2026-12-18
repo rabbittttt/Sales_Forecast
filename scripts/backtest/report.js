@@ -140,7 +140,7 @@
       else if(label.includes('+')||['开订前','首销前'].includes(label))elapsed.push(label);
       else if(label.endsWith('收盘')){
         const day=parseInt(label.slice(1),10);
-        if(day<=3||day%7===0)regular.push(label);
+        if(day<=4||day%7===0)regular.push(label);
       }
     }
     const size=steady?8:key?9:12;

@@ -12,13 +12,43 @@ const ComparisonReplay=(()=>{
   const dateKey=r=>r.cutoff+(Number.isInteger(r.hourEnd)?'@'+r.hourEnd:'');
   const pointKey=r=>JSON.stringify([r.stage,r.activity,r.asOf,dateKey(r)]);
   const metricKey=r=>r.method+'/'+r.metric;
+  // Track the ordered main/auxiliary selections, not weights or chart overlays.
+  // Only compare the reference tasks used by this method and target.
+  function selectedReferences(root,point){
+    const saved=new Map();
+    function selected(task){
+      if(!saved.has(task)){
+        const selector=point.stage==='small'?'[data-small-ref]':'[data-forecast-ref="'+task+'"]';
+        saved.set(task,[...root.querySelectorAll(selector)].map(s=>s.value).filter(Boolean));
+      }
+      return saved.get(task);
+    }
+    return (method,metric)=>{
+      const tasks=[];
+      if(point.stage==='small')tasks.push('progress');
+      else if(point.stage==='launch'){
+        if(method==='参数法'){
+          if(point.hasSmall)tasks.push('conversion');
+          if(metric!=='small_to_big')tasks.push('direct_share');
+        }else{
+          if(point.hasSmall&&metric!=='direct')tasks.push('small_progress');
+          if(metric!=='small_to_big')tasks.push('direct_progress');
+        }
+        if(metric==='lock')tasks.push('lock');
+      }
+      const keys=tasks.map(selected);
+      return keys.length&&keys.every(a=>a.length)?JSON.stringify(keys):null;
+    };
+  }
   function extract(root,point){
     const entries={};
+    const references=selectedReferences(root,point);
     const set=(method,metric,amount,rows,field,reason)=>{
       const prediction=Number.isSafeInteger(amount)&&amount>=0?amount:null;
       const series=prediction===null?[]:(rows||[]).filter(row=>!row.actual&&row.date>=point.asOf)
         .map(row=>[row.date,Number.isFinite(row[field])?row[field]:null]);
-      entries[method+'/'+metric]={prediction,series,reason:prediction===null?(reason||'当前参数未出数'):''};
+      entries[method+'/'+metric]={prediction,series,referenceKey:prediction===null?null:references(method,metric),
+        reason:prediction===null?(reason||'当前参数未出数'):''};
     };
     if(point.stage==='small'){
       const f=root._smallForecastResult;
@@ -28,10 +58,12 @@ const ComparisonReplay=(()=>{
       if(root._forecastComparison?.name!==point.model)throw Error('首销回放对象不一致');
       for(const [id,method] of [['progress','进度法'],['parameter','参数法']]){
         const f=root._forecastComparison.scenarios[id];
-        for(const [metric,key] of Object.entries({gross:'gross',small_to_big:'small',direct:'direct'})){
+        for(const [metric,key] of Object.entries({gross:'gross',small_to_big:'small',direct:'direct',lock:'lock'})){
           const missing=metric==='small_to_big'&&!point.hasSmall;
+          const missingLock=metric==='lock'&&f.available&&!f.bridgeError&&!Number.isFinite(f.lock);
           set(method,metric,!missing&&f.available&&!f.bridgeError?f[key]:null,f.rows,metric,
-            missing?'无小订阶段':f.bridgeError||root.querySelector('[data-forecast-method-status="'+id+'"]')?.textContent);
+            missing?'无小订阶段':missingLock?'大定到锁单率缺失或无效':
+              f.bridgeError||root.querySelector('[data-forecast-method-status="'+id+'"]')?.textContent);
         }
       }
     }else{
@@ -98,7 +130,7 @@ const ComparisonReplay=(()=>{
         const group=task.startsWith('small.')&&task!=='small.hourly'?'small':task;
         const upstream=includeSmall&&task.startsWith('launch.')?
           [target?.small,target?.smallEstimated,config.cumulative,config.scores?.small,config.scores?.['small.hourly']]:null;
-        const k=JSON.stringify([key,task,calendar,config.scores?.[group],upstream]);
+        const k=JSON.stringify([key,task,config.scoring||'current',calendar,config.scores?.[group],upstream]);
         const prior=rankings.get(k);
         if(prior)return prior.map(([i,eligible,score])=>({item:history[i],eligible,score}));
         const ranked=compute();

@@ -6,7 +6,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(HERE), str(HERE.parent / 'generate_html')]
 
-from core.forecast_summary import DAILY_SHEET, GUIDE_SHEET, MASTER_SHEET, SMALL_HOURLY_SHEET, WEEKLY_SHEET, WorkbookView
+from core.forecast_summary import (DAILY_SHEET, GUIDE_SHEET, LAUNCH_HOURLY_SHEET, MASTER_SHEET,
+                                   SMALL_HOURLY_SHEET, WEEKLY_SHEET, WorkbookView)
 from replay import DAY, Edition, Sheet, checkpoints, steady_periods
 from report import metrics
 from run import score
@@ -24,6 +25,44 @@ class ReplayTests(unittest.TestCase):
         ]))
         self.assertEqual(edition.daily['M8'], {day - DAY: 15})
         self.assertEqual(edition.terminal_days['M8', 'gross'], {day: 100, day + DAY: 80})
+        self.assertEqual(edition.terminal_days['M8', 'lock'], {day: 70, day + DAY: 50})
+
+    def test_launch_lock_uses_complete_independent_window_and_visible_hour_prefix(self):
+        from lab_inputs import actual_curves
+        from run import expected
+        from selection import enrich
+        day = date(2025, 8, 25)
+        e = Edition(WorkbookView([
+            Sheet(GUIDE_SHEET, ('项目', '内容'), [('数据判定日期', day + 2*DAY)]),
+            Sheet(MASTER_SHEET, ('代际名', '首销开始', '首销结束', '首销开始小时', '总大定', '首销期锁单',
+                                 '大定到锁单率'), [('M8', day, day + DAY, 9, 70, 12, .17)]),
+            Sheet(DAILY_SHEET, ('代际名', '日期', '订单阶段', '大定', '交车锁单'), [
+                ('M8', day, '首销', 40, 12), ('M8', day + DAY, '首销', 30, 0)]),
+            Sheet(LAUNCH_HOURLY_SHEET, ('代际名', '日期', '小时', '小时大定', '小时交车锁单'), [
+                ('M8', day, 9, 10, 0), ('M8', day, 10, 20, 8)]),
+        ]))
+        points = list(checkpoints(e, None, {'launch'}, None))
+        before, hourly, close = points[0], points[1], points[-1]
+        self.assertEqual(expected(before, e)['参数法', 'lock'][0], 12)
+        self.assertNotIn(('进度法', 'lock'), expected(before, e))
+        for method in ('进度法', '参数法'):
+            self.assertEqual(expected(close, e)[method, 'lock'][0], 12)
+        self.assertEqual(actual_curves(e, points)[close['activity']]['lock'], [12, 0])
+        self.assertEqual(enrich(e, [dict(hourly, method='进度法', metric='lock')])[0]['observed'], 0)
+        self.assertEqual(enrich(e, [dict(close, method='参数法', metric='lock')])[0]['observed'], 12)
+        view = e.censored_book(day, 9)
+        self.assertEqual(view[MASTER_SHEET].rows[0][-2:], (None, None))
+        self.assertEqual(view[DAILY_SHEET].rows, [])
+        self.assertEqual(len(view[LAUNCH_HOURLY_SHEET].rows), 1)
+        e.terminal_days['M8', 'lock'][day + DAY] = None
+        self.assertIsNone(e.terminal('M8', 'lock'))
+        self.assertEqual(e.terminal('M8', 'gross'), 70)
+        e.terminal_days['M8', 'lock'] = {day: 0, day + DAY: 0}
+        self.assertIsNone(e.terminal('M8', 'lock'))  # Daily data disagrees with master.
+        e.masters['M8']['首销期锁单'] = 0
+        self.assertEqual(e.terminal('M8', 'lock'), 0)
+        e.as_of = day + DAY
+        self.assertIsNone(e.terminal('M8', 'lock'))
 
     def test_intraday_censors_day_total_future_hours_weeks_and_inferred_launch_time(self):
         day = date(2025, 3, 10)

@@ -26,7 +26,7 @@ from core.build_lock import file_lock
 from core.data_paths import assert_output_is_private, forecast_database_path, forecast_summary_path
 from core.summary_sqlite import open_workbook
 from core.summary_temp import publication_lock
-from replay import DAY, Edition, as_date, checkpoints, quantity, steady_periods
+from replay import DAY, LAUNCH_DAILY, Edition, as_date, checkpoints, quantity, steady_periods
 from backtest_runtime import OUTPUTS, REPORT, browser_runtime
 from report import publish
 import study
@@ -38,7 +38,7 @@ def expected(case, edition):
         return {('滚动平销', key): (edition.steady_actual(model, a, b), a.isoformat(), b.isoformat())
                 for key, (a, b) in steady_periods(as_date(case['asOf'])).items()}
     methods = ['小订预测'] if stage == 'small' else ['参数法'] if case.get('preOpen') else ['进度法', '参数法']
-    metrics = ['small_orders'] if stage == 'small' else ['small_to_big', 'direct', 'gross']
+    metrics = ('small_orders',) if stage == 'small' else LAUNCH_DAILY
     return {(method, metric): (edition.terminal(model, metric), '', '') for method in methods for metric in metrics}
 
 

@@ -18,7 +18,9 @@ from modules.sales_forecast import SalesForecastModule
 
 
 DAY = timedelta(days=1)
-METRICS = {'small_orders': '总小订', 'gross': '总大定', 'small_to_big': '总小转大', 'direct': '总直接大定'}
+LAUNCH_DAILY = {'small_to_big': '小转大', 'direct': '直接大定', 'gross': '大定', 'lock': '交车锁单'}
+METRICS = {'small_orders': '总小订', 'gross': '总大定', 'small_to_big': '总小转大', 'direct': '总直接大定',
+           'lock': '首销期锁单'}
 LAUNCH_OUTCOMES = {
     '总小转大', '小订转化率', '总大定', '总直接大定', '直接大定占比', '小订及首销期退订总数',
     '小订及首销期退订率', '首销期留存大定', '留存大定率', '首销期锁单', '留存大定到锁单率',
@@ -75,7 +77,7 @@ class Edition:
             if '小订' in stage:
                 self._put(self.terminal_days[model, 'small_orders'], day, r.get('小订数量'))
             if '首销' in stage.split('/'):
-                for metric, column in (('small_to_big', '小转大'), ('direct', '直接大定'), ('gross', '大定')):
+                for metric, column in LAUNCH_DAILY.items():
                     self._put(self.terminal_days[model, metric], day, r.get(column))
         for r in table_records(self.book, WEEKLY_SHEET):
             if r.get('订单阶段') == '平销' and '锁单选配比例' in str(r.get('锁单来源') or '').split('｜')[0]:
@@ -85,8 +87,8 @@ class Edition:
             self._put(point, r['小时'], r['小时小订'] if r.get('分时口径状态') == '有效' else None)
         for r in table_records(self.book, LAUNCH_HOURLY_SHEET):
             model, stamp = stage_name(r), as_date(r['日期'])
-            for metric, field in [('gross', '小时大定'), ('small_to_big', '小时小转大'), ('direct', '小时直接大定')]:
-                self._put(self.launch_hours[model, stamp, metric], r['小时'], r.get(field))
+            for metric, column in LAUNCH_DAILY.items():
+                self._put(self.launch_hours[model, stamp, metric], r['小时'], r.get('小时' + column))
         guide = table_records(self.book, GUIDE_SHEET)
         self.as_of = next(as_date(r.get('内容') or r.get('数据开始')) for r in guide if r.get('项目') == '数据判定日期')
 

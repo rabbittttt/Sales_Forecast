@@ -19,6 +19,29 @@ def _adapt(source, marker, replacement):
     return source.replace(marker, replacement)
 
 
+def _research_rules(source):
+    """Install trial rules only in the report's detached calculator."""
+    launch = (HERE / 'launch_scoring.js').read_text(encoding='utf-8')
+    small = (HERE / 'small_scoring.js').read_text(encoding='utf-8')
+    marker = 'const scoreSummary=(item,task,target)=>{'
+    source = _adapt(source, marker, launch + '\n' + marker)
+    marker = 'const rawParts=scoreParts(item,task,target,specs);'
+    source = _adapt(source, marker, marker + """
+      if(config.scoring==='levels'||config.scoring==='adaptive'){
+        const trial=researchLaunchScore({item,task,target,specs,rawParts});
+        return {...trial,score:trial.effectiveWeight?trial.score:-1};
+      }""")
+    source = _adapt(source, 'const eligible=!unavailable && summary.coverage',
+                    'const eligible=!unavailable && summary.eligible!==false && summary.coverage')
+    source = _adapt(source, 'todayIso,calendarType,planBridge:(stage,args)=>',
+                    'todayIso,calendarType,calendarProfile,calendarSimilarity,planBridge:(stage,args)=>')
+    marker = "const ranked=(task='progress')=>{"
+    source = _adapt(source, marker, small + '\n' + marker)
+    return _adapt(source, 'hourly?scoreHourly(item,current):scoreResult(item,target,current)',
+                  "hourly?scoreHourly(item,current):config.scoring==='adaptive'?"
+                  "adaptiveSmallScore(task,item,target,current):scoreResult(item,target,current)")
+
+
 def bundle():
     def read(name):
         return (TEMPLATES / name).read_text(encoding='utf-8')
@@ -53,6 +76,7 @@ def bundle():
                     'shape=date=>trendShape(ratio,dailyRatio,Math.round((Date.parse(date)-Date.parse(first))/86400000),config.trend)')
     source = _adapt(source, 'const smallOrderWorkspace=renderSmallOrderWorkspace(data),steadyWorkspace=renderSteadyWorkspace(data);',
                     "const smallOrderWorkspace=point.includeSmall?renderSmallOrderWorkspace(data):'',steadyWorkspace=point.stage==='steady'?renderSteadyWorkspace(data):'';")
+    source = _research_rules(source)
     # Reuse ranks only for identical as-of evidence and task weights. A different
     # reference split reuses the same candidates. Never retain DOM nodes or targets.
     source = _adapt(source, "const rankedForTask=(task,target,limit=historyList.length)=>",
@@ -95,6 +119,7 @@ def bundle():
     return document.querySelector('.forecast-workspace');
     }""")
     math = _adapt(read('forecast-math.js'), 'startHour,cumulativeWeight=.5}', 'startHour,cumulativeWeight=mix}')
+    math = _adapt(math, '    recentDailySlopeEvidence,', '    dailySlopePairs, recentDailySlopeEvidence,')
     code = (HERE / 'lab_replay.js').read_text(encoding='utf-8')
     code = _adapt(code, '/* @workspace */', source)
     code = _adapt(code, '/* @math */', math)
@@ -145,6 +170,9 @@ def verify(inputs, rows):
         metric = row['method'] + '/' + row['metric']
         baseline = entry.get(metric)
         row['baseline'] = baseline
+        reference = entry.get('references', {}).get(metric)
+        if reference:
+            row['referenceKey'] = reference
         if metric not in entry or baseline != row['prediction']:
             row['mismatch'] = True
             row['check'] = entry.get('failure') or '与原回放不一致'

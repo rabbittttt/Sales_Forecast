@@ -3,7 +3,7 @@ const {evaluate} = require('./workspace.cjs');
 async function readLaunch(root, {hasSmall}) {
   const results = [];
   const scenarioNames = {progress: '进度法', parameter: '参数法'};
-  const fields = {small_to_big: 'small', direct: 'direct', gross: 'gross'};
+  const fields = {small_to_big: 'small', direct: 'direct', gross: 'gross', lock: 'lock'};
   const chosen = task => [...root.querySelectorAll('[data-forecast-ref="' + task + '"]')]
     .map(control => control.value).filter(Boolean).join(' / ');
   for (const [key, method] of Object.entries(scenarioNames)) {
@@ -20,6 +20,7 @@ async function readLaunch(root, {hasSmall}) {
       if (prediction === null) {
         if (!applicable) missing = '无小订阶段，小转大不适用';
         else if (!scenario.available || scenario.bridgeError) missing = reason || method + '未取得有效预测输入';
+        else if (metric === 'lock') missing = '大定到锁单率缺失或无效';
         else missing = method + '未返回有效的分项数量';
       }
       results.push({method, metric, prediction, predictedParts, reason: missing});

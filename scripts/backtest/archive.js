@@ -21,7 +21,7 @@ async function replay(browser,c){
       }else if(c.stage==='launch'){
         for(const [k,method] of [['progress','进度法'],['parameter','参数法']]){
           const v=s.scenarios[k];if(!v?.available||v.bridgeError)continue;
-          const predictedParts={gross:v.gross,small_to_big:v.small,direct:v.direct};
+          const predictedParts={gross:v.gross,small_to_big:v.small,direct:v.direct,lock:v.lock};
           for(const [metric,prediction] of Object.entries(predictedParts)){
             const row={method,metric,prediction,predictedParts,...s.replayFactors};
             if(k==='parameter')Object.assign(row,{conversion:v.requestedConversion,direct_share:v.requestedShare});

@@ -40,6 +40,49 @@ class ResearchUITests(unittest.TestCase):
           return [p.value,p.max,window.polls,document.querySelector('button').hidden];
         }"""), [80, 400, 1, True])
 
+    def test_rules_compare_same_launch_samples_and_show_terminal_locks(self):
+        page = self.page("""<select id="stage"><option>launch</option></select>
+            <main id="results"></main><dialog id="parameters"></dialog>""")
+        page.add_script_tag(content=(ROOT / 'comparison.js').read_text(encoding='utf-8'))
+        page.evaluate("""()=>{
+          const rows=[3,4].map(day=>({id:String(day),activity:'v',stage:'launch',metric:'lock',
+            model:'v',day,method:'参数法',label:'D'+day+' 收盘',prediction:120,baseline:120,
+            referenceKey:'A',actual:100,asOf:'2026-01-0'+(day+1)}));
+          window.ComparisonReplay={
+            pointKey:r=>r.id,metricKey:r=>'q',dateKey:r=>r.id,
+            create:()=>({schemas:new Map(),async calculate(row,cfg){
+              this.schemas.set('launch.lock',{defaults:{tier:1},labels:{tier:'车型'}});
+              return {q:{prediction:cfg.scoring==='levels'?110:cfg.scoring==='adaptive'?100:120,
+                referenceKey:cfg.scoring==='levels'?row.id:'A',series:[]}};
+            }})
+          };
+          const el=id=>document.getElementById(id);
+          const data={inputs:{key:'abc',points:{3:1,4:1}},stages:{launch:'首销'},metrics:{lock:'首销期锁单'}};
+          const render=()=>{
+            lab.choose(rows,[{label:'D4 收盘'}],r=>({row:r}),[rows[1]],['参数法']);
+            el('results').innerHTML=lab.toolbar()+'<div id="single"></div>';
+            lab.after();
+          };
+          const lab=ComparisonLab.create({data,rows,el,escape:String,num:String,pct:n=>n+'%',delta:String,
+            accuracy:()=>0,render,partial:()=>{}});
+          render();
+        }""")
+        page.locator('[data-compare]').click()
+        page.wait_for_function("""()=>document.querySelectorAll('.job').length===2&&
+          [...document.querySelectorAll('.job')].every(n=>n.innerText.includes('完成'))""")
+        self.assertEqual(page.locator('[data-common]').get_attribute('aria-pressed'), 'true')
+        self.assertIn('WAPE 10%', page.locator('[data-plan="1"]').inner_text())
+        self.assertIn('较前日换车 100%', page.locator('[data-plan="1"]').inner_text())
+        self.assertIn('较前日换车 0%', page.locator('[data-plan="2"]').inner_text())
+        self.assertEqual(page.locator('.terminal-lock b').all_text_contents(), ['100','120','110','100'])
+        page.locator('.comparison-tools [data-config]').click()
+        self.assertEqual(page.locator('[name=scoring]').input_value(), 'adaptive')
+        self.assertEqual(page.locator('[data-group="launch.lock"]').count(), 1)
+        page.locator('[data-default]').click()
+        self.assertEqual(page.locator('[name=scoring]').input_value(), 'current')
+        page.locator('[data-dismiss]').click()
+        self.assertEqual(page.locator('[data-compare]').count(), 0)
+
     def test_mismatch_first_and_single_car_preview_keeps_completed_plan(self):
         page = self.page("""
             <select id="stage"><option>steady</option></select><main id="results"></main>
