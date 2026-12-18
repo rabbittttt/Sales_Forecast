@@ -594,6 +594,48 @@ class SourceBackfillEndToEndTests(TestCase):
     def test_missing_denominator_is_filled_before_computing_rates_not_defaulted_to_zero(self):
         self.assert_complete(self.build(maintained={'总小订': None, '总小转大': 40, '总直接大定': 90}))
 
+    def test_edition_flat_sales_do_not_require_post_launch_cancellations(self):
+        def add_sources(folder):
+            path = folder / '鸿蒙智行小订退订分析.xlsx'
+            source = load_workbook(path)
+            source.active.append([datetime(2026, 9, 4), 2, 8])
+            source.active.append([datetime(2026, 9, 5), 0, 8])
+            source.save(path)
+            source.close()
+            locks = Workbook()
+            locks.active.title = self.model + 'by天'
+            locks.active.append(['指标', '统计类型', '分类', datetime(2026, 9, 4)])
+            locks.active.append(['交车锁单', '数量', '数量', 7])
+            locks.save(folder / '鸿蒙智行锁单选配比例分析.xlsx')
+            locks.close()
+
+        for edition in ('增程版', '纯电版'):
+            with self.subTest(edition=edition):
+                self.model = '问界 M8 2025款 ' + edition
+                book = self.build(maintained={'代际名': '问界 M8 2025款', '二级代际名': self.model},
+                                  as_of='2026-09-06', add_sources=add_sources)
+                self.assert_complete(book)
+                rows = {r['日期'].date(): r for r in table_records(book, DAILY_SHEET)
+                        if r['订单分析代际名'] == self.model}
+                self.assertEqual(rows[date(2026, 9, 3)]['小订退订'], 3)
+                flat = rows[date(2026, 9, 4)]
+                self.assertEqual((flat['订单阶段'], flat['交车锁单'], flat['小订退订']), ('平销', 7, None))
+                self.assertNotIn(date(2026, 9, 5), rows)
+
+    def test_cancel_audit_still_checks_launch_end_and_primary_post_launch_values(self):
+        book = self.build()
+        raw = [{'model': self.model, 'cancel_days': [{'date': '2026-09-04', 'daily_cancel': 0}]}]
+        self.assertIn('2026-09-04', '\n'.join(audit_source_retention(book, raw)))
+        self.model = '问界 M8 2025款 增程版'
+        book = self.build(maintained={'代际名': '问界 M8 2025款', '二级代际名': self.model})
+        headers = [cell.value for cell in book[DAILY_SHEET][1]]
+        for row in book[DAILY_SHEET].iter_rows(min_row=2):
+            if (row[headers.index('二级代际名')].value == self.model
+                    and row[headers.index('日期')].value == datetime(2026, 9, 3)):
+                row[headers.index('小订退订')].value = None
+        raw = [{'model': self.model, 'cancel_days': [{'date': '2026-09-03', 'daily_cancel': 3}]}]
+        self.assertIn('2026-09-03', '\n'.join(audit_source_retention(book, raw)))
+
     def test_secondary_generation_keeps_its_own_source_facts(self):
         self.model = '问界 M7 2024款 Ultra版'
         book = self.build(maintained={'代际名': '问界 M7 2024款', '二级代际名': self.model})

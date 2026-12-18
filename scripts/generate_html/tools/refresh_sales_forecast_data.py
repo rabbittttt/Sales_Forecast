@@ -1758,8 +1758,12 @@ def audit_source_retention(workbook, raw_profiles, progress_denominators=None, *
             for field, label in ORDER_FIELDS.items():
                 if valid(row.get(field)) and not valid(saved.get(label)):
                     missing(model, DAILY_SHEET, label, day)
+        edition_window = (master.get("secondary_generation") and calendar_day(start)
+                          and calendar_day(end) and start <= end)
         for row in profile.get("cancel_days", []):
             day = iso_day(row.get("date"))
+            if edition_window and day > end:
+                continue  # Daily rows for a flat-sales edition retain only net orders and locks.
             if day == start and not calendar_day(master.get("小订结束")):
                 continue  # The relationship of the two windows is unknown.
             if calendar_day(day) and valid(row.get("daily_cancel")) and not valid(daily.get((model, day), {}).get("退订数量")):
