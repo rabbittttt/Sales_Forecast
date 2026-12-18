@@ -104,11 +104,16 @@ async function checkResearchNav({page,frame},origin) {
         const axis=embedded.locator('.matrix thead');
         const mode=id=>embedded.locator('[data-timeline="'+id+'"]');
         assert.equal(await mode('key').getAttribute('aria-pressed'),'true');
-        assert.match(await axis.innerText(),/D42 收盘/);
+        // With D4 included, the first nine key closes end at D35.
+        assert.match(await axis.innerText(),/D4 收盘/);
+        assert.match(await axis.innerText(),/D35 收盘/);
+        assert.doesNotMatch(await axis.innerText(),/D42 收盘/);
         assert.match(await axis.innerText(),/结束前7天/);
         await embedded.locator('#windowStart').selectOption({index:1});
+        assert.match(await axis.innerText(),/D42 收盘/);
         assert.match(await axis.innerText(),/D49 收盘/);
-        assert.equal(await embedded.locator('.matrix tbody').count(),1);
+        assert.deepEqual(await embedded.locator('.matrix tbody').evaluateAll(bodies=>
+          bodies.map(body=>body.querySelector('th.axis').firstChild.textContent)),['测试车型 B','测试车型 D']);
         await mode('progress').click();
         assert.deepEqual(await axis.locator('tr:first-child th:not(.axis)').allTextContents(),['10%','25%','50%','75%','90%']);
         const days=activity=>embedded.locator('.matrix tbody').filter({hasText:'测试车型 '+activity})
