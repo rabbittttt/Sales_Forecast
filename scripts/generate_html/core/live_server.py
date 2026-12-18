@@ -21,6 +21,7 @@ from typing import Callable
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from core.release import calculation_revision
+from core.refresh_history import RefreshHistory, changed_files
 from core.live_versions import previous_published_page
 from core.external_imports import ImportConflict, ImportStore, valid_text
 from core.config import SUMMARY_REUSE_UNAVAILABLE, load_config
@@ -91,9 +92,7 @@ def scan_inputs(input_dir: Path, project_root: Path = PROJECT_ROOT) -> InputSnap
 
 def _input_changes(old: InputSnapshot, new: InputSnapshot) -> tuple[str, bool]:
     """Return a public change description and whether only config changed."""
-    before = {name: (size, stamp) for name, size, stamp in old.files}
-    after = {name: (size, stamp) for name, size, stamp in new.files}
-    changed = {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
+    changed = changed_files(old.files, new.files)
     reasons = []
     if old.calculation != new.calculation:
         reasons.append("后台计算代码变化")
@@ -101,7 +100,7 @@ def _input_changes(old: InputSnapshot, new: InputSnapshot) -> tuple[str, bool]:
         reasons.append(f"业务日期由 {old.day} 变为 {new.day}")
     if any(Path(name).name == "config.json" for name in changed):
         reasons.append("预测配置变化")
-    if any(Path(name).suffix.lower() in {".sqlite3", ".json"} and Path(name).name != "config.json" for name in changed):
+    if any(Path(name).suffix.lower() in {".sqlite3", ".sqlite", ".db", ".json"} and Path(name).name != "config.json" for name in changed):
         reasons.append("小订与首销发布数据变化")
     workbooks = [Path(name).stem for name in changed if Path(name).suffix.lower() == ".xlsx"]
     if workbooks:
@@ -136,6 +135,7 @@ class LiveMonitor:
         self._page_version = page_version
         self._refresh_reason = "首次生成当前版本页面"
         self._last_success_at = ""
+        self._history: RefreshHistory | None = None
         self._restored = None
         self._lock = threading.Lock()
         self._tick_lock = threading.Lock()
@@ -236,6 +236,48 @@ class LiveMonitor:
                 self._refresh_reason = reason
             self._previous_result = state != "ready" and self._content is not None
 
+    def _begin_history(self, reason, *, previous=None, current=None, restored=False):
+        trigger = "运行中检查"
+        if restored or self._applied is None:
+            trigger = "服务重启" if self._content is not None else "服务启动"
+        self._history = RefreshHistory(LOGGER, trigger, reason, self._state == "error")
+        if current is not None:
+            edition = next((f"v{version}" for path, version, _ in current.files
+                            if path != "config.json" and Path(path).suffix.lower() != ".xlsx"), "未知")
+            self._history.log(f"原因={reason} | 业务日期={current.day} | 车型配置发布版本={edition} | 服务版本={self._service_version[:12]}")
+            if previous is not None:
+                self._history.changes(previous, current)
+
+    def _finish_history(self, result):
+        self._history.finish(result)
+        self._history = None
+
+    def _check_restart(self, current, reason):
+        """Check a restored page once and keep its evidence in the same refresh record."""
+        snapshot, artifacts, service_version = self._restored
+        self._restored = None
+        if current != snapshot:
+            return reason
+        try:
+            actual = self._cache_artifacts()
+        except OSError as exc:
+            reason = "共享销量汇总暂不可用"
+            self._begin_history(reason, current=current)
+            self._history.log(f"汇总检查失败={exc}")
+            LOGGER.info("快速启动依赖不可用，按稳定检查流程重新生成")
+            return reason
+        if artifacts != actual:
+            reason = "共享销量汇总已变化"
+            self._begin_history(reason, current=current)
+            self._history.artifacts(artifacts, actual)
+        elif service_version != self._service_version:
+            reason = "程序版本变化，重新生成页面" if service_version else "上次页面未记录程序版本，重新生成页面"
+        else:
+            self._applied = current
+            reason = "程序、输入、业务日期与汇总均未变化，复用上次页面"
+            LOGGER.info(reason)
+        return reason
+
     def tick(self) -> None:
         if not self._tick_lock.acquire(blocking=False):
             return
@@ -246,9 +288,15 @@ class LiveMonitor:
             self._next_scan = self.clock() + self.scan_interval
             if isinstance(exc, CampaignNotPublished):
                 if self.status()["state"] != "awaiting_publication":
+                    if self._history is None:
+                        self._begin_history(CampaignNotPublished.message)
+                    self._finish_history("等待首次发布")
                     LOGGER.info(CampaignNotPublished.message)
                 self._set_state("awaiting_publication", reason=CampaignNotPublished.message)
             else:
+                if self._history is None:
+                    self._begin_history("检查输入失败")
+                self._finish_history(f"失败 | 异常={type(exc).__name__} {exc}")
                 self._set_state("error", str(exc))
                 LOGGER.exception("动态更新失败，保留上次成功页面，下一轮重新检查")
         finally:
@@ -261,31 +309,33 @@ class LiveMonitor:
         current = self.scan()
         self._next_scan = now + self.scan_interval
         reason, config_only = _input_changes(self._last_snapshot, current) if self._last_snapshot is not None else ("", False)
-        if self._restored is not None:
-            snapshot, artifacts, service_version = self._restored
-            self._restored = None
-            try:
-                if current == snapshot and artifacts == self._cache_artifacts():
-                    if service_version == self._service_version:
-                        self._applied = current
-                        reason = "程序、输入、业务日期与汇总均未变化，复用上次页面"
-                        LOGGER.info(reason)
-                    else:
-                        reason = "程序版本变化，重新生成页面" if service_version else "上次页面未记录程序版本，重新生成页面"
-                elif current == snapshot:
-                    reason = "共享销量汇总已变化"
-            except OSError:
-                reason = "共享销量汇总暂不可用"
-                LOGGER.info("快速启动依赖不可用，按稳定检查流程重新生成")
+        restored = self._restored is not None
+        if restored:
+            reason = self._check_restart(current, reason)
         if current == self._applied:
+            if self._history is not None:
+                self._history.changes(self._pending, current)
+                self._finish_history("输入恢复，取消刷新")
+            elif restored or self._state == "error":
+                self._begin_history(reason or "重试检查通过，输入未变化", current=current, restored=restored)
+                self._history.excel = self._history.sqlite = self._history.html = "复用"
+                self._finish_history("复用上次页面")
             self._pending = None
             self._set_state("ready", reason=reason)
             return
+        if current != self._pending:
+            if self._pending is not None:
+                self._finish_history("等待期间输入再变，重新计时")
+            if self._history is None:
+                previous = self._last_snapshot or self._pending
+                if not reason and previous is not None:
+                    reason = _input_changes(previous, current)[0]
+                self._begin_history(reason or self._refresh_reason, previous=previous, current=current)
         content = None
         if self._applied is None and self._build_from_current_summary is not None and not self._startup_summary_checked:
             self._set_state("building", reason=reason)
             LOGGER.info("检查现有销量汇总，尝试生成当前版本页面")
-            content = self._build_from_current_summary()
+            content = self._try_reuse()
             self._startup_summary_checked = True
         if content is None:
             if current != self._pending:
@@ -299,17 +349,21 @@ class LiveMonitor:
             self._set_state("building")
             LOGGER.info("输入已稳定，开始更新预测")
             if config_only and self._applied is not None and self._build_from_current_summary:
-                content = self._build_from_current_summary()
+                content = self._try_reuse()
             if content is None:
-                content = self.build()
+                content = self._history.rebuild(self.build, self.cache_files)
         if not content:
             raise ValueError("生成器未返回有效 HTML")
+        self._history.html = "已生成未发布"
         after = self.scan()
         finished = self.clock()
         if after != current:
+            self._finish_history("生成期间输入变化，放弃本次页面")
+            next_reason = "生成期间：" + _input_changes(current, after)[0]
+            self._begin_history(next_reason, previous=current, current=after)
             self._pending = after
             self._stable_since = finished
-            self._set_state("waiting", reason="生成期间：" + _input_changes(current, after)[0])
+            self._set_state("waiting", reason=next_reason)
             LOGGER.info("生成期间输入再次变化，等待稳定后重新生成")
             return
         published_at = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
@@ -329,7 +383,18 @@ class LiveMonitor:
         self._applied = self._last_snapshot = current
         self._pending = None
         self._next_scan = finished + self.scan_interval
+        self._history.html = "重新生成并发布"
+        self._finish_history("成功")
         LOGGER.info("动态预测已更新")
+
+    def _try_reuse(self):
+        self._history.log("尝试复用现有汇总生成网页")
+        content = self._build_from_current_summary()
+        if content:
+            self._history.excel = self._history.sqlite = "复用"
+        elif content is None:
+            self._history.log("现有汇总未通过复用检查，需重算")
+        return content
 
     def run(self, stop: threading.Event, on_first_ready: Callable[[], None] | None = None) -> None:
         while not stop.is_set():
