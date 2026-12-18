@@ -131,6 +131,80 @@ class ForecastCellSourceTests(TestCase):
                         self.assertEqual(mix[model, periods[2], field][0], current)
                         self.assertIn(new.path.name, mix[model, periods[2], field][1])
 
+    def test_energy_editions_prefer_power_and_use_versions_only_in_exports_without_power(self):
+        self.parent = "问界 M8 2025款"
+        self.ultra, self.pro = self.parent + " 增程版", self.parent + " 纯电版"
+        for kind, label, field in (("大定", "留存大定", "net"), ("锁单", "交车锁单", "lock")):
+            for grain, previous, current, period, next_period in (
+                ("天", date(2025, 12, 31), date(2026, 1, 1), "2025-12-31", "2026-01-01"),
+                ("周", "25WK52", "26WK02", "25WK52", "26WK02"),
+            ):
+                with self.subTest(kind=kind, grain=grain):
+                    filename = "鸿蒙智行" + kind + "选配比例分析"
+                    title = self.parent + " by" + grain
+                    old = self.item(filename + "_2021-2025.xlsx", [
+                        ["指标", "统计类型", "分类", previous], [label, "数量", "数量", 10],
+                        ["动力", "占比", "增程", .7], [None, None, "纯电", .3],
+                        [None, "数量", "增程", 7], [None, None, "纯电", 3],
+                        ["版本", "数量", "增程 六座", 10], [None, None, "纯电 六座", 0]], title)
+                    new = self.item(filename + ".xlsx", [
+                        ["指标", "统计类型", "分类", current], [label, "数量", "数量", 8],
+                        ["版本", "数量", "增程 六座", 8], [None, None, "纯电 六座", 0]], title)
+                    with self.assertLogs("sales_forecast_refresh", level="INFO") as logs:
+                        data = self.edition_mix([new, old])
+                    mix = data["mix_daily" if grain == "天" else "mix_weekly"]
+                    for name, old_count, new_count in ((self.ultra, 7, 8), (self.pro, 3, 0)):
+                        value, source = mix[name, period, field]
+                        self.assertEqual(value, old_count)
+                        self.assertIn(old.path.name, source)
+                        self.assertIn("动力数量", source)
+                        self.assertEqual(mix[name, next_period, field][0], new_count)
+                        self.assertIn("版本数量", mix[name, next_period, field][1])
+                        self.assertNotIn((name, period, "gross"), mix)
+                    self.assertTrue(any("通过（动力数量）" in s and "数量=7 总量=10" in s for s in logs.output))
+
+    def test_m8_power_only_uses_exact_quantity_rows_and_retained_total(self):
+        self.parent = "问界 M8 2025款"
+        self.ultra, self.pro = self.parent + " 增程版", self.parent + " 纯电版"
+        item = self.item("鸿蒙智行大定选配比例分析_2021-2025.xlsx", [
+            ["指标", "统计类型", "分类", date(2025, 10, 10), date(2025, 10, 11)],
+            ["大定", "数量", "数量", 406, 440],
+            ["留存大定", "数量", "数量", 341, 377],
+            ["动力", "占比", "增程", .65, .68], [None, None, "纯电", .35, .32],
+            [None, "数量", "增程", 221, 256], [None, None, "纯电", 120, 121],
+            ["动力+雷达", "数量", "增程 D3", 340, 376], [None, None, "纯电 D3", 1, 1]],
+            self.parent + " by天")
+        data = self.edition_mix([item])
+        snapshot = {"订单分析代际名": self.ultra, "日期": "2025-10-10", "来源类型": "选配实际",
+                    "来源文件": "旧选配比例.xlsx", "留存大定": 0}
+        rows = resolved_daily_rows([snapshot], data, [], "整理.xlsx", self.day)
+        for name, expected in ((self.ultra, [221, 256]), (self.pro, [120, 121])):
+            output = [r for r in rows if r["订单分析代际名"] == name]
+            self.assertEqual([r["留存大定"] for r in output], expected)
+            self.assertTrue(all(r["订单阶段"] == "平销" and r.get("大定") is None for r in output))
+            self.assertTrue(all("动力数量" in r["字段来源"] for r in output))
+
+    def test_invalid_power_counts_stay_missing_but_version_blanks_do_not_affect_power(self):
+        self.parent = "问界 M8 2025款"
+        self.ultra, self.pro = self.parent + " 增程版", self.parent + " 纯电版"
+        dates = [date(2025, 12, i) for i in range(1, 7)]
+        item = self.item("锁单选配比例分析_2021-2025.xlsx", [
+            ["指标", "统计类型", "分类", *dates],
+            ["交车锁单", "数量", "数量", 9, 9, 9, 9, 9, 0],
+            ["动力", "数量", "增程", 9, 4, 1, 6, 8, 0],
+            [None, None, "纯电", None, 4, 8, 3, 1, 0],
+            ["版本", "数量", "增程 六座", 2, 2, 2, 2, 8, 0],
+            [None, None, "纯电 六座", 0, 0, 0, 0, 0, 0],
+            [None, None, "未标动力", 7, 7, 7, 7, None, 0]], self.parent+"by天")
+        with self.assertLogs("sales_forecast_refresh", level="INFO") as logs:
+            daily = self.edition_mix([item])["mix_daily"]
+        self.assertTrue(any("动力数量为空或无效" in s for s in logs.output))
+        self.assertTrue(any("动力合计与总量不符" in s for s in logs.output))
+        for model, actual in ((self.ultra, [1, 6, 8, 0]), (self.pro, [8, 3, 1, 0])):
+            for day in (1, 2):
+                self.assertNotIn((model, f"2025-12-0{day}", "lock"), daily)
+            self.assertEqual([daily[model, f"2025-12-0{day}", "lock"][0] for day in range(3, 7)], actual)
+
     def test_version_week_inside_one_stage_and_explicit_sheet_wins(self):
         header = ["指标", "统计类型", "分类", "24WK22", "24WK23", "24WK35", "24WK41"]
         item = self.item("锁单选配比例分析.xlsx", [header,

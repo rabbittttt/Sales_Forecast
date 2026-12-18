@@ -13,8 +13,9 @@ LOGGER = logging.getLogger("sales_forecast_refresh")
 class EditionMixLog:
     """Summarize validation by physical export, including merged year partitions."""
 
-    def __init__(self, sheet, filename, field):
+    def __init__(self, sheet, filename, field, *, dimension="版本"):
         self.field = field
+        self.dimension = dimension
         self.sources = [f"{item.path.name}｜{original.title}"
                         for item, original in getattr(sheet, "_source_matches", ())]
         if not self.sources:
@@ -32,12 +33,12 @@ class EditionMixLog:
 
     def emit(self):
         if not self.groups:
-            LOGGER.info("[二级代际排查] 版本校验 | 指标=%s | 来源=%s | 无可校验的首销或平销日期列，请核对表头和首销窗口",
-                        self.field, "、".join(self.sources))
+            LOGGER.info("[二级代际排查] %s校验 | 指标=%s | 来源=%s | 无可校验的首销或平销日期列，请核对表头和首销窗口",
+                        self.dimension, self.field, "、".join(self.sources))
         for key, periods in self.groups.items():
             model, source, status = key
-            LOGGER.info("[二级代际排查] 版本校验 | 代际=%s | 指标=%s | 来源=%s | 结果=%s | 列数=%d | 范围=%s%s",
-                        model, self.field, source, status, len(periods), compact_diagnostic_ranges(periods),
+            LOGGER.info("[二级代际排查] %s校验 | 代际=%s | 指标=%s | 来源=%s | 结果=%s | 列数=%d | 范围=%s%s",
+                        self.dimension, model, self.field, source, status, len(periods), compact_diagnostic_ranges(periods),
                         self.examples.get(key, ""))
 
 
@@ -57,6 +58,7 @@ def log_edition_flat_days(targets, rows, origins, today):
             start, end = max(first, date(year, 1, 1)), min(last, date(year, 12, 31))
             for field in ("留存大定", "交车锁单"):
                 missing, filled, observed = [], [], defaultdict(list)
+                nonzero, total = 0, 0
                 for day in _dates(start.isoformat(), end.isoformat(), last):
                     key = model, day
                     row = rows.get(key, {})
@@ -67,13 +69,16 @@ def log_edition_flat_days(targets, rows, origins, today):
                         filled.append(day)
                     else:
                         observed[origin or "来源未标记"].append(day)
+                        nonzero += row[field] != 0
+                        total += row[field]
+                count = sum(map(len, observed.values()))
                 LOGGER.info("[二级代际排查] 平销汇总 | 代际=%s | 指标=%s | 核对区间=%s～%s | 有数=%d天 | "
-                            "省略补零=%d天 | 未写入=%d天 | 缺失日期=%s",
-                            model, field, start, end, sum(map(len, observed.values())), len(filled),
-                            len(missing), compact_diagnostic_ranges(missing) or "无")
+                            "省略补零=%d天 | 未写入=%d天 | 缺失日期=%s | 非零=%d天 | 原表零值=%d天 | 合计=%d",
+                            model, field, start, end, count, len(filled), len(missing),
+                            compact_diagnostic_ranges(missing) or "无", nonzero, count - nonzero, total)
                 for source, dates in observed.items():
-                    LOGGER.info("[二级代际排查] 平销取数 | 代际=%s | 指标=%s | 来源=%s | 日期=%s",
-                                model, field, source, compact_diagnostic_ranges(dates))
+                    LOGGER.info("[二级代际排查] 平销取数 | 代际=%s | 指标=%s | 来源=%s | 日期=%s | 首日=%s 数量=%d",
+                                model, field, source, compact_diagnostic_ranges(dates), dates[0], rows[model, dates[0]][field])
                 if filled:
                     LOGGER.info("[二级代际排查] 省略补零 | 代际=%s | 指标=%s | 日期=%s",
                                 model, field, compact_diagnostic_ranges(filled))

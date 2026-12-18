@@ -1303,8 +1303,12 @@ def _mix_editions(targets):
     return editions
 
 
-def _edition_mix_values(sheet, filename, keyword, grain, editions, totals, versions):
-    """Read only version quantities that reconcile to a named source measure."""
+def _power_editions(editions):
+    return {version for _, version, _, _ in editions} == {"增程", "纯电"}
+
+
+def _edition_mix_values(sheet, filename, keyword, grain, editions, totals, versions, power_rows):
+    """Select the breakdown for each physical export, then reconcile its counts."""
     from core.excel import cell_source_text, display_period, join_source_texts
     from modules.sales_forecast import _as_date, _iso_week_bounds, _optional_count
 
@@ -1321,12 +1325,20 @@ def _edition_mix_values(sheet, filename, keyword, grain, editions, totals, versi
         specific = [token for token in found if not any(token != other and token in other for other in found)]
         if len(specific) == 1:
             matches[specific[0]].append(index)
-    # Version rows describe retained orders, even on zero-cancellation
+    classified = {r for group in matches.values() for r in group}
+    by_power = _power_editions(editions)
+    # Mix rows describe retained orders, even on zero-cancellation
     # days when the gross and retained totals happen to be equal.
     field = "lock" if keyword == "锁单选配比例" else "net"
-    audit = EditionMixLog(sheet, filename, "交车锁单" if field == "lock" else "留存大定")
+    audit = EditionMixLog(sheet, filename, "交车锁单" if field == "lock" else "留存大定",
+                          dimension="动力" if by_power else "版本")
     row_sources = getattr(sheet, "_mix_row_sources", None)
     column_sources = getattr(sheet, "_mix_column_sources", None)
+
+    def quantities(rows, col):
+        return {r: _optional_count([sheet.cell(r, col).value], 0) for r in rows
+                if row_sources is None or not row_sources[r].isdisjoint(column_sources[col])}
+
     rejected = 0
     for header in sheet[1][3:]:
         if grain == "day":
@@ -1347,37 +1359,60 @@ def _edition_mix_values(sheet, filename, keyword, grain, editions, totals, versi
         if not active:
             continue
         col = header.column
-        counts = {r: _optional_count([sheet.cell(r, col).value], 0) for r in versions
-                  if row_sources is None or not row_sources[r].isdisjoint(column_sources[col])}
-        # The two workbooks have different bases. Never distribute a primary
-        # total by share or treat a blank version cell as zero.
-        if not counts or None in counts.values():
-            blanks = [versions[r] for r, value in counts.items() if value is None]
+        # Use the exact 动力/数量 rows, never shares or e.g. 动力+雷达.
+        # Older exports without this dimension may still supply version counts.
+        # A present but invalid power column must not fall back to versions.
+        power = quantities(power_rows, col) if by_power else {}
+        dimension, labels = ("动力", power_rows) if power else ("版本", versions)
+        counts = power or quantities(versions, col)
+        if power and (len(power) != len(tokens) or {power_rows[r] for r in power} != tokens):
             for name, _ in active:
-                audit.record(col, period, name, "版本数量为空或无效" if blanks else "当期无版本行",
+                audit.record(col, period, name, "动力分类缺失或重复", "分类=" + "、".join(power_rows[r] for r in power))
+            rejected += 1
+            continue
+        # The two workbooks have different bases. Never distribute a primary
+        # total by share or treat a blank quantity cell as zero.
+        if not counts or None in counts.values():
+            blanks = [labels[r] for r, value in counts.items() if value is None]
+            for name, _ in active:
+                audit.record(col, period, name, f"{dimension}数量为空或无效" if blanks else "当期无版本行",
                              "、".join(blanks[:3]))
             rejected += 1
             continue
         total = sum(counts.values())
         expected = _optional_count([sheet.cell(totals[field], col).value], 0) if field in totals else None
         if expected != total:
-            reason = "缺少总量行" if field not in totals else "总量为空或无效" if expected is None else "版本合计与总量不符"
+            reason = "缺少总量行" if field not in totals else "总量为空或无效" if expected is None else f"{dimension}合计与总量不符"
             for name, _ in active:
-                audit.record(col, period, name, reason, f"版本合计={total} 总量={expected if expected is not None else '缺失'}")
+                audit.record(col, period, name, reason, f"{dimension}合计={total} 总量={expected if expected is not None else '缺失'}")
             rejected += 1
             continue
+        if by_power and not power:
+            unassigned = [r for r, count in counts.items() if count and r not in classified]
+            if unassigned:
+                examples = "、".join(f"{versions[r]}={counts[r]}" for r in unassigned[:5])
+                for name, _ in active:
+                    audit.record(col, period, name, "无动力数量且版本有量未归类",
+                                 f"未归类={sum(counts[r] for r in unassigned)} 明细={examples}")
+                rejected += 1
+                continue
         for name, version in active:
-            rows = [r for r in matches.get(normalized(version), ()) if r in counts]
+            rows = ([r for r in power if power_rows[r] == version] if power else
+                    [r for r in matches[normalized(version)] if r in counts])
             if not rows:
                 audit.record(col, period, name, "未匹配到唯一版本", f"关键词={version} 候选={'、'.join(versions[r] for r in list(counts)[:5])}")
                 continue
-            audit.record(col, period, name, "通过", f"关键词={version} 匹配={'、'.join(versions[r] for r in rows[:5])}")
             quantity = sum(counts[r] for r in rows)
+            status = "通过（动力数量）" if power else "通过（无动力行，按版本数量）" if by_power else "通过"
+            if not quantity:
+                status += "（总量为0）" if not total else "（该代际为0）"
+            audit.record(col, period, name, status, f"关键词={version} 数量={quantity} 总量={total} "
+                         f"匹配={'、'.join(f'{labels[r]}={counts[r]}' for r in rows[:5])}")
             source = join_source_texts(*(cell_source_text(sheet, r, col, filename) for r in rows))
-            yield (name, period, field), quantity, f"{source}（版本数量：{version}）"
+            yield (name, period, field), quantity, f"{source}（{dimension}数量：{version}）"
     audit.emit()
     if rejected:
-        LOGGER.warning("[二级代际选配] %s｜%s 有 %d 个版本数量列不全或合计与总量不符，未用于补缺",
+        LOGGER.warning("[二级代际选配] %s｜%s 有 %d 个数量列不全、合计不符或动力归类不明，未用于补缺",
                        filename, sheet.title, rejected)
 
 
@@ -1441,15 +1476,19 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
                 targets[model] = target
                 data.setdefault("targets", []).append(target)
             metric = stat = ""
-            totals, versions = {}, {}
+            totals, versions, power_rows = {}, {}, {}
+            by_power = _power_editions(editions.get(model, ()))
             omitted = defaultdict(dict)
             for row in sheet.iter_rows(min_row=2):
                 metric = str(row[0].value or metric).strip()
                 stat = str(row[1].value or stat).strip()
-                if model in editions and metric in {"版本", "版本中文名称", "版本名称"} and stat == "数量":
+                if model in editions and metric in {"版本", "版本中文名称", "版本名称", "动力"} and stat == "数量":
                     category = str(row[2].value or "").strip()
                     if category and category not in {"数量", "总计", "合计", "小计", "汇总"}:
-                        versions[row[2].row] = category
+                        if metric == "动力" and by_power:
+                            power_rows[row[2].row] = category.removesuffix("版").strip()
+                        elif metric != "动力":
+                            versions[row[2].row] = category
                 field = labels.get(metric)
                 if field is None or row[1].value != "数量" or row[2].value != "数量":
                     continue
@@ -1487,14 +1526,15 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
                     matched_days.add(model)
                 sources = getattr(sheet, "_source_matches", [(item, sheet)])
                 labels_found = "、".join(label for label in ("大定", "留存大定", "交车锁单") if labels[label] in totals)
-                LOGGER.info("[二级代际排查] 表匹配 | 代际=%s | 来源=%s | 可用总量行=%s | 版本数量行=%d | 取数=%s",
+                LOGGER.info("[二级代际排查] 表匹配 | 代际=%s | 来源=%s | 可用总量行=%s | 版本数量行=%d | 动力数量行=%d | 取数=%s",
                             model, "、".join(f"{getattr(s, '_source_file', None) or file.path.name}｜{s.title}" for file, s in sources),
-                            labels_found or "无", len(versions),
-                            "独立版本表" if model not in editions else "按版本校验" if versions else "无版本数量行，无法拆分")
-            if versions:
+                            labels_found or "无", len(versions), len(power_rows),
+                            "独立版本表" if model not in editions else "优先动力数量" if power_rows else
+                            "按版本校验" if versions else "无数量行，无法拆分")
+            if versions or power_rows:
                 supported = set()
                 for identity, value, source in _edition_mix_values(
-                        sheet, item.path.name, keyword, grain, editions[model], totals, versions):
+                        sheet, item.path.name, keyword, grain, editions[model], totals, versions, power_rows):
                     keep(daily if grain == "day" else weekly, identity, value, source, 2)
                     supported.add((identity[0], identity[2]))
                 # Only omitted columns have a known zero. Never fill an explicit
@@ -1505,7 +1545,7 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
                             continue
                         for day, source in missing_days.items():
                             if day > end:
-                                keep(daily, (name, day, field), 0, f"{source}（版本数量：{version}）", 2)
+                                keep(daily, (name, day, field), 0, f"{source}（二级代际：{version}）", 2)
         for parent, children in editions.items():
             for name, *_ in children:
                 if parent not in matched_days and name not in matched_days:
@@ -1664,7 +1704,8 @@ def forecast_weekly_orders(store, dashboard, today, daily_output=None, *, collec
     return rows
 
 
-def audit_source_retention(workbook, raw_profiles, progress_denominators=None, *, shared_day_cancels=None):
+def audit_source_retention(workbook, raw_profiles, progress_denominators=None, *, shared_day_cancels=None,
+                           mix_daily=None):
     """Check source facts survived writing, without reselecting source priority.
 
     Lower-priority conflicts may legitimately change a value, but cannot make
@@ -1682,6 +1723,19 @@ def audit_source_retention(workbook, raw_profiles, progress_denominators=None, *
         if sheet == DAILY_SHEET:
             field = DAILY_FIELD_LABELS.get(field, field)
         issues.setdefault((model, sheet, field), set()).add(day)
+    # The mix has already resolved independent sheets vs. parent breakdowns.
+    # Check that the final, renamed daily table retained those exact counts.
+    for (model, day, field), (value, _) in (mix_daily or {}).items():
+        master = masters.get(model, {})
+        if not master.get("secondary_generation") or field not in ("net", "lock") or not valid(value):
+            continue
+        cutoff = calendar_day(master.get("首销结束"))
+        if not cutoff or day <= cutoff:
+            continue
+        saved = daily.get((model, day), {})
+        label = ORDER_FIELDS[field]
+        if not has_flat_sales_metrics(saved.get("订单阶段")) or saved.get(label) != value:
+            missing(model, DAILY_SHEET, "平销" + label + "未同步", day)
     for profile in raw_profiles or []:
         model = profile["model"]
         master = masters.get(model)
@@ -1904,12 +1958,13 @@ def append_forecast_views(path, as_of_date, workbook=None, *, campaign_gross_sou
         weekly_builder=lambda rows: forecast_weekly_orders(None, dashboard, module.as_of_date or date.today(), resolved_daily=rows))
     normalize_public_names(book, data, emit)
     raw_profiles = getattr(module, "summary_raw_profiles", [])
-    retention_errors = audit_source_retention(book, raw_profiles, denominators, shared_day_cancels=shared_day_cancels)
+    retention_errors = audit_source_retention(book, raw_profiles, denominators, shared_day_cancels=shared_day_cancels,
+                                              mix_daily=mix_daily)
     if retention_errors:
         for message in retention_errors:
             LOGGER.error("%s", message)
         raise ValueError(f"销量汇总完整性校验失败（{len(retention_errors)}组），已阻止覆盖正式文件；请查看上方定位")
-    LOGGER.info("[汇总完整性校验] 已通过：首销源日量保留、Dn/D1D2同步及可计算终值/比例无漏写；参考资格不影响已知值保存")
+    LOGGER.info("[汇总完整性校验] 已通过：首销源日量保留、二级平销选配数量同步、Dn/D1D2同步及可计算终值/比例无漏写；参考资格不影响已知值保存")
     audit_final_forecast(book, module.as_of_date or date.today(), data, raw_profiles)
     sheet_count = len(book.sheetnames)
     if owns_workbook:

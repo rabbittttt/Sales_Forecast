@@ -667,6 +667,7 @@ def resolved_daily_rows(candidates, data, masters, history_file, today, raw_prof
         filename, sheet = _source_parts(source)
         candidates.append({"订单分析代际名": model, "日期": date_cell(day),
             ORDER_FIELDS[field]: value, "来源类型": "选配实际", "来源文件": filename, "来源Sheet": sheet,
+            "_selected_mix": True,
             "_origins": {ORDER_FIELDS[field]: source_text(source)}})
     rows, ranks, origins = {}, {}, {}
     # Use the event dates from the master even for history-only editions.
@@ -714,6 +715,9 @@ def resolved_daily_rows(candidates, data, masters, history_file, today, raw_prof
         if field in {"小转大", "直接大定"} and known and not in_launch:
             return None
         if known and not in_launch:
+            # The chosen edition breakdown outranks any earlier profile snapshot.
+            if stage == "平销" and target.get("secondary_generation") and source.get("_selected_mix"):
+                return -1
             return 0 if mix else None
         return {"历史首销": 0, "首销订单": 1 if known else 2,
                 "选配实际": 3, "平销锁单": 3, "无小订大定补缺": 3}.get(kind, 4)

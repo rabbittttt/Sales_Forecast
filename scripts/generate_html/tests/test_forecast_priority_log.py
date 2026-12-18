@@ -4,9 +4,11 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
+from openpyxl import Workbook
+
 from core.forecast_summary import DAILY_SHEET, MASTER_SHEET, WEEKLY_SHEET, resolved_daily_rows
 from tests import test_forecast_source_backfill_e2e as fixtures
-from tools.refresh_sales_forecast_data import forecast_weekly_orders
+from tools.refresh_sales_forecast_data import audit_source_retention, forecast_weekly_orders
 
 
 class ForecastPriorityLogTests(TestCase):
@@ -17,15 +19,38 @@ class ForecastPriorityLogTests(TestCase):
         data = {'targets': [dict(name=model, primary_generation=self.model, secondary_generation=model,
                                  launch_date='2025-10-01', end_date='2025-12-28')],
                 'mix_daily': {(model, '2025-12-29', 'net'): (0, '大定选配比例_2021-2025.xlsx'),
-                              (model, '2025-12-30', 'net'): (0, '大定选配比例.xlsx（覆盖范围内省略日期按0）')}}
+                              (model, '2025-12-30', 'net'): (0, '大定选配比例.xlsx（覆盖范围内省略日期按0）'),
+                              (model, '2026-01-01', 'net'): (15, '大定选配比例.xlsx')}}
         with self.assertLogs('sales_forecast_refresh', level='INFO') as logs:
             resolved_daily_rows([], data, [], '整理.xlsx', date(2026, 1, 3))
         annual = [s for s in logs.output if '平销汇总' in s]
         self.assertEqual(len(annual), 4)
         self.assertTrue(any('有数=1天 | 省略补零=1天 | 未写入=1天 | 缺失日期=2025-12-31' in s for s in annual))
+        self.assertTrue(any('原表零值=1天 | 合计=0' in s for s in annual))
+        self.assertTrue(any('非零=1天 | 原表零值=0天 | 合计=15' in s for s in annual))
         self.assertTrue(any('指标=交车锁单' in s and '缺失日期=2025-12-29～2025-12-31' in s for s in annual))
         self.assertTrue(any('缺失日期=2026-01-01～2026-01-02' in s for s in annual))
         self.assertFalse(any('阶段=平销 | 字段=大定 ' in s for s in logs.output))
+
+    def test_final_edition_table_checks_flat_sales_against_selected_counts(self):
+        book = Workbook()
+        self.addCleanup(book.close)
+        model = self.model + ' 增程版'
+        master = book.create_sheet(MASTER_SHEET)
+        master.append(['代际名', '二级代际名', '首销结束'])
+        master.append([self.model, model, '2025-06-03'])
+        daily = book.create_sheet(DAILY_SHEET)
+        daily.append(['代际名', '二级代际名', '日期', '订单阶段', '留存大定', '交车锁单'])
+        daily.append([self.model, model, '2025-06-04', '平销', 7, 0])
+        mix = {(model, '2025-06-03', 'net'): (22, '首销按其他优先来源取数'),
+               (model, '2025-06-04', 'net'): (7, '大定选配比例.xlsx'),
+               (model, '2025-06-04', 'lock'): (0, '锁单选配比例.xlsx')}
+        self.assertEqual(audit_source_retention(book, [], mix_daily=mix), [])
+        daily['E2'].value = 0
+        daily['F2'].value = None
+        issues = audit_source_retention(book, [], mix_daily=mix)
+        self.assertEqual(len(issues), 2)
+        self.assertTrue(all('2025-06-04' in message for message in issues))
 
     def test_resolved_day_sources_and_missing_master_totals(self):
         with self.assertLogs('sales_forecast_refresh', level='INFO') as logs:
