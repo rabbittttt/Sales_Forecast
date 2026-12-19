@@ -5,10 +5,14 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from core.order_source import ORDER_FILES, resolve_files
+
 
 CODE_ROOT = Path(__file__).resolve().parents[2]
 PROJECT_ROOT = CODE_ROOT.parent if CODE_ROOT.name.lower() == "scripts" else CODE_ROOT
 FORECAST_SUMMARY_NAME = "鸿蒙智行销量数据汇总.xlsx"
+ORDER_FILE_KEYWORDS = ("首销期订单节奏", "小订退订分析", "小订选配比例", "锁单选配比例", "大定选配比例")
+FORECAST_ORDER_NAMES = tuple(name for name in ORDER_FILES if any(key in name for key in ORDER_FILE_KEYWORDS))
 
 
 def shared_data_root(project_root: Path = PROJECT_ROOT) -> Path:
@@ -26,6 +30,15 @@ def shared_data_root(project_root: Path = PROJECT_ROOT) -> Path:
 
 def orders_input_directory(project_root: Path = PROJECT_ROOT) -> Path:
     return shared_data_root(project_root) / "订单汇总"
+
+
+def forecast_source_files(directory: Path, project_root: Path = PROJECT_ROOT) -> list[Path]:
+    """Resolve once per inventory, in filename order even across different cache directories."""
+    cache = assert_output_is_private(project_output_directory(project_root) / ".order-source", project_root)
+    paths = resolve_files(directory, required=FORECAST_ORDER_NAMES, cache_dir=cache)
+    if not paths and not directory.is_dir():
+        raise FileNotFoundError(f"输入目录不存在: {directory}")
+    return sorted(paths, key=lambda path: path.name.casefold())
 
 
 def forecast_summary_path(project_root: Path = PROJECT_ROOT) -> Path:

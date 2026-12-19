@@ -49,7 +49,7 @@ from core.campaign_source import campaign_sheet_names, campaign_batch, edition_s
 from core.summary_temp import cleanup_stale_refreshes, publication_lock, stage_excel
 from core.discovery import subjects_from_sources
 from core.forecast_summary import visible_target_names
-from core.data_paths import (orders_input_directory, model_information_directory,
+from core.data_paths import (ORDER_FILE_KEYWORDS, forecast_source_files, orders_input_directory, model_information_directory,
                              forecast_summary_path, forecast_database_path, excel_cache_directory, assert_output_is_private,
                              assert_summary_output)
 
@@ -69,6 +69,7 @@ REFRESH_CODE_DEPENDENCIES = (
     GENERATE_HTML_ROOT / "core" / "campaign_source.py",
     GENERATE_HTML_ROOT / "core" / "model_identity.py",
     GENERATE_HTML_ROOT / "core" / "data_paths.py",
+    GENERATE_HTML_ROOT / "core" / "order_source.py",
     GENERATE_HTML_ROOT / "core" / "forecast_summary.py",
     GENERATE_HTML_ROOT / "core" / "forecast_diagnostics.py",
     GENERATE_HTML_ROOT / "core" / "excel.py",
@@ -1061,17 +1062,14 @@ def publish_summary_pair(temporary, output, staged_db, database, resources):
         raise
 
 
-ORDER_FILE_KEYWORDS = ("首销期订单节奏", "小订退订分析", "小订选配比例", "锁单选配比例", "大定选配比例")
-
-
 def forecast_order_files(directory: Path) -> list[Path]:
-    return sorted(path for path in directory.glob("*.xlsx") if not path.name.startswith("~$") and any(key in path.name for key in ORDER_FILE_KEYWORDS))
+    return [path for path in forecast_source_files(directory) if any(key in path.name for key in ORDER_FILE_KEYWORDS)]
 
 
 def subject_files(directory):
-    return sorted(path for path in directory.glob("*.xlsx")
-                  if path.name not in {SUMMARY_NAME, FORECAST_SOURCE_PATH.name}
-                  and not path.name.startswith("~$") and not path.name.endswith(".refreshing.xlsx"))
+    return [path for path in forecast_source_files(directory)
+            if path.name not in {SUMMARY_NAME, FORECAST_SOURCE_PATH.name}
+            and not path.name.endswith(".refreshing.xlsx")]
 
 
 def subject_evidence(book):
@@ -1111,7 +1109,7 @@ def forecast_database_signature(source, mapping, directory, as_of_date):
     facts = [forecast_signature(source, mapping, directory, as_of_date), str(directory.resolve())]
     for path in subject_files(directory):
         stat = path.stat()
-        facts.append((path.name, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
+        facts.append((str(path.resolve()), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
     for module in ("discovery.py", "summary_sqlite.py", "models.py"):
         facts.append(hashlib.sha256((GENERATE_HTML_ROOT / "core" / module).read_bytes()).hexdigest())
     return hashlib.sha256(json.dumps(facts, ensure_ascii=False).encode()).hexdigest()

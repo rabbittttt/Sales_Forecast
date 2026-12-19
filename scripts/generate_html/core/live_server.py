@@ -29,7 +29,7 @@ from core.score_weights import publish_weights, read_weights, WeightConflict, we
 from core.campaign_source import CampaignNotPublished, LEGACY_NAME, edition_signature, published_path
 from core.data_paths import (
     FORECAST_SUMMARY_NAME, PROJECT_ROOT, forecast_reference_directory,
-    model_information_directory,
+    forecast_source_files, model_information_directory,
 )
 REPORT_CHUNK = re.compile(
     r"批次/[0-9]{8}-[0-9]{6}-[a-f0-9]{8}/(?:pool|points|curves|details)-[0-9]+\.json"
@@ -52,29 +52,22 @@ class InputSnapshot:
 
 
 def scan_inputs(input_dir: Path, project_root: Path = PROJECT_ROOT) -> InputSnapshot:
-    roots = {Path(input_dir).resolve(), forecast_reference_directory(project_root).resolve()}
-    optional = model_information_directory(project_root)
-    if optional.exists():
-        roots.add(optional.resolve())
+    orders = Path(input_dir).resolve()
+    paths = forecast_source_files(orders, project_root)
+    references = {forecast_reference_directory(project_root).resolve(), model_information_directory(project_root).resolve()}
+    for root in references - {orders}:
+        if root.is_dir():
+            paths.extend(path for path in root.iterdir() if path.suffix.lower() == ".xlsx")
     workbooks = {}
-    for root in roots:
-        # On Windows scandir already returns size/mtime for ordinary files.
-        # Keep canonical identities for links, as earlier snapshots used resolved paths.
-        with os.scandir(root) as entries:
-            for entry in entries:
-                name = entry.name
-                if name.startswith(("~$", ".")) or name in {FORECAST_SUMMARY_NAME, LEGACY_NAME} or not name.lower().endswith(".xlsx"):
-                    continue
-                try:
-                    info = entry.stat()
-                except FileNotFoundError:
-                    continue  # A broken link or a file removed during the scan.
-                if not stat.S_ISREG(info.st_mode):
-                    continue
-                path = Path(entry.path)
-                if entry.is_symlink() or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-                    path = path.resolve()
-                workbooks[path] = (info.st_size, info.st_mtime_ns)
+    for path in paths:
+        if path.name.startswith(("~$", ".")) or path.name in {FORECAST_SUMMARY_NAME, LEGACY_NAME}:
+            continue
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            continue  # A broken link or a file removed during the scan.
+        if stat.S_ISREG(info.st_mode):
+            workbooks[path.resolve()] = (info.st_size, info.st_mtime_ns)
     edition = published_path(project_root)
     _, revision, digest = edition_signature(edition)
     workbooks[edition] = (revision, int(digest, 16))

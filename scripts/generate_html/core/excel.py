@@ -23,7 +23,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles.numbers import is_date_format
 from openpyxl.utils.cell import get_column_letter, coordinate_to_tuple
 
-from core.data_paths import assert_output_is_private, excel_cache_directory
+from core.data_paths import assert_output_is_private, excel_cache_directory, forecast_source_files
 from core.model_identity import aggregate_generation_name
 
 
@@ -474,7 +474,7 @@ def _coverage_date(cell, *, day_header=False):
         return value
     if isinstance(value, str):
         text = clean_text(value).replace("年", "-").replace("月", "-").replace("日", "")
-        match = re.fullmatch(r"(\d{2}|\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T]00:00:00)?", text)
+        match = re.fullmatch(r"(\d{2}|\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T]00:00(?::00)?)?", text)
         if match:
             try:
                 year, month, day = map(int, match.groups())
@@ -1471,8 +1471,6 @@ class WorkbookStore:
         self._chart_conflict_logs: set[tuple] = set()
 
     def load(self, exclude_names: Iterable[str] = (), *, data_only_view: bool = False) -> None:
-        if not self.input_dir.exists():
-            raise FileNotFoundError(f"输入目录不存在: {self.input_dir}")
         self._find_all_cache.clear()
         self._combined_cache.clear()
         self._source_aliases.clear()
@@ -1481,7 +1479,7 @@ class WorkbookStore:
         self._boundary_chart_logs.clear()
         self._chart_conflict_logs.clear()
         excluded = set(exclude_names)
-        paths = sorted(path for path in self.input_dir.glob("*.xlsx") if not path.name.startswith("~$") and path.name not in excluded)
+        paths = [path for path in forecast_source_files(self.input_dir) if path.name not in excluded]
         if not paths:
             LOGGER.warning("输入目录中没有找到 .xlsx 文件: %s", self.input_dir)
         for path in paths:
