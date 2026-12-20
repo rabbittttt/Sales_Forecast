@@ -320,6 +320,48 @@ class PublicForecastTablesTests(TestCase):
         self.assertEqual(history[0]['daily_orders'], [99])
         book.close()
 
+    def test_launch_lock_and_retention_use_same_closed_dates_as_gross_in_both_workspaces(self):
+        from core.forecast_summary import summary_scope
+        from core.models import Subject
+        from modules.sales_forecast import SalesForecastModule
+
+        book = self.make_public(as_of=date(2026, 1, 11))
+        self.addCleanup(book.close)
+        sheet = book[DAILY_SHEET]
+        headers = [c.value for c in sheet[1]]
+        # D1 has reported gross only. Keep D2's real zero and D3's missing
+        # quantities distinct. Neither a sibling edition nor flat sales can fill D3.
+        for model, day, stage, gross, net, lock in [
+            ('测试车', 4, '小订/首销', 20, 18, 0),
+            ('测试车', 5, '平销', 300, 200, 100),
+            ('别的车', 5, '首销', 400, 300, 200),
+            ('测试车', 6, '首销', 10, None, 3),
+            ('测试车', 7, '首销', 25, 17, 12),
+            ('测试车', 7, '首销', 22, 18, 10),
+            ('测试车', 8, '首销', 6, 0, None),
+            ('测试车', 10, '首销', 900, 800, 700),
+        ]:
+            row = {'订单分析代际名': model, '日期': f'2026-01-{day:02d}', '订单阶段': stage,
+                   '大定': gross, '留存大定': net, '交车锁单': lock, '小订退订': 5}
+            sheet.append([row.get(h) for h in headers])
+
+        module = SalesForecastModule()
+        with summary_scope(module.summary_path, book):
+            for replay in (False, True):
+                module.set_config({'forecast_as_of_date': '2026-01-11', 'sandbox_replay': replay})
+                board = module.build(None, Subject('all', '全部', 'group'))
+                ref = board.views['week']['pages']['预测方案']['workspace']['data']['history'][0]
+                self.assertEqual(ref['daily_orders'], [30, 20, None, 10, None, 6])
+                self.assertEqual(ref['daily_net'], [None, 18, None, None, None, 0])
+                self.assertEqual(ref['daily_lock'], [None, 0, None, 3, None, None])
+        active = [{'model': '历史车', 'generation': '测试车', 'lock_rate': .8}]
+        read_public_forecast(book, active, today=date(2026, 1, 5))
+        self.assertEqual(active[0]['daily_net'], [None, 18])
+        self.assertEqual(active[0]['daily_lock'], [None, 0])
+        self.assertIsNone(active[0]['lock_rate'])
+        read_public_forecast(book, active, today=date(2026, 1, 5), replay=True)
+        self.assertFalse(active)
+
     def test_legacy_launch_gross_preserves_dated_gaps_and_duplicate_days(self):
         book = Workbook()
         self.addCleanup(book.close)

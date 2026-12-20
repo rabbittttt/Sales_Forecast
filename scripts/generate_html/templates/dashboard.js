@@ -1286,7 +1286,7 @@
   const adaptedForecastCompletion=(item,field,targetDays)=>{const curve=forecastReferenceCurve(item,field),horizon=Math.max(1,Math.round(targetDays||1)),values=curve.length===Number(item?.days||curve.length)?window.ForecastMath.stretchCompletion(curve,horizon):[];return {values,horizon,sourceDays:curve.length}};
   const rebasedForecastCompletion=(item,field,day,targetDays)=>{const adapted=adaptedForecastCompletion(item,field,targetDays),current=Math.min(Math.max(1,Math.round(day||1)),adapted.horizon);return {value:adapted.values[current-1]??NaN,extrapolated:false,sourceDays:adapted.sourceDays}};
   const rebasedForecastCompletionCurve=(item,field,targetDays)=>{const adapted=adaptedForecastCompletion(item,field,targetDays);return Array.from({length:adapted.horizon},(_,index)=>adapted.values[index]??NaN)};
-  function renderForecastRankingTable({title,metrics,candidates,empty,targetName}){
+  function renderForecastRankingTable({title,metrics,candidates,empty,targetName,weightLabel='配置权重'}){
     const rankingValue=text=>{
       const entries=String(text).split('；').filter(Boolean);
       if(entries.length<2)return esc(text);
@@ -1294,12 +1294,12 @@
     };
     if(!candidates.length)return `<div class="empty-image">${esc(empty)}</div>`;
     const headers=candidates.map(({name,role,eligible,score,parts,effectiveWeight,configuredWeight,maximum,neutralPoints,quality},index)=>{
-      const points=Math.round(score*100);
+      const points=maximum>0?Math.round(score*10000)/100:Math.round(score*100);
       const maxPoints=maximum>0?Math.round(maximum*10000)/100:100;
       const extra=neutralPoints>0?' · 缺项中性分 '+neutralPoints.toFixed(1):'';
       const roleStyle=role==='辅助参考' ? ' secondary' : ' selected';
       const roleAttr=role==='主参考'?' data-candidate-role="primary"':role==='辅助参考'?' data-candidate-role="secondary"':'';
-      const coverage=`有效项 ${parts.size}/${metrics.length}项`+(effectiveWeight==null?'':` · 有效/配置权重 ${Math.round(effectiveWeight*100)}% / ${Math.round(configuredWeight*100)}%`)+extra;
+      const coverage=`有效项 ${parts.size}/${metrics.length}项`+(effectiveWeight==null?'':` · 有效/${weightLabel} ${Math.round(effectiveWeight*10000)/100}% / ${Math.round(configuredWeight*10000)/100}%`)+extra;
       return `<th scope="colgroup" colspan="3" data-candidate-rank="${index+1}"${roleAttr}>
         <div class="forecast-ranking-card">
           <div class="forecast-ranking-name"><span class="forecast-ranking-rank">${index+1}</span><b>${esc(name)}</b></div>
@@ -1313,7 +1313,7 @@
       </th>`;
     }).join('');
     const fields=candidates.map(()=>'<th scope="col" class="forecast-ranking-reference">参考值</th><th scope="col">单项打分</th><th scope="col" class="forecast-ranking-contribution">贡献分</th>').join('');
-    const rows=metrics.map(({label,key,weight})=>{
+    const rows=metrics.map(({label,key,weight,baseWeight})=>{
       const parts=candidates.map(candidate=>candidate.parts.get(key));
       const available=parts.filter(Boolean);
       const first=available[0];
@@ -1333,12 +1333,12 @@
         const sample=part?.current&&!commonCurrent?rankingValue(`${part.current} ↔ ${observed}`):commonReference?'':rankingValue(observed);
         return `<td class="forecast-ranking-reference"${roleAttr}${commonReference?' aria-label="参考值见本行指标"':''}>${sample}</td><td class="forecast-ranking-values"${roleAttr}${scoreTier?` data-score-tier="${scoreTier}"`:''} data-score-field="score">${part?(part.value*100).toFixed(1):'—'}</td><td class="forecast-ranking-values"${roleAttr} data-score-field="contribution"${Number.isFinite(part?.appliedWeight)?` title="实际计分权重 ${Math.round(part.appliedWeight*10000)/100}%"`:''}>${part?part.contribution.toFixed(1):'—'}</td>`;
       }).join('');
-      return `<tr><th scope="row">${esc(label)}${currentLabel}${referenceLabel}</th><td class="forecast-ranking-weight">${esc(weight)}</td>${values}</tr>`;
+      return `<tr><th scope="row">${esc(label)}${currentLabel}${referenceLabel}</th><td class="forecast-ranking-weight"${baseWeight?` title="配置权重 ${esc(baseWeight)}"`:''}>${esc(weight)}</td>${values}</tr>`;
     }).join('');
     const columns=candidates.map(()=>'<colgroup class="forecast-ranking-candidate" span="3"></colgroup>').join('');
     return `<div class="forecast-ranking-scroll" tabindex="0" role="region" aria-label="${esc(title)}候选车型对比"><table class="forecast-ranking-table" style="--ranking-count:${candidates.length}" aria-label="${esc(title)}候选车型排名"><colgroup><col class="forecast-ranking-metric"><col class="forecast-ranking-percent"></colgroup>${columns}<thead><tr><th scope="colgroup" colspan="2" class="forecast-ranking-criteria">
         <div class="forecast-ranking-card"><div class="forecast-ranking-target">${targetName?`<b>${esc(targetName)}</b>`:''}<small>当前车型</small></div></div>
-      </th>${headers}</tr><tr><th scope="col" class="forecast-ranking-metric-label">评分指标</th><th scope="col">配置权重</th>${fields}</tr></thead><tbody>${rows}</tbody></table></div>`;
+      </th>${headers}</tr><tr><th scope="col" class="forecast-ranking-metric-label">评分指标</th><th scope="col">${esc(weightLabel)}</th>${fields}</tr></thead><tbody>${rows}</tbody></table></div>`;
   }
   function createForecastEstimateLogger(owner){
     const logs=owner._forecastEstimateLogs||(owner._forecastEstimateLogs=new Map());

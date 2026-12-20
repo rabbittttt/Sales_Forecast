@@ -478,7 +478,7 @@ async function checkLayout(page, frame, {singleCampaign}) {
           assert.equal(result.groupCount, result.ranks.length);
           assert(result.currentModel, stage + ' shared column group identifies the current model');
           assert(result.joinedHeaders, stage + ' all model headings join their detail columns without a vertical gap');
-          assert.deepEqual(result.labels, ['评分指标','配置权重']);
+          assert.deepEqual(result.labels, ['评分指标',stage==='launch'?'当期权重':'配置权重']);
           assert(result.consistentHeaders, stage + ' each subheader identifies one column');
           assert.equal(result.width, 2 + 3 * result.ranks.length);
           assert.equal(result.allLabels, result.width);

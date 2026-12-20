@@ -95,25 +95,18 @@
           }
         }
       }
-      const parts=[];
-      for(const part of raw){
-        const key=part.key,weight=weights[key];
-        if(!(weight>0)||!available.has(key))continue;
-        const value=key==='energy'?math.energySimilarity(target.energy,item.energy):part.value;
-        if(Number.isFinite(value))parts.push({...part,value,weight,appliedWeight:weight,contribution:value*weight*100});
-      }
       const configuredWeight=[...available].reduce((sum,key)=>sum+weights[key],0);
-      const effectiveWeight=parts.reduce((sum,p)=>sum+p.weight,0);
-      const missingWeight=Math.max(0,configuredWeight-effectiveWeight);
-      const neutralPoints=missingWeight*50;
-      const score=parts.reduce((sum,p)=>sum+p.value*p.weight,neutralPoints/100);
+      const scored=math.fixedWeightEvidence(raw.filter(part=>available.has(part.key)).map(part=>({
+        ...part,weight:weights[part.key],
+        value:part.key==='energy'?math.energySimilarity(target.energy,item.energy):part.value
+      })),configuredWeight);
+      const {parts}=scored;
       const observed=key=>available.has(key)&&weights[key]>0;
       const comparable=key=>parts.some(part=>part.key===key);
       const volumes=['d1','size'].filter(observed);
       const eligible=parts.length>=minimumEvidence&&volumes.every(comparable)&&
         (volumes.length>0||!observed('slope')||comparable('slope'));
-      return {parts,score,eligible,minimumEvidence,effectiveWeight,configuredWeight,
-        neutralPoints,missingWeight,evidenceCount:parts.length,coverage:configuredWeight?Math.min(1,effectiveWeight/configuredWeight):0};
+      return {...scored,eligible,minimumEvidence,evidenceCount:parts.length};
     };
     const smallHourlyBucket=(actual,date)=>window.ForecastMath.asOfHourlyBucket((actual?.small_hourly_days||[]).find(row=>row.date===date),'orders',context.generatedAt);
     const hourlyContext=()=>{const target=targetState(),bucket=smallHourlyBucket(findActual(target.name),target.smallStartDate),hours=bucket?.hourly_valid===false?[]:bucket?.hours||[],startHour=window.ForecastMath.releaseHourForTarget(target,'small',hours);return {hours,startHour,target};};

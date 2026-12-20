@@ -101,8 +101,8 @@ test('overlapping launch reuses ranks only with identical small-order evidence',
 
 test('rule presets preserve current defaults and separate the launch experiment from small and steady',()=>{
   assert.deepEqual(preset('launch',0),{});
-  assert.deepEqual(preset('launch',1),{scoring:'levels'});
-  assert.deepEqual(preset('launch',2),{scoring:'adaptive'});
+  assert.deepEqual(preset('launch',1),{scoring:'previousLaunch'});
+  assert.deepEqual(preset('launch',2),{scoring:'fixedEarly'});
   assert.deepEqual(preset('small',1),{});
   assert.deepEqual(preset('small',2),{scoring:'previous'});
   assert.deepEqual(preset('steady',2),{});

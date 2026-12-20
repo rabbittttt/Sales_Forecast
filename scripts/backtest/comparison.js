@@ -3,13 +3,14 @@ const ComparisonLab=(()=>{
   'use strict';
   const codes=['A','B','C'],inks=['#667894','#2859f5','#c17714'];
   const rules={
-    launch:{current:'现行评分',levels:'累计比例＋近期环比',adaptive:'累计比例渐入'},
+    launch:{current:'现行评分',previousLaunch:'上版首销评分',fixedEarly:'固定 D1/D2 权重',
+      levels:'上版 · 累计比例＋近期环比',adaptive:'上版 · 累计比例渐入'},
     small:{current:'现行评分',previous:'原小订评分'}
   };
   function preset(stage,i){
-    if(stage==='launch'&&i===1)return {scoring:'levels'};
+    if(stage==='launch'&&i===1)return {scoring:'previousLaunch'};
     if(stage==='small'&&i===2)return {scoring:'previous'};
-    return stage==='launch'&&i===2?{scoring:'adaptive'}:{};
+    return stage==='launch'&&i===2?{scoring:'fixedEarly'}:{};
   }
   const trialLabel=(stage,cfg)=>rules[stage]?.[cfg?.scoring]||'试算';
   const number=Number.isFinite;
@@ -525,6 +526,7 @@ const ComparisonLab=(()=>{
       for(const k of ['workday','weekend','holiday'])config.calendar[k]=Number(values.get(k));
       for(const group of form.querySelectorAll('[data-group]')){
         const k=group.dataset.group,{defaults}=replay.schemas.get(k);
+        if(group.hidden)continue;
         const weights=Object.fromEntries(Object.keys(defaults).map(key=>[key,Number(values.get(k+'/'+key))]));
         if(!Object.values(weights).some(n=>n>0)){
           group.open=true;editor.querySelector('[role=alert]').textContent=groupLabels[k]+'至少保留一项正权重';return false;
@@ -553,6 +555,12 @@ const ComparisonLab=(()=>{
         '<button type="submit" value="full">完整回测</button></div></div></form>';
       const form=editor.querySelector('form');
       const ratio=()=>{
+        const legacy=['previousLaunch','levels','adaptive'].includes(form.elements.scoring?.value);
+        const lock=form.querySelector('[data-group="launch.lock"]');
+        if(lock){
+          lock.hidden=legacy;
+          for(const input of lock.querySelectorAll('input'))input.disabled=legacy;
+        }
         const auto=form.elements.auto.value==='auto';
         el('pair').hidden=auto;form.elements.main.disabled=auto;
         el('pair').querySelector('output').value=100-Number(form.elements.main.value);

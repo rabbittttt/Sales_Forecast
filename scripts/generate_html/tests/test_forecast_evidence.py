@@ -62,9 +62,17 @@ console.log(JSON.stringify(calculate({ForecastMath:m},payload)));
         for key in ('earlySmall','earlyCancel','dnSmallShape','cumulativeConversion'):
             self.assertEqual(parts[key]['value'], 1, key)
 
-    def test_lock_availability_uses_valid_rates_including_zero(self):
-        self.assertEqual(self.score({'net_rate':0,'lock_rate':0}, [], 'lock')['lock']['value'], 1)
-        self.assertEqual(self.score({'net_rate':None,'lock_rate':1.2}, [], 'lock')['lock']['value'], 0)
+    def test_lock_compares_only_real_same_age_outcomes(self):
+        item = dict(net_rate=.95, lock_rate=.6, daily_orders=[10, 5], daily_lock=[0, 7], daily_net=[9, 5])
+        rows = [dict(gross=10, lock=0, net=9), dict(gross=5, lock=7, net=5)]
+        self.assertNotIn('lock', self.score(item, [], 'lock'))
+        self.assertNotIn('cumulativeLock', self.score(item, [], 'lock'))
+        for n in (1, 2):
+            scored = self.score(item, rows[:n], 'lock')
+            for key in ('cumulativeLock', 'cumulativeRetention'):
+                self.assertEqual(scored[key]['value'], 1)
+        self.assertNotIn('cumulativeLock', self.score({**item, 'daily_lock': [None, 7]}, rows, 'lock'))
+        self.assertNotIn('cumulativeRetention', self.score(item, [{**rows[0], 'net': None}], 'lock'))
 
     def test_each_launch_method_scores_its_own_calendar_adjusted_order_stream(self):
         # Target starts on Friday, reference on Sunday. Both windows include a weekday holiday
@@ -86,7 +94,8 @@ console.log(JSON.stringify(calculate({ForecastMath:m},payload)));
                 parts = self.score(item, current, task)
                 slope = parts['recentDailySlope']
                 self.assertAlmostEqual(slope['value'], 1)
-                self.assertAlmostEqual(slope['weight'], {'conversion': .15, 'direct_share': .15, 'lock': .435, 'daily': .47}.get(task, .30))
+                expected = {'conversion': .1725, 'direct_share': .1725, 'lock': .15, 'daily': .47}
+                self.assertAlmostEqual(slope['weight'], expected.get(task, .30 * .48 / .42))
                 self.assertIn('D7', slope['current'])
                 # Flatten only this reference stream after calendar adjustment.
                 flat = {**item, field: [100 * factor for factor in reference_factors]}
@@ -107,11 +116,11 @@ console.log(JSON.stringify(calculate({ForecastMath:m},payload)));
         rows = [{'gross': 10, 'small_to_big': 5, 'direct': 5}] * 6
         item = {'daily_small': [5] * 10}
         self.assertNotIn('recentDailySlope', self.score(item, rows[:2]))
-        for n, weight in [(3, .05), (4, .10), (5, .15), (6, .15)]:
+        for n, weight in [(3, .05), (4, .10), (5, .15 * .43 / .4), (6, .15 * .445 / .4)]:
             self.assertAlmostEqual(self.score(item, rows[:n])['recentDailySlope']['weight'], weight)
         partial = self.score(item, rows, generated_at='2026-11-16 15:00:00')
         self.assertNotIn('cumulativeConversion', partial)
-        self.assertAlmostEqual(partial['recentDailySlope']['weight'], .05)
+        self.assertAlmostEqual(partial['recentDailySlope']['weight'], .05 * .445 / .4)
         for launch_date in ('', '2026-02-30', '2026-11-18', '2026-11-21'):
             with self.subTest(launch_date=launch_date):
                 self.assertNotIn('recentDailySlope', self.score({**item, 'launch_date': launch_date}, rows))

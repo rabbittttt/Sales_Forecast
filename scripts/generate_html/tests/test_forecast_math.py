@@ -534,7 +534,7 @@ class ForecastMathTests(unittest.TestCase):
             'direct_progress': dict(earlyDirect=.165, directSlope=.145, dnDirectShape=.12, recentDailySlope=.30),
             'conversion': dict(earlySmall=.165, smallSlope=.145, dnSmallShape=.05, recentDailySlope=.15, cumulativeConversion=.20),
             'direct_share': dict(earlyDirect=.165, directSlope=.145, dnDirectShape=.05, recentDailySlope=.15, cumulativeDirectShare=.20),
-            'lock': dict(earlyCancel=.107, recentDailySlope=.435),
+            'lock': dict(earlyCancel=.107, recentDailySlope=.15, cumulativeLock=.25, cumulativeRetention=.155),
             'daily': dict(recentDailySlope=.47),
             'daily_slope': dict(dailySlopeMatch=.39),
             'scale': dict(size=.31),

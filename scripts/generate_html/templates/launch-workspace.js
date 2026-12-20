@@ -100,8 +100,9 @@
       ],
       lock:[
         ['产品档位','tier',.08],['能源类型','energy',.032],['首销天数','days',.048],
-        ['总小订量级','size',.048],['早期退订质量','earlyCancel',.107],['锁单留存数据','lock',.12],
-        ['总大定全程日环比','recentDailySlope',.435],
+        ['总小订量级','size',.048],['早期退订质量','earlyCancel',.107],
+        ['同期累计锁单率','cumulativeLock',.25],['同期累计留存大定率','cumulativeRetention',.155],
+        ['总大定全程日环比','recentDailySlope',.15],
       ],
       daily:[
         ['产品档位','tier',.04],['首销天数','days',.19],['假期与调休结构','holiday',.13],
@@ -142,7 +143,11 @@
       calendarByTarget.set(target,calendar);
       return calendar;
     }
-    const slopeEvidence=window.ForecastMath.launchDailySlopeEvidence;
+    // Only the isolated backtest bundle supplies a different comparison rule.
+    const launchPolicy='current';
+    const previousLaunch=['previousLaunch','levels','adaptive'].includes(launchPolicy);
+    const slopeEvidence=launchPolicy==='levels'
+      ? window.ForecastMath.recentDailySlopeEvidence : window.ForecastMath.launchDailySlopeEvidence;
     function launchSlopeEvidence(target,item,task){
       const [,field,referenceField]=slopeTasks[task], {factor,series}=launchScoreCalendar(target);
       if(!series.has(field)){
@@ -167,6 +172,20 @@
         for(const spec of specs)spec[2]=weights[spec[1]];
       }
     }
+    if(previousLaunch){
+      // Use the original publication if it still exists. On a newer publication
+      // the previous policy splits the same budget in the original 12:43.5 ratio.
+      const task='launch.lock';
+      const saved=typeof publishedWeights==='object'?publishedWeights.groups?.[task]:null;
+      const fields=new Set(['cumulativeLock','cumulativeRetention','recentDailySlope']);
+      const budget=scoreSpecs.lock.reduce((sum,[,key,w])=>sum+(fields.has(key)?w:0),0);
+      const configured=saved?.lock+saved?.recentDailySlope;
+      const share=configured>0?saved.lock/configured:12/55.5;
+      const others=scoreSpecs.lock.filter(([,key])=>!fields.has(key));
+      others.splice(5,0,['锁单留存数据','lock',budget*share],['总大定全程日环比','recentDailySlope',budget*(1-share)]);
+      scoreSpecs.lock=others;
+    }
+    const outcomeKeys={cumulativeLock:'lock',cumulativeRetention:'net'};
     // The stage mask depends on this vehicle's observations, never on candidate coverage.
     const byScoreTarget=new WeakMap();
     const levelKeyFor=task=>({conversion:'cumulativeConversion',direct_share:'cumulativeDirectShare'})[task];
@@ -204,12 +223,31 @@
           if(!Number.isFinite(level))unavailable.add(levelKey);
         }
       }
-      const levelStrength=1;
-      const specs=(scoreSpecs[task]||[]).filter(([,key])=>!unavailable.has(key)).map(([label,key,weight])=>{
+      const outcomes={};
+      if(!previousLaunch){
+        // Only the target defines the scoring budget. A missing attribute on a
+        // reference may reduce coverage, never the denominator of that reference.
+        const attributes=window.ForecastMath.vehicleMatch(target,target).parts;
+        for(const key of ['series','price'])if(!attributes.some(p=>p.key===key))unavailable.add(key);
+        if(!(target.days>0))unavailable.add('days');
+        if((task==='daily'||task==='daily_slope')&&!calendarProfile(target.launchDate,target.days).valid)unavailable.add('holiday');
+        if(task==='lock'){
+          const gross=days.map(row=>row.gross);
+          for(const [key,field] of Object.entries(outcomeKeys)){
+            const value=window.ForecastMath.launchOutcomeRate(days.length,days.map(row=>row[field]),gross);
+            if(!Number.isFinite(value))unavailable.add(key);
+            else outcomes[key]=value;
+          }
+        }
+      }
+      const levelStrength=['levels','adaptive'].includes(launchPolicy) ? .25+.75*strength : 1;
+      const visible=(scoreSpecs[task]||[]).filter(([,key])=>!unavailable.has(key)).map(([label,key,weight])=>{
         const multiplier=key==='recentDailySlope'?strength:key===levelKey?levelStrength:1;
         return [label,key,weight*multiplier];
       });
-      const result={specs,level,strength};
+      const specs=launchPolicy==='current'&&(small||direct)
+        ? window.ForecastMath.adjustLaunchWeights(visible,days.length,strength) : visible;
+      const result={specs,level,strength,outcomes};
       windows.set(task,result);
       return result;
     };
@@ -230,17 +268,18 @@
       holiday:'假期天数相似度×50%＋前14日日期类型一致率×35%＋调休工作日相似度×15%。',
       earlySmall:'比较D1小转大/总小订、D1小转大/D1大定，最小阈值分别为2、5个百分点，两个相似度取平均。',
       smallSlope:'比较D2小转大/D2大定、D2/D1小转大、D1小转大占前两日，最小阈值分别为5、10、10个百分点，跨日项先剔除日历影响，三个相似度取平均。',
-      cumulativeConversion:'D3 起比较同一日序内累计小转大量占总小订量的比例，最小阈值为2个百分点。小订未结束时仅用当时可用的总小订预测。',
-      cumulativeDirectShare:'D3 起比较同一日序内累计直接大定量占累计总大定量的比例，最小阈值为3个百分点。',
+      cumulativeConversion:'D3 起比较同期累计小转大量占总小订量的比例。小订未结束时用当时有效的小订预测。异长首销保留前两天和末两天，中段按周期进度对齐。',
+      cumulativeDirectShare:'D3 起将参考车的累计直接大定、累计总大定对齐到同一周期位置，再比较两者之比。最小阈值为3个百分点。',
       recentDailySlope:'各自剔除日历影响，从 D3/D2 起比较完整日环比，末两日按距结束天数对齐。最近三组权重加倍。有效组数从一组增至三组时，权重由三分之一增至全额。',
       dailySlopeMatch:'至少2个有效日环比（通常需3个完整真实日）；双方逐日大定先剔除日历影响，再比较当天÷前一天−1。按10个百分点最小阈值计算相似度并取平均，预测日、缺失日及前一天为0的比值不计。',
-      dnSmallShape:'至少3个完整真实日；双方日量先剔除日历影响，累计小转大各自归一到当前Dn=100%，按5个百分点最小阈值逐日比较（末日固定100%不计），再取平均。',
+      dnSmallShape:'至少3个完整真实日；双方日量先剔除日历影响，异长周期对齐中段，累计小转大各自归一到当前Dn=100%，按5个百分点最小阈值逐日比较（末日固定100%不计），再取平均。',
       earlyDirect:'比较D1直接大定/D1大定，按3个百分点最小阈值计算相似度。',
       directSlope:'比较D2直接大/D2大定、D2/D1直接大、D1直接大占前两日，最小阈值分别为3、10、10个百分点，跨日项先剔除日历影响，三个相似度取平均。',
-      dnDirectShape:'至少3个完整真实日；双方日量先剔除日历影响，累计直接大定各自归一到当前Dn=100%，按5个百分点最小阈值逐日比较（末日固定100%不计），再取平均。',
+      dnDirectShape:'至少3个完整真实日；双方日量先剔除日历影响，异长周期对齐中段，累计直接大定各自归一到当前Dn=100%，按5个百分点最小阈值逐日比较（末日固定100%不计），再取平均。',
       earlyCancel:'双方均按首销D1、D2当日退订及两日合计÷总小订比较，不含首销前退订；缺失值不参与。最小阈值分别为2、2、3个百分点，有效相似度取平均。',
       curve:'历史曲线存在且可用100%；缺失35%。',
-      lock:'留存大定率和大定到锁单率每可用一项计50%，两项均可用100%。',
+      cumulativeLock:'截至同一收盘日序，比较累计交车锁单量占累计总大定量的比例。锁单不代表交付。',
+      cumulativeRetention:'截至同一收盘日序，比较累计留存大定量占累计总大定量的比例。',
     };
     const scoreRuleFor=(key,task)=>key==='curve'&&task==='daily_slope'?'至少有一个有效相邻日比值100%；否则35%。':key==='curve'&&task==='hourly'?'D1分时累计曲线存在且可用100%；缺失35%。':key==='curve'&&task==='daily'?'到天大定曲线存在且可用100%；缺失35%。':scoreRuleText[key]||'采用当前任务配置的标准化相似度规则。';
     const dynamicEvidence={
@@ -249,9 +288,8 @@
       conversion:['earlySmall','smallSlope','dnSmallShape','recentDailySlope','cumulativeConversion'],
       direct_share:['earlyDirect','directSlope','dnDirectShape','recentDailySlope','cumulativeDirectShare'],
     };
-    const scoreMissingRule=(key,task)=>dynamicEvidence[task]?.includes(key)
-      ? '当前未形成时跳过。历史缺项按中性分保留权重，不计有效证据。'
-      : ({curve:'缺失仍按35%计分',lock:'按可用项数计0%/50%/100%'}[key]||'任一侧缺失时不计分');
+    const scoreMissingRule=(key,task)=>task==='hourly'?'任一侧缺失时不计分':
+      key==='curve'?'无有效日环比时按35%计分':'本车未形成时跳过。参考车缺项计中性分，不计有效证据。';
     const scoreParts=(item,task,target,specs=scoreSpecs[task]||[])=>{
       if(!specs.length||!item||sameModel(item.model,target.name))return [];
       if(task==='hourly'){
@@ -292,17 +330,30 @@
       values.directSlope=d2&&referenceClosedDays>=2&&item.d1_valid!==false&&item.d2_valid!==false&&item.d12_valid!==false?averageCloseness([[targetD2DirectShare,observed(item.d2_direct_share),.03],[targetDirectD2D1,refDirectD2D1,.1],[targetDirectD1D12,refDirectD1D12,.1]]):NaN;
       values.earlyCancel=d1?averageCloseness([[targetD1CancelRate,observed(item.d1_cancel_rate),.02],[targetD2CancelRate,observed(item.d2_cancel_rate),.02],[targetD12CancelRate,observed(item.d12_cancel_rate),.03]]):NaN;
       const adjustedSeries=(values,start)=>values.map((value,i)=>observed(value)/factor(start,i));
+      const sourceDays=Number(item.days),targetDays=Number(target.days);
+      const resampled=!previousLaunch&&sourceDays!==targetDays;
+      const closedDays=item.terminal_available===false&&resampled?0:referenceClosedDays;
+      const validPrefix=item.d1_valid!==false&&item.d2_valid!==false&&item.d12_valid!==false;
       const adjustedShape=(field,referenceField)=>{
         const current=signals.days.map(row=>row[field]);
-        const days=Math.min(current.length,referenceClosedDays);
-        return curveShapeCloseness(adjustedSeries(current.slice(0,days),target.launchDate),adjustedSeries((item[referenceField]||[]).slice(0,days),item.launch_date));
+        if(previousLaunch){
+          const count=Math.min(current.length,referenceClosedDays);
+          return curveShapeCloseness(adjustedSeries(current.slice(0,count),target.launchDate),
+            adjustedSeries((item[referenceField]||[]).slice(0,count),item.launch_date));
+        }
+        if(!validPrefix)return NaN;
+        const length=resampled?sourceDays:current.length;
+        if(!(closedDays>=length))return NaN;
+        const daily=adjustedSeries((item[referenceField]||[]).slice(0,length),item.launch_date);
+        const aligned=window.ForecastMath.alignedLaunchDaily(daily,sourceDays,targetDays,current.length,closedDays);
+        return curveShapeCloseness(adjustedSeries(current,target.launchDate),aligned);
       };
       if(specs.some(([,key])=>key==='dnSmallShape'))values.dnSmallShape=adjustedShape('small_to_big','daily_small');
       if(specs.some(([,key])=>key==='dnDirectShape'))values.dnDirectShape=adjustedShape('direct','daily_direct');
       const recent=specs.some(([,key])=>key==='recentDailySlope')?launchSlopeEvidence(target,item,task):null;
       values.recentDailySlope=recent?.value??NaN;
       const curve=task==='daily_slope'&&window.ForecastMath.dailySlope(observedDailyPrefix(item.daily_orders||[])).some(Number.isFinite);
-      const lockData=['net_rate','lock_rate'].filter(field=>Number.isFinite(window.ForecastMath.referenceParameter([{item,weight:1}],field).value)).length/2;
+      const lockData=previousLaunch&&task==='lock'?['net_rate','lock_rate'].filter(field=>Number.isFinite(window.ForecastMath.referenceParameter([{item,weight:1}],field).value)).length/2:NaN;
       if(task==='daily_slope'){
         const current=window.ForecastMath.dailySlope(adjustedSeries(signals.days.map(row=>row.gross),target.launchDate));
         const reference=window.ForecastMath.dailySlope(adjustedSeries(observedDailyPrefix(item.daily_orders||[]).slice(0,referenceClosedDays),item.launch_date));
@@ -317,6 +368,7 @@
       const evidenceList=(...items)=>items.filter(Boolean).join('；');
       const percentValue=(label,value)=>Number.isFinite(value)?`${label} ${(value*100).toFixed(1)}%`:'';
       const shapeDay=signals.days.length,evidence={recentDailySlope:recent?.evidence,dailySlopeMatch:Number.isFinite(values.dailySlopeMatch)?`仅比较D1～D${shapeDay}已结束真实日，剔除日历影响后相似度${(values.dailySlopeMatch*100).toFixed(1)}%`:'至少需要2个有效真实日环比；预测值不参与',tier:`${target.tier||'未维护'} ↔ ${item.tier||'未维护'}`,energy:`${target.energy||'未维护'} ↔ ${item.energy||'未维护'}`,node:`${target.node||'未维护'} ↔ ${item.node||'未维护'}`,days:`${target.days}天 ↔ ${item.days||0}天`,weekday:`${target.weekday} ↔ ${item.launch_weekday||'未维护'}`,period:`${target.period} ↔ ${item.launch_period||'未维护'}`,size:`${fmt(target.small)} ↔ ${fmt(item.small)}`,holiday:`${calendarText(targetCalendar)} ↔ ${calendarText(itemCalendar)}（系统识别）`,earlySmall:d1&&item.d1_valid!==false?evidenceList(pairEvidence('D1小转大/总小订',targetD1SmallRate,itemD1SmallRate),pairEvidence('D1小转大/D1大定',targetD1SmallShare,observed(item.d1_small_share))):'D1未结束或参考D1口径异常，暂不评分',smallSlope:Number.isFinite(values.smallSlope)?evidenceList(pairEvidence('D2小转大/D2大定',targetD2SmallShare,observed(item.d2_small_share)),pairEvidence('D2/D1小转大',targetSmallD2D1,refSmallD2D1),pairEvidence('D1小转大占前两日',targetSmallD1D12,refSmallD1D12)):'D2未结束或参考D1/D2口径异常，暂不评分',earlyDirect:d1&&item.d1_valid!==false?pairEvidence('D1直接大/D1大定',targetD1DirectShare,observed(item.d1_direct_share)):'D1未结束或参考D1口径异常，暂不评分',directSlope:Number.isFinite(values.directSlope)?evidenceList(pairEvidence('D2直接大/D2大定',targetD2DirectShare,observed(item.d2_direct_share)),pairEvidence('D2/D1直接大',targetDirectD2D1,refDirectD2D1),pairEvidence('D1直接大占前两日',targetDirectD1D12,refDirectD1D12)):'D2未结束或参考D1/D2口径异常，暂不评分',dnSmallShape:Number.isFinite(values.dnSmallShape)?`当前与历史D1～D${shapeDay}累计小转大各自归一到D${shapeDay}=100%后比较，形状相似度${(values.dnSmallShape*100).toFixed(1)}%`:`至少需要3个完整真实日`,dnDirectShape:Number.isFinite(values.dnDirectShape)?`当前与历史D1～D${shapeDay}累计直接大定各自归一到D${shapeDay}=100%后比较，形状相似度${(values.dnDirectShape*100).toFixed(1)}%`:`至少需要3个完整真实日`,earlyCancel:Number.isFinite(values.earlyCancel)?evidenceList(pairEvidence('D1退订率',targetD1CancelRate,observed(item.d1_cancel_rate)),pairEvidence('D2单日退订率',targetD2CancelRate,observed(item.d2_cancel_rate)),pairEvidence('D1+D2累计退订率',targetD12CancelRate,observed(item.d12_cancel_rate))):'当前无可用早期退订数据，暂不评分',curve:curveDetail,lock:`${Math.round(lockData*2)}/2项可用（留存大定率、大定到锁单率）`};
+      const referenceWindow=resampled?`${sourceDays}天→${targetDays}天 · 对齐至D${shapeDay}`:`D1～D${shapeDay}`;
       const comparison={
         recentDailySlope:recent,
         dailySlopeMatch:{current:`D1～D${shapeDay}已结束真实日环比`,reference:'历史对应日环比（剔除日历影响）'},
@@ -325,23 +377,45 @@
         smallSlope:{current:evidenceList(percentValue('D2小转大/D2大定',targetD2SmallShare),percentValue('D2/D1小转大',targetSmallD2D1),percentValue('D1占前两日',targetSmallD1D12)),reference:evidenceList(percentValue('D2小转大/D2大定',observed(item.d2_small_share)),percentValue('D2/D1小转大',refSmallD2D1),percentValue('D1占前两日',refSmallD1D12))},
         earlyDirect:{current:percentValue('D1直接大/D1大定',targetD1DirectShare),reference:percentValue('D1直接大/D1大定',observed(item.d1_direct_share))},
         directSlope:{current:evidenceList(percentValue('D2直接大/D2大定',targetD2DirectShare),percentValue('D2/D1直接大',targetDirectD2D1),percentValue('D1占前两日',targetDirectD1D12)),reference:evidenceList(percentValue('D2直接大/D2大定',observed(item.d2_direct_share)),percentValue('D2/D1直接大',refDirectD2D1),percentValue('D1占前两日',refDirectD1D12))},
-        dnSmallShape:{current:`D1～D${shapeDay}真实累计曲线`,reference:`D1～D${shapeDay}历史累计曲线`},dnDirectShape:{current:`D1～D${shapeDay}真实累计曲线`,reference:`D1～D${shapeDay}历史累计曲线`},
+        dnSmallShape:{current:`D1～D${shapeDay}真实累计曲线`,reference:`${referenceWindow}历史累计曲线`},dnDirectShape:{current:`D1～D${shapeDay}真实累计曲线`,reference:`${referenceWindow}历史累计曲线`},
         earlyCancel:{current:evidenceList(percentValue('D1退订率',targetD1CancelRate),percentValue('D2退订率',targetD2CancelRate),percentValue('D1+D2退订率',targetD12CancelRate)),reference:evidenceList(percentValue('D1退订率',observed(item.d1_cancel_rate)),percentValue('D2退订率',observed(item.d2_cancel_rate)),percentValue('D1+D2退订率',observed(item.d12_cancel_rate)))},
         curve:{current:'历史日环比',reference:curveDetail},lock:{current:'留存大定率、大定到锁单率',reference:`${Math.round(lockData*2)}/2项可用`},
       };
       const levelKey=levelKeyFor(task);
       if(levelKey&&specs.some(([,key])=>key===levelKey)){
         const conversion=task==='conversion',current=scoreWindow(task,target).level;
-        const reference=referenceClosedDays>=shapeDay&&item.d1_valid!==false&&item.d2_valid!==false&&item.d12_valid!==false
-          ? window.ForecastMath.launchCumulativeRate(shapeDay,conversion?item.daily_small:item.daily_direct,conversion?item.small:item.daily_orders||[])
-          : NaN;
+        const series=conversion?item.daily_small:item.daily_direct;
+        const denominator=conversion?item.small:item.daily_orders||[];
+        let reference=NaN;
+        if(validPrefix){
+          if(!previousLaunch){
+            reference=window.ForecastMath.alignedLaunchRate(shapeDay,series,denominator,sourceDays,targetDays,closedDays);
+          }else if(referenceClosedDays>=shapeDay){
+            reference=window.ForecastMath.launchCumulativeRate(shapeDay,series,denominator);
+          }
+        }
         const windowLabel='D1～D'+shapeDay;
         values[levelKey]=closeness(current,reference,conversion ? .02 : .03);
         comparison[levelKey]={
           current:percentValue(windowLabel,current)+(conversion&&target.smallEstimated?'（总小订为预测值）':''),
-          reference:percentValue(windowLabel,reference)
+          reference:percentValue(referenceWindow,reference)
         };
         evidence[levelKey]=pairEvidence(windowLabel,current,reference);
+      }
+      if(task==='lock'&&!previousLaunch){
+        // Retention and lock-in are own-age cumulative ratios, never small-order
+        // cancellations or final percentages substituted for earlier snapshots.
+        const {outcomes}=scoreWindow(task,target);
+        for(const [key,field] of Object.entries(outcomeKeys)){
+          const current=outcomes[key];
+          if(!Number.isFinite(current)||referenceClosedDays<shapeDay)continue;
+          const reference=window.ForecastMath.launchOutcomeRate(shapeDay,item['daily_'+field],item.daily_orders);
+          if(!Number.isFinite(reference))continue;
+          values[key]=closeness(current,reference,.05);
+          const label='D1～D'+shapeDay;
+          comparison[key]={current:percentValue(label,current),reference:percentValue(label,reference)};
+          evidence[key]=pairEvidence(label,current,reference);
+        }
       }
       for(const part of window.ForecastMath.vehicleMatch(target,item).parts){
         values[part.key]=part.value;
@@ -363,10 +437,17 @@
         ? 'before' : absoluteStage(target).key;
       const specs=scoreSpecsForStage(task,stage,target);
       const rawParts=scoreParts(item,task,target,specs);
-      // Reserve neutral points only for observations the current vehicle already
-      // has. The reserve never counts as observed evidence or satisfies a gate.
       const keys=dynamicEvidence[task];
       const signals=keys?specs.filter(([,key,w])=>w>0&&keys.includes(key)):[];
+      if(!previousLaunch&&task!=='hourly'){
+        const budget=specs.reduce((sum,[,,weight])=>sum+weight,0);
+        const result=window.ForecastMath.fixedWeightEvidence(rawParts,budget);
+        const parts=result.parts.sort((a,b)=>b.contribution-a.contribution);
+        const eligible=!signals.length||parts.some(p=>keys.includes(p.key));
+        return {...result,score:result.effectiveWeight?result.score:-1,eligible,maximum:budget,
+          text:parts.slice(0,3).map(part=>`${part.label}：${part.evidence}（贡献${part.contribution.toFixed(1)}分）`).join('；')};
+      }
+      // Intraday scoring and the pre-upgrade comparison keep their original scale.
       let missing=0;
       for(const [,key,weight] of signals){
         const present=rawParts.find(p=>p.key===key)?.weight||0;
@@ -434,16 +515,20 @@
           const quality=item.quality_status&&item.quality_status!=='通过'?[item.quality_status,item.quality_issues].filter(Boolean).join(' · '):'';
           return {name:item.model,role,eligible,score:summary.score,
             effectiveWeight:summary.effectiveWeight,configuredWeight:summary.configuredWeight,
-            quality:[summary.neutralPoints>0&&`缺项中性分 ${summary.neutralPoints.toFixed(1)}`,unavailable && '不参与分配 · '+unavailable,quality].filter(Boolean).join('；'),
+            maximum:summary.maximum,neutralPoints:summary.neutralPoints,
+            quality:[unavailable && '不参与分配 · '+unavailable,quality].filter(Boolean).join('；'),
             parts:new Map(summary.parts.map(part=>[part.key,part]))};
         });
-        const metrics=specs.map(([label,key,weight])=>({label,key,weight:`${Math.round(weight*10000)/100}%`}));
-        const ranking=renderForecastRankingTable({title:task.label,metrics,candidates,targetName:target.name,empty:'暂无可比较的候选车型'});
+        const configured=new Map((scoreSpecs[taskKey]||[]).map(([,key,w])=>[key,w]));
+        const metrics=specs.map(([label,key,weight])=>({label,key,weight:`${Math.round(weight*10000)/100}%`,
+          baseWeight:configured.get(key)!==weight?`${Math.round(configured.get(key)*10000)/100}%`:''}));
+        const ranking=renderForecastRankingTable({title:task.label,metrics,candidates,targetName:target.name,
+          weightLabel:'当期权重',empty:'暂无可比较的候选车型'});
         const purpose=task.purpose ? `<small>${esc(task.purpose)}</small>` : '';
         sections.push(`<section class="forecast-score-detail" data-launch-score-task="${esc(taskKey)}" tabindex="-1"><div class="forecast-score-section-head"><div><h4>${esc(task.label)}</h4>${weightButton('launch.'+taskKey)}${purpose}</div><span>TOP ${scoreCandidateLimit}</span></div>${ranking}</section>`);
       }
       const ruleRows=[...rules.values()].map(({label,weights,rule,missing})=>`<tr><td><b>${esc(label)}</b></td><td>${weights.map(esc).join(' · ')}</td><td>${esc(rule)}</td><td>${esc(missing)}</td></tr>`).join('');
-      node.innerHTML=`<div class="forecast-score-page">${sections.join('')}<section class="forecast-score-methodology"><div class="forecast-score-formula"><h3>评分规则与缺失处理</h3><span>有效项贡献分＋缺项中性分</span><strong>= 有效总分</strong></div><p data-score-explanation>当前阶段 · <b>${esc(stage)}</b>。车系、价格按配置权重封顶。自动推荐要求当期有效权重覆盖率达到45%，分时为20%。有可比进度或比例实绩时，至少匹配一项相应实绩。分时优先匹配开售小时。</p><div class="forecast-score-rule-box"><p class="forecast-score-similarity-formula">比例相似度为 1 − |当前值 − 历史值| ÷ max（|当前值|，|历史值|，该指标最小阈值），结果限制在0–100%。</p><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>适用任务及配置权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div></div></section></div>`;
+      node.innerHTML=`<div class="forecast-score-page">${sections.join('')}<section class="forecast-score-methodology"><div class="forecast-score-formula"><h3>评分规则与缺失处理</h3><span>有效项贡献分＋缺项中性分</span><strong>= 有效总分</strong></div><p data-score-explanation>当前阶段 · <b>${esc(stage)}</b>。逐日满分为当期权重之和。D4 起，D1、D2 权重逐步转给累计比例、累计形状和全程日环比，D21 后保持稳定。自动推荐要求当期有效权重覆盖率达到45%，分时为20%。有可比进度或比例实绩时，至少匹配一项相应实绩。分时优先匹配开售小时。</p><div class="forecast-score-rule-box"><p class="forecast-score-similarity-formula">比例相似度为 1 − |当前值 − 历史值| ÷ max（|当前值|，|历史值|，该指标最小阈值），结果限制在0–100%。</p><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>适用任务及当期权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div></div></section></div>`;
     };
     root._renderLaunchScoreDashboard=()=>renderScoreDashboard(targetState());
     const refreshCardExplanation=(card,target)=>{
@@ -451,7 +536,7 @@
       if(!reason)return;
       const summaries=selected.map(item=>item?scoreSummary(item,task,target):null),partMaps=summaries.map(summary=>new Map((summary?.parts||[]).map(part=>[part.key,part]))),rows=(scoreSpecs[task]||[]).map(([label,key])=>{const main=partMaps[0].get(key),aux=partMaps[1].get(key),current=main?.current||aux?.current;if(!main&&!aux)return '';const scores=`<span class="primary">主 ${main?Math.round(main.value*100)+'分':'—'}</span><span class="auxiliary">辅 ${aux?Math.round(aux.value*100)+'分':'—'}</span>`;return `<tr><td><b>${esc(label)}</b></td><td>${esc(current||'数据不足')}</td><td>${esc(main?.reference||'数据不足')}</td><td>${esc(aux?.reference||'数据不足')}</td><td><div class="forecast-ref-row-scores">${scores}</div></td></tr>`}).join('');
       if(!rows){reason.innerHTML='<div class="forecast-ref-comparison-empty">有效指标覆盖不足，当前没有可横向比较的打分参数；可人工选择参考车型</div>';return}
-      const name=(item,fallback)=>item?.model||fallback,total=(summary,prefix,kind)=>`<span class="${kind}">${prefix} ${summary&&summary.score>=0?Math.round(summary.score*100)+'分':'—'}</span>`;
+      const name=(item,fallback)=>item?.model||fallback,total=(summary,prefix,kind)=>`<span class="${kind}">${prefix} ${summary&&summary.score>=0?Math.round(summary.score*10000)/100+(summary.maximum?' / '+Math.round(summary.maximum*10000)/100:'')+'分':'—'}</span>`;
       reason.innerHTML=`<table><thead><tr><th>参与打分参数</th><th>当前 · ${esc(target.name)}</th><th>主参考 · ${esc(name(selected[0],'未选择'))}</th><th>辅助参考 · ${esc(name(selected[1],'未选择'))}</th><th>单项打分</th></tr></thead><tbody>${rows}</tbody><tfoot><tr><td><b>综合得分</b></td><td>—</td><td>${esc(name(selected[0],'未选择'))}</td><td>${esc(name(selected[1],'未选择'))}</td><td><div class="forecast-ref-row-scores">${total(summaries[0],'主','primary')}${total(summaries[1],'辅','auxiliary')}</div></td></tr></tfoot></table>`;
       if(['conversion','direct_share','lock'].includes(task)){
         const field=task==='lock'?'lock_rate':task, result=parameterReference(selected,field,task);

@@ -68,6 +68,14 @@ assert.deepEqual(points(project('launch.direct_share',{dnDirectShape:.1,recentDa
 assert.deepEqual(points(project('launch.daily',{curve:.1,days:.14,holiday:.08})),{days:1900,holiday:1300});
 assert.deepEqual(points(project('launch.small_progress',{curve:.02,dnSmallShape:.1})),{dnSmallShape:1200});
 assert.deepEqual(points(project('launch.direct_progress',{curve:.02,dnDirectShape:.1})),{dnDirectShape:1200});
+const migratedLock=project('launch.lock',{earlyCancel:.107,lock:.12,recentDailySlope:.435});
+assert.deepEqual(points(migratedLock),{earlyCancel:1070,cumulativeLock:2500,cumulativeRetention:1550,recentDailySlope:1500});
+assert.deepEqual(project('launch.lock',migratedLock),migratedLock);
+const noTrend=project('launch.lock',{lock:.1001,recentDailySlope:0});
+assert.equal(noTrend.recentDailySlope,0);
+assert.equal(Object.values(points(noTrend)).reduce((sum,n)=>sum+n,0),1001);
+const odd=project('launch.lock',{lock:.0123,recentDailySlope:.3941});
+assert.equal(Object.values(points(odd)).reduce((sum,n)=>sum+n,0),4064);
 
 for (const date of ['2026-11-09', '2026-11-12']) {
   asOf=date;
@@ -127,7 +135,7 @@ const d1Only=score(prior,'small_progress',target);
 assert.equal(byKey(d1Only,'series').weight,.05);
 assert.equal(byKey(d1Only,'series').contribution,5);
 assert.equal(byKey(d1Only,'earlySmall').weight,.165);
-assert(Math.abs(byKey(d1Only,'earlySmall').appliedWeight-.95*.165/(.165+.14))<1e-10);
+assert.equal(byKey(d1Only,'earlySmall').appliedWeight,.165);
 assert(!byKey(d1Only,'smallSlope'));
 assert(!byKey(d1Only,'recentDailySlope'));
 assert(score({...prior,model:'其他 RX 2024款'},'small_progress',target).score >

@@ -1383,7 +1383,7 @@ def restrict_launch_reference(item, master, today):
     completed = max((today-date.fromisoformat(start)).days, 0) if start else 0
     ended = bool(start and end and end < today.isoformat() and master.get("首销参考终值有效", True))
     item["terminal_available"] = ended
-    for field in ("daily_orders", "daily_small", "daily_direct", "small_progress", "direct_progress",
+    for field in ("daily_orders", "daily_net", "daily_lock", "daily_small", "daily_direct", "small_progress", "direct_progress",
                   "gross_progress", "direct_share_progress", "cancel_progress"):
         item[field] = list(item.get(field) or [])[:completed]
     if not ended:
@@ -1450,9 +1450,13 @@ def read_public_forecast(book, history, today=None, *, replay=False):
             model = item.get("generation") or master.get("订单分析代际名")
             start = calendar_day(item.get("launch_date") or master.get("首销开始"))
             end = calendar_day(item.get("end_date") or master.get("首销结束"))
-            selected = sorted([r for r in days if r.get("订单分析代际名") == model and start and
-                start <= calendar_day(r.get("日期")) and (not end or calendar_day(r.get("日期")) <= end)], key=lambda r: calendar_day(r["日期"]))
-            by_date = {calendar_day(r["日期"]): r for r in selected}
+            by_date = {}
+            for row in grouped.get((model, "首销订单"), ()):
+                stamp = calendar_day(row.get("日期"))
+                if not start or not start <= stamp < cutoff or (end and stamp > end):
+                    continue
+                # An ambiguous date cannot supply one side of a same-age ratio.
+                by_date[stamp] = row if stamp not in by_date else {}
             last = max((d for d, r in by_date.items() if r.get("大定") is not None), default="")
             selected = [by_date.get((date.fromisoformat(start)+timedelta(days=i)).isoformat(), {})
                         for i in range((date.fromisoformat(last)-date.fromisoformat(start)).days+1)] if last else []
@@ -1476,6 +1480,10 @@ def read_public_forecast(book, history, today=None, *, replay=False):
                 by_day[day] = row if day not in by_day else {}
             selected = [by_day.get(day, {}) for day in range(1, max(by_day, default=0) + 1)]
         item["daily_orders"] = [r.get("大定") for r in selected]
+        # Keep both numerators on the same Dn grid as gross. Missing days stay
+        # missing even if a final lock rate or a reservation cancellation exists.
+        item["daily_net"] = [r.get("留存大定") for r in selected] if canonical else []
+        item["daily_lock"] = [r.get("交车锁单") for r in selected] if canonical else []
         item["hourly_curve"] = []
 
     profiles, windows = [], {}

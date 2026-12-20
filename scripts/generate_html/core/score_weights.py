@@ -19,7 +19,7 @@ _FIELDS = {
     "launch.direct_progress": "tier node weekday period days earlyDirect directSlope dnDirectShape recentDailySlope",
     "launch.conversion": "tier energy days size earlySmall smallSlope dnSmallShape earlyCancel cumulativeConversion recentDailySlope",
     "launch.direct_share": "tier node period days size earlyDirect directSlope dnDirectShape cumulativeDirectShare recentDailySlope",
-    "launch.lock": "tier energy days size earlyCancel lock recentDailySlope",
+    "launch.lock": "tier energy days size earlyCancel cumulativeLock cumulativeRetention recentDailySlope",
     "launch.daily": "tier days holiday weekday recentDailySlope",
     "launch.daily_slope": "tier days holiday dailySlopeMatch curve",
     "launch.scale": "tier energy days size",

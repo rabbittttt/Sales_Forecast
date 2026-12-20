@@ -52,8 +52,8 @@ class ResearchUITests(unittest.TestCase):
             pointKey:r=>r.id,metricKey:r=>'q',dateKey:r=>r.id,
             create:()=>({schemas:new Map(),async calculate(row,cfg){
               this.schemas.set('launch.lock',{defaults:{tier:1},labels:{tier:'车型'}});
-              return {q:{prediction:cfg.scoring==='levels'?110:cfg.scoring==='adaptive'?100:120,
-                referenceKey:cfg.scoring==='levels'?row.id:'A',series:[]}};
+              return {q:{prediction:cfg.scoring==='previousLaunch'?110:cfg.scoring==='fixedEarly'?100:120,
+                referenceKey:cfg.scoring==='previousLaunch'?row.id:'A',series:[]}};
             }})
           };
           const el=id=>document.getElementById(id);
@@ -76,8 +76,12 @@ class ResearchUITests(unittest.TestCase):
         self.assertIn('较前日换车 0%', page.locator('[data-plan="2"]').inner_text())
         self.assertEqual(page.locator('.terminal-lock b').all_text_contents(), ['100','120','110','100'])
         page.locator('.comparison-tools [data-config]').click()
-        self.assertEqual(page.locator('[name=scoring]').input_value(), 'adaptive')
+        self.assertEqual(page.locator('[name=scoring]').input_value(), 'fixedEarly')
         self.assertEqual(page.locator('[data-group="launch.lock"]').count(), 1)
+        page.select_option('[name=scoring]', 'previousLaunch')
+        self.assertFalse(page.locator('[data-group="launch.lock"]').is_visible())
+        page.select_option('[name=scoring]', 'fixedEarly')
+        self.assertTrue(page.locator('[data-group="launch.lock"]').is_visible())
         page.locator('[data-default]').click()
         self.assertEqual(page.locator('[name=scoring]').input_value(), 'current')
         page.locator('[data-dismiss]').click()

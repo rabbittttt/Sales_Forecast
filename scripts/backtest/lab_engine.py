@@ -20,13 +20,9 @@ def _adapt(source, marker, replacement):
 
 
 def _research_rules(source):
-    """Keep A on the unmodified production path. Only change the trial signals."""
-    source = _adapt(source, 'const slopeEvidence=window.ForecastMath.launchDailySlopeEvidence;',
-                    """const slopeEvidence=config.scoring==='levels'?
-                    window.ForecastMath.recentDailySlopeEvidence:window.ForecastMath.launchDailySlopeEvidence;""")
-    source = _adapt(source, 'const levelStrength=1;',
-                    """const levelStrength=config.scoring==='adaptive'||config.scoring==='levels'?
-                    .25+.75*strength:1;""")
+    """A uses the formal calculator. Alternate policies exist only inside the report."""
+    source = _adapt(source, "const launchPolicy='current';",
+                    "const launchPolicy=config.scoring||'current';")
     return _adapt(source, 'hourly?scoreHourly(item,current):scoreResult(item,target,current,task)',
                   "hourly?scoreHourly(item,current):config.scoring==='previous'?"
                   "baseScore(item,target,current):scoreResult(item,target,current,task)")

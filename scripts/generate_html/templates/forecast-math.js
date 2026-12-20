@@ -284,6 +284,26 @@
     };
   }
 
+  // Use one ceiling per target and task. Missing evidence contributes half its
+  // weight but cannot raise coverage or satisfy an automatic selection gate.
+  function fixedWeightEvidence(parts, configuredWeight) {
+    const ceiling = Number.isFinite(configuredWeight) && configuredWeight > 0 ? configuredWeight : 0;
+    const scored = [];
+    let score = 0, effectiveWeight = 0;
+    if (ceiling) for (const part of parts) {
+      const {weight, value} = part;
+      if (!Number.isFinite(value) || !Number.isFinite(weight) || weight <= 0) continue;
+      effectiveWeight += weight;
+      score += value * weight;
+      scored.push({...part, appliedWeight:weight, contribution:value * weight * 100});
+    }
+    const gap = ceiling - effectiveWeight;
+    const missingWeight = gap > 1e-12 ? gap : 0;
+    return {parts:scored, score:score + missingWeight / 2, configuredWeight:ceiling,
+      effectiveWeight, missingWeight, neutralPoints:missingWeight * 50,
+      coverage:ceiling ? Math.min(1, effectiveWeight / ceiling) : 0};
+  }
+
   // A series is deliberately less specific than the identity used to exclude
   // the target itself. Keep the brand and model suffixes (e.g. S9 vs S9T).
   function vehicleIdentity(record) {
@@ -510,6 +530,81 @@
       sum += quantity;
     }
     return sum <= total ? observedRatio(sum,total) : NaN;
+  }
+
+  // Equal windows need only the D1…Dn prefix. A different time scale requires
+  // a complete, already closed source and enough days for both end anchors.
+  function alignedLaunchCumulative(values, sourceDays, targetDays, n, closedDays, gross) {
+    const source = positiveDays(sourceDays), target = positiveDays(targetDays);
+    if (!source || !target || !Number.isInteger(n) || n < 1 || n > target) return [];
+    const resize = source !== target, needed = resize ? source : n;
+    if (resize && Math.min(source, target) < 5) return [];
+    if (!Array.isArray(values) || values.length < needed || positiveDays(closedDays) < needed) return [];
+    let total = 0;
+    const cumulative = [];
+    for (let i = 0; i < needed; i++) {
+      const amount = observedQuantity(values[i]);
+      if (!Number.isFinite(amount) || (gross && !(observedQuantity(gross[i]) >= amount))) return [];
+      cumulative.push(total += amount);
+    }
+    if (!resize) return cumulative;
+    if (total === 0) return Array(n).fill(0);
+    return stretchCompletion(cumulative, target).slice(0, n).map(fraction => fraction * total);
+  }
+
+  function alignedLaunchDaily(values, sourceDays, targetDays, n, closedDays) {
+    const curve = alignedLaunchCumulative(values, sourceDays, targetDays, n, closedDays);
+    return curve.map((value, i) => value - (i ? curve[i-1] : 0));
+  }
+
+  function alignedLaunchRate(n, values, denominator, sourceDays, targetDays, closedDays) {
+    if (n < 3) return NaN;
+    const gross = Array.isArray(denominator) ? denominator : null;
+    const amount = alignedLaunchCumulative(values, sourceDays, targetDays, n, closedDays, gross).at(-1);
+    if (!Number.isFinite(amount)) return NaN;
+    if (!gross) return observedRate(observedRatio(amount, denominator));
+    // Interpolate cumulative counts on the same date grid, never daily shares.
+    // Pointwise containment was checked above, so clamp only round-off at 1.
+    const total = alignedLaunchCumulative(gross, sourceDays, targetDays, n, closedDays).at(-1);
+    return Math.min(1, observedRatio(amount, total));
+  }
+
+  // Locks can lag their original orders. Compare equal ages and validate the
+  // cumulative ratio, without requiring each day's outcomes to fit that day's orders.
+  function launchOutcomeRate(n, values, gross) {
+    if (!Number.isInteger(n) || n < 1 || !Array.isArray(values) || !Array.isArray(gross)) return NaN;
+    let amount = 0, total = 0;
+    for (let i = 0; i < n; i++) {
+      amount += observedQuantity(values[i]);
+      total += observedQuantity(gross[i]);
+    }
+    return observedRate(observedRatio(amount, total));
+  }
+
+  // Anchor values are ratios against the default D1/D2 weights. Administrators'
+  // own settings scale by those ratios, including a deliberately disabled metric.
+  const launchEarlyWeights = [[3,16.5,14.5], [7,13,12], [14,9,8], [21,6,5]];
+  function adjustLaunchWeights(specs, n, strength = 1) {
+    if (!Number.isInteger(n) || n <= 3) return specs;
+    const day = Math.min(n, 21);
+    const right = launchEarlyWeights.findIndex(row => row[0] >= day);
+    const start = launchEarlyWeights[right-1], end = launchEarlyWeights[right];
+    const progress = (day-start[0]) / (end[0]-start[0]);
+    const retain = i => (start[i] + (end[i]-start[i]) * progress) / launchEarlyWeights[0][i];
+    const first = retain(1), second = retain(2);
+    const factor = key => key === 'earlySmall' || key === 'earlyDirect' ? first :
+      key === 'smallSlope' || key === 'directSlope' ? second : 1;
+    const recipient = key => key === 'cumulativeConversion' || key === 'cumulativeDirectShare' ||
+      key === 'dnSmallShape' || key === 'dnDirectShape' || (key === 'recentDailySlope' && strength >= 1);
+    let released = 0, capacity = 0;
+    for (const [,key,weight] of specs) {
+      if (!(weight > 0)) continue;
+      released += weight * (1 - factor(key));
+      if (recipient(key)) capacity += weight;
+    }
+    if (!released || !capacity) return specs;
+    return specs.map(([label,key,weight]) =>
+      [label, key, weight * (recipient(key) ? 1 + released / capacity : factor(key))]);
   }
 
   function smallReferenceScore(item = {}, target = {}, current = {}, minimumEvidence = 3, weights = smallScoreWeights) {
@@ -1365,6 +1460,10 @@
     recentDailySlopeEvidence,
     launchDailySlopeEvidence,
     launchCumulativeRate,
+    alignedLaunchDaily,
+    alignedLaunchRate,
+    launchOutcomeRate,
+    adjustLaunchWeights,
     energySimilarity,
     smallDailyEvidence,
     anchoredAllocate,
@@ -1381,6 +1480,7 @@
     vehicleMatch,
     vehicleScoreRules,
     scoredEvidence,
+    fixedWeightEvidence,
     closeness,
     adaptSmallDailyOrders,
     smallReferenceScore,

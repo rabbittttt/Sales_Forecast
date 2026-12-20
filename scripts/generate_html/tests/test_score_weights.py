@@ -78,6 +78,9 @@ class OfficialWeightsTests(TestCase):
 
     def test_publish_independent_new_score_fields(self):
         weights = {
+            "launch.lock": {"tier": 800, "energy": 320, "days": 480, "size": 480, "earlyCancel": 1070,
+                            "cumulativeLock": 2500, "cumulativeRetention": 1550, "recentDailySlope": 1500,
+                            "series": 500, "price": 800},
             "small.daily": {"calendar": 925, "days": 1125, "slope": 4000, "d1": 1025, "size": 825,
                             "tier": 400, "node": 250, "energy": 150, "series": 500, "price": 800},
             "launch.conversion": {"cumulativeConversion": 2200, "earlySmall": 1650, "smallSlope": 1450,

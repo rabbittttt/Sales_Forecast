@@ -50,11 +50,11 @@ MODEL_MAPPING_CANDIDATES = (
 
 TASKS = [
     ("hourly", "D1 全天与分时参考", "按发布节点、星期及时段预测或滚动反推首销第一天终值"),
-    ("small_progress", "方法一 · 小转大累计进度", "先按当前已发生的小转大结构与斜率选参考，再用历史参考同期完成率反推终局"),
-    ("direct_progress", "方法一 · 直接大定累计进度", "按已发生的直接大定结构与斜率选参考，用同期完成率反推终局"),
-    ("conversion", "方法二 · 小订转化率", "按小转大结构、斜率和早期退订选参考，D3 收盘起加入同期累计小订转化率"),
-    ("direct_share", "方法二 · 直接大定占比", "按直接大定结构与斜率选参考，D3 收盘起加入同期累计直接大定占比"),
-    ("lock", "大定到锁单率", "由历史总大定、首销期锁单结果及当前早期退订质量确定大定到锁单率"),
+    ("small_progress", "方法一 · 小转大累计进度", "按首销周期对齐小转大曲线，随实绩积累逐步降低 D1、D2 权重"),
+    ("direct_progress", "方法一 · 直接大定累计进度", "按首销周期对齐直接大定曲线，随实绩积累逐步降低 D1、D2 权重"),
+    ("conversion", "方法二 · 小订转化率", "D3 收盘起比较按首销周期对齐的累计小订转化率，逐步降低 D1、D2 权重"),
+    ("direct_share", "方法二 · 直接大定占比", "D3 收盘起比较按首销周期对齐的累计直接大定占比，逐步降低 D1、D2 权重"),
+    ("lock", "大定到锁单率", "按同期累计锁单率、留存大定率和大定走势选择参考车型"),
     ("daily_slope", "每日斜率（仅展示）", "独立评分与主辅参考只用于比较已结束真实日环比，不参与销量预测终局或余量分配"),
     ("daily", "到天基础曲线", "历史每日总大定先适配到当前首销周期并剔除原日期类型系数，再除以剔除日历影响后的D1形成相对日强度；两种方法均用主辅加权后的基础曲线衔接前一真实日，再应用当前日历系数与封顶渐进权重分配各自剩余量"),
 ]
@@ -2753,6 +2753,10 @@ def _combined_steady_inputs(targets, profiles, history):
                       for index in range(target["days"])]
         refs = [_history_record(history, t["name"]) for t in children]
         template = dict(next((r for r in refs if r), {}))
+        # The parent flat-sales baseline must not inherit a single edition's
+        # launch-only lock and retention evidence.
+        template.pop("daily_lock", None)
+        template.pop("daily_net", None)
         template.update(model=parent, generation=parent, primary_generation=parent, secondary_generation="",
                         launch_date=start.isoformat(), end_date=finish.isoformat(), days=target["days"],
                         energy=energy, daily_orders=[r.get("gross") for r in curve_rows],

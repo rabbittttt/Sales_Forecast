@@ -45,6 +45,17 @@
       }
       if(conversion)move('final','earlyCancel');
     }
+    if(group==='launch.lock'&&Number.isFinite(result.lock)&&Number.isFinite(result.recentDailySlope)
+      &&!('cumulativeLock' in result)&&!('cumulativeRetention' in result)){
+      // Keep the combined budget. A disabled trend stays disabled. Round only
+      // the transferred points so publication still sums to exactly 10,000 bp.
+      const trend=Math.round(result.recentDailySlope*10000*15/43.5)/10000;
+      const outcomes=result.lock+result.recentDailySlope-trend;
+      result.cumulativeLock=Math.round(outcomes*10000*25/40.5)/10000;
+      result.cumulativeRetention=Math.max(0,outcomes-result.cumulativeLock);
+      result.recentDailySlope=trend;
+      delete result.lock;
+    }
     if(group==='launch.small_progress')move('curve','dnSmallShape');
     if(group==='launch.direct_progress')move('curve','dnDirectShape');
     if(group==='launch.daily'&&Number.isFinite(result.curve)){
