@@ -14,15 +14,16 @@ ROOT = Path(__file__).resolve().parents[1]
 class ForecastCalendarAndRateTests(unittest.TestCase):
     def run_js(self, body):
         script = "const m=require('./templates/forecast-math.js'),window={ForecastMath:m};" + body
-        result = subprocess.run(['node', '-e', script], cwd=ROOT, capture_output=True, encoding='utf-8')
+        result = subprocess.run(['node', '-'], input=script, cwd=ROOT, capture_output=True, encoding='utf-8')
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
     def shape(self, stage, target_days, factors):
         source = read_template(ROOT / "templates/dashboard.js").splitlines()
-        names = ['referenceDailyShape'] if stage == 'small' else ['adaptedDailyOrders', 'naturalDailyOrders', 'dailyShape']
-        # Optional new declaration lets the same regression execute before the fix.
-        declarations = ''.join(next((line.strip() for line in source if line.strip().startswith('const '+name+'=')), '') for name in names)
+        declarations = "const referenceDailyShape=require('./tests/template_source.cjs').smallShape(m,context);"
+        if stage == 'launch':
+            names = ['adaptedDailyOrders', 'naturalDailyOrders', 'dailyShape']
+            declarations = ''.join(next(line.strip() for line in source if line.strip().startswith('const '+name+'=')) for name in names)
         return self.run_js(
             'const factors='+json.dumps(factors)+';'
             "const historicalFactor=(item,i)=>factors[i%factors.length],slotWeight=()=>1,todayIso=()=> '2026-10-11',genericDailyShape=m.genericDailyShape;"
@@ -50,9 +51,7 @@ class ForecastCalendarAndRateTests(unittest.TestCase):
             self.assert_shape(self.shape(stage, 8, [1]*8), [1,1,2,1,1,1,1,1])
 
     def page_rates(self, values):
-        source = read_template(ROOT / "templates/dashboard.js")
-        declaration = source.split('rate=id=>', 1)[1].split(',target=targetState()', 1)[0]
-        return self.run_js('let value;const root={querySelector:()=>({value})};const rate=id=>'+declaration+';'
+        return self.run_js("let value;const root={querySelector:()=>({value})};const rate=require('./tests/template_source.cjs').launchRate(m,root);"
                            'console.log(JSON.stringify('+json.dumps(values)+'.map(raw=>{value=raw;return rate("lock")})));')
 
     def test_manual_rates_reject_out_of_range_without_coercing_to_zero(self):

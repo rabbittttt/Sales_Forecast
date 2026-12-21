@@ -15,9 +15,8 @@ class SmallDailyReferenceTests(unittest.TestCase):
         setup = r'''
 const fs=require('fs'),m=require('./templates/forecast-math.js');
 const source=require('./tests/template_source.cjs').readTemplate('templates/dashboard.js');
-const line=source.split('\n').find(line=>line.includes('const referenceDailyShape='));
 const context={factors:()=>({workday:1,weekend:2}),calendarType:(start,index)=>({type:index===1?'weekend':'workday'})};
-const shape=new Function('window','context',line+';return referenceDailyShape;')({ForecastMath:m},context);
+const shape=require('./tests/template_source.cjs').smallShape(m,context);
 '''
         result = subprocess.run(['node', '-e', setup+body], cwd=ROOT,
                                 capture_output=True, encoding='utf-8')

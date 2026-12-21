@@ -8,7 +8,7 @@ const root = path.resolve(__dirname, '../../..');
 const git = (...args) => execFileSync('git', args, {cwd:root, encoding:'utf8'}).trim();
 const checked = new Set();
 
-function verify(sha) {
+function verify(sha, checkCalculations) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'forecast-push-'));
   function checkout(source, name, revision) {
     const dir = path.join(tmp, name);
@@ -27,6 +27,11 @@ function verify(sha) {
       PLANHUB_TEST_PORT:'0', PLANHUB_TEST_LIVE_URL:'',
       FORECAST_SCREENSHOTS:path.join(root,'.test_outputs','pre-push',sha)};
     console.log('Checking forecast UI before push:', sha);
+    if (checkCalculations) {
+      execFileSync(env.FORECAST_TEST_PYTHON, ['-B', '-m', 'unittest',
+        'tests.test_audit_20261011', 'tests.test_audit_20261023', 'tests.test_small_daily_reference'],
+        {cwd, env, stdio:'inherit'});
+    }
     for (const args of [['tests/forecast_page_smoke.cjs','--portal-fixture'], ['tests/portal_visual.cjs','--functional']]) {
       execFileSync(process.execPath, args, {cwd, env, stdio:'inherit'});
     }
@@ -40,9 +45,10 @@ try {
     if (!line) continue;
     const [, sha, ref, previous] = line.split(' ');
     if (!ref.startsWith('refs/heads/') || /^0+$/.test(sha) || checked.has(sha)) continue;
-    if (!/^0+$/.test(previous) && !git('diff','--name-only',previous,sha,'--',
-      'scripts/generate_html/templates','scripts/generate_html/tests','.githooks','.github/workflows')) continue;
-    verify(sha);
+    const changed = /^0+$/.test(previous) ? null : git('diff','--name-only',previous,sha,'--',
+      'scripts/generate_html/templates','scripts/generate_html/tests','.githooks','.github/workflows');
+    if (changed === '') continue;
+    verify(sha, changed === null || /\/(small-order-workspace|launch-workspace|forecast-math|dashboard)\.js$|\/(template_source\.cjs|test_(audit_20261011|audit_20261023|small_daily_reference)\.py)$/m.test(changed));
     checked.add(sha);
   }
 } catch (error) {

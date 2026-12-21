@@ -58,12 +58,11 @@ console.log(JSON.stringify(run({ForecastMath:require('./templates/forecast-math.
 
     def rates(self):
         return self.run_js(r"""
-const declaration=section('rate=id=>window.ForecastMath.observedRate(', ',target=targetState()');
-const run=new Function('window','root','const '+declaration+';return rate("lock");');
+const {launchRate}=require('./tests/template_source.cjs');
 const math=require('./templates/forecast-math.js');
 const values=['0','50','100','','   ',undefined,'invalid','-1','101'];
 console.log(JSON.stringify(values.map(value=>{
-  const rate=run({ForecastMath:math},{querySelector:()=>({value})});
+  const rate=launchRate(math,{querySelector:()=>({value})})('lock');
   return Number.isFinite(rate)?Math.round(100*rate):null;
 })));
 """)
