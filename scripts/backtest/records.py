@@ -135,7 +135,7 @@ def archived_rows(rows,root=None):
                     actual=r['actual']
                     error=v['prediction']-actual if quantity(actual) else None
                     entry={k:r.get(k) for k in ('activity','stage','model','label','day','metric','cutoff','settled',
-                          'periodStart','periodEnd','pending','actual','asOf')}
+                          'periodStart','periodEnd','pending','actual','asOf','brand','start')}
                     # A saved page has a publication clock, not a verified close.
                     label = r['label'].removesuffix(' 收盘')
                     entry.update(label=label+' 留档', asOf=day, cutoff=day)

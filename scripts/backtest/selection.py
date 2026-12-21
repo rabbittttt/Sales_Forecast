@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from core.model_identity import has_reservation
+from core.model_identity import has_reservation, usable_attribute
+from modules.sales_forecast import _brand
 from replay import DAY, as_date, quantity
 from study import ORIGINAL
 
@@ -66,8 +67,15 @@ def relative_week(start, origin):
 def enrich(edition, rows):
     """Return new records. Missing outcomes must not prevent computing a point forecast."""
     starts = defaultdict(list)
+    brands = {}
+    parent_brands = defaultdict(set)
     for model, record in edition.masters.items():
-        starts[record.get('primary_generation') or model].append(as_date(record.get('平销开始')))
+        parent = record.get('primary_generation') or model
+        starts[parent].append(as_date(record.get('平销开始')))
+        configured = usable_attribute(record.get('品牌'), '')
+        brands[model] = configured or _brand(model) or _brand(parent)
+        if configured:
+            parent_brands[parent].add(configured)
     results = []
     groups = defaultdict(list)
     for row in rows:
@@ -80,17 +88,22 @@ def enrich(edition, rows):
             start = max(starts[model]) if starts[model] and all(starts[model]) else None
             end = as_date(row['periodEnd'])
             observed = edition.steady_actual(model, start, cutoff) if start and start <= cutoff else None
+            # A primary generation can have multiple launch editions. Do not
+            # assign the whole generation to one of two conflicting brands.
+            choices = parent_brands[model] or {_brand(model)}
+            brand = next(iter(choices)) if len(choices) == 1 else ''
         else:
             master = edition.masters.get(model, {})
             start = as_date(master.get(PREFIX[stage] + '开始'))
             end = as_date(master.get(PREFIX[stage] + '结束'))
+            brand = brands.get(model) or _brand(model)
             observed = None
             if not row.get('preOpen') and start and start + (row['day'] - 1) * DAY == cutoff and end and cutoff < end:
                 if row['metric'] != 'small_to_big' or has_reservation(master) is not False:
                     observed = _observed(edition, row, model, start)
         metadata = dict(activity=row.get('activity') or f"{stage}|{model}|{start or ''}",
                         settled=end.isoformat() if end else None, pending=bool(end and end >= edition.as_of),
-                        observed=observed)
+                        observed=observed, brand=brand)
         if stage == 'steady' and start and row.get('asOf'):
             metadata['week'] = relative_week(start, as_date(row['asOf']))
             metadata['label'] = f"W{metadata['week']}"

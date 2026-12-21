@@ -73,6 +73,16 @@ class ReportViewTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), updated.encode())
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
+    def test_legacy_brand_mapping_uses_only_the_frozen_name(self):
+        data = json.loads(self.payload)
+        data['rows'] = [{'model': '智界 S7 2025款'}, {'model': '问界 M9', 'brand': ''}]
+        payload = json.dumps(data)
+        self.path.write_bytes(self.old.replace(self.payload, payload).encode())
+        report.refresh_view()
+        html = self.path.read_bytes().decode()
+        self.assertIn('const legacyBrands={"智界 S7 2025款":"智界"};', html)
+        self.assertIn(report.DATA_TAG + payload + '</script>', html)
+
     def test_all_days_label_does_not_relabel_a_partial_replay(self):
         full = self.old.replace('收盘日序 1,2,3', '收盘日序 all')
         self.path.write_bytes(full.encode())

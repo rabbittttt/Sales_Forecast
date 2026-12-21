@@ -59,7 +59,7 @@ def compact_data(out, content, index):
     """Index the same immutable results for HTTP. The offline copy stays self-contained."""
     result = dict(stages=STAGE, metrics=METRIC, chunkSize=CHUNK_SIZE,
                   inputs=index, curves=indexed_chunks(out, 'curves', content['curves']))
-    keep = set(('id stage model label day metric asOf cutoff start end activity method prediction actual '
+    keep = set(('id stage brand model label day metric asOf cutoff start end activity method prediction actual '
                 'error pending settled status skip mismatch check baseline reason hourEnd hours preOpen '
                 'periodStart periodEnd params source stamp unexplained referenceKey').split())
     details = []
@@ -109,7 +109,7 @@ def publish(out, rows, edition, days):
               'blind':'盲订标签', 'progressRefs':'小订进度参考', 'hourlyRefs':'小订分时参考', 'conversion_refs':'转化率参考',
               'direct_share_refs':'占比参考', 'references':'平销参考'}
     detail.update(activity='活动标识', source='回放来源', batch='输入批次', params='参数版本', settled='结算日期',
-                  observed='已知累计', pending='待结算')
+                  observed='已知累计', pending='待结算', brand='品牌', start='活动开始日')
     detail.update(lower='80%下界',upper='80%上界',width='区间宽度',hit='留出命中',historyN='历史活动数',
                   historyMAE='历史MAE',historyWAPE='历史WAPE',intervalReason='区间状态')
     detail.update(smallTotal='报数时总小订', settledSmallTotal='已结算总小订', intradayEstimate='含盘中估算')
@@ -166,7 +166,8 @@ def publish(out, rows, edition, days):
 
 BASIS = """<p>活动日程按当前配置重建，历史补录、人工改参和延期版本不可恢复。开订前和首销前截至前一日收盘。开始时刻缺失时，分时从首笔正数所在小时起算。未收官的活动不计入已结算样本。</p>
     <p>单次准确率为 1 减去绝对偏差与实绩之比，最低为 0%。实绩为零时只计台数偏差。净偏差为预测减实绩之和，正数为高估，负数为低估。WAPE 为绝对偏差总和除以实绩总和，实绩合计为零时留空。</p>
-    <p>平销从开始日到首个周日为 W1，之后每周一递增。起报当周含开周短周。方案整体准确率为 1 减 WAPE，最低为 0%，默认分别取 B、C 与 A 均出数的已结算活动，也可切换三方案共同样本。单车曲线固定同一起报时点。改善按各活动的绝对偏差比较，近期取结算日期最近的 5 个共同活动。稳定性逐个剔除活动后比较 WAPE。</p>\n    <p>出数覆盖按有实绩的记录计算。共同样本要求同一时点各方法同时有数。留档按发布时的默认状态复现，可能早于收盘，仅列入逐活动明细。</p>"""
+    <p>平销从开始日到首个周日为 W1，之后每周一递增。起报当周含开周短周。销量加权准确率为 1 减 WAPE，总量准确率为 1 减去净偏差绝对值与实绩合计之比。两项均以 0% 为下限。实绩合计为零时两项准确率均留空。多方案默认取所有启用方案均出数的已结算活动。关闭同样本后，B、C 各自与 A 配对。单车曲线固定同一起报时点。改善按各活动的绝对偏差比较，近期取结算日期最近的 5 个共同活动。稳定性逐个剔除活动后比较 WAPE。</p>\n    <p>出数覆盖按有实绩的记录计算。共同样本要求同一时点各方法同时有数。留档按发布时的默认状态复现，可能早于收盘，仅列入逐活动明细。</p>
+    <p>年度按小订或首销活动开始日划分，平销按目标周首日划分，四周合计归入窗口开始年。每个时点单独统计，按同一目标和方法每活动计一次。各时点的可比活动可能不同。品牌缺失单独列出并计入全系。较 A 变化按同批销量加权准确率计算，单位为百分点。</p>"""
 
 
 DATA_TAG = '<script type="application/json" id="study-data">'
@@ -205,13 +206,14 @@ def read_shell(path):
     return shell.decode('utf-8'), chunks, digest.digest()
 
 
-def render_view(meta, appendix, payload):
+def render_view(meta, appendix, payload, legacy_brands=None):
     """Render only presentation around an already computed report."""
     from study import ORIGINAL
     from lab_engine import bundle
     import study
     meta = meta.replace('收盘日序 all', '全周期逐日收盘 · 平销逐周起报')
     source = Path(__file__).parent
+    brand_map = study.json_text(legacy_brands or {}).replace('<', r'\u003c')
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>预测研究 · 整体回测</title>
     <meta name="viewport" content="width=device-width,initial-scale=1"><style>{(source/'report.css').read_text(encoding='utf-8')}</style></head>
     <body class="report-page"><h1>预测研究</h1>
@@ -236,7 +238,9 @@ def render_view(meta, appendix, payload):
     {DATA_TAG}{payload}</script>
     <script>{bundle()}</script>
     <script>{(source/'comparison.js').read_text(encoding='utf-8')}</script>
+    <script>{(source/'portfolio.js').read_text(encoding='utf-8')}</script>
     <script>const engineVersion={json.dumps(study.version())};\n    const production={json.dumps(ORIGINAL, ensure_ascii=False)};
+    const legacyBrands={brand_map};
     {(source/'report.js').read_text(encoding='utf-8')}</script></body></html>"""
 
 
@@ -263,7 +267,12 @@ def refresh_view():
         raise ValueError('回测数据结构不兼容，未覆盖原报告')
     if len(chunks) != (data.get('inputs') or {}).get('poolChunks', 0):
         raise ValueError('回测输入分块不完整，未覆盖原报告')
-    if 'steadyPairs' in data and '<code>' in appendix:
+    # A view-only refresh keeps the original JSON and CSV bytes. Older batches
+    # have no brand field, so recognize known names without joining today's configuration.
+    from modules.sales_forecast import _brand
+    legacy = {r['model'] for r in data['rows'] if 'brand' not in r and r.get('model')}
+    legacy_brands = {name: _brand(name) for name in sorted(legacy)}
+    if '<code>' in appendix:
         # Keep the immutable payload and links, but retire the old decision notes and tables.
         appendix = re.sub(r'(<summary>口径与样本</summary>).*?<code>', r'\1\n    ' + BASIS + '\n    <code>',
                           appendix, count=1, flags=re.S)
@@ -279,7 +288,7 @@ def refresh_view():
         if not marker or not closing or '<' in compact or not json.loads(compact).get('chunkSize'):
             raise ValueError('动态回测数据结构不兼容，未覆盖原报告')
     del data, rest
-    html = render_view(meta[1], appendix, payload)
+    html = render_view(meta[1], appendix, payload, legacy_brands)
     stamp = re.search(r'<!--forecast-run [^ ]+ -->', header)
     if stamp:
         html = html.replace('<head>', '<head>' + stamp[0], 1)
@@ -302,7 +311,7 @@ def refresh_view():
         if current.digest() != fingerprint:
             raise ValueError('报告已由其他任务更新，请重试')
         if compact:
-            dynamic_html = render_view(meta[1], appendix, compact)
+            dynamic_html = render_view(meta[1], appendix, compact, legacy_brands)
             if stamp:
                 dynamic_html = dynamic_html.replace('<head>', '<head>' + stamp[0], 1)
             with tempfile.NamedTemporaryFile(dir=online.parent, delete=False) as part:

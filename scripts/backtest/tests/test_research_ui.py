@@ -10,6 +10,7 @@ except ImportError:
     sync_playwright = None
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
 
 @unittest.skipUnless(sync_playwright, 'Playwright is required for report UI tests')
@@ -40,11 +41,50 @@ class ResearchUITests(unittest.TestCase):
           return [p.value,p.max,window.polls,document.querySelector('button').hidden];
         }"""), [80, 400, 1, True])
 
+    def test_overview_fleet_filters_share_the_selected_method_and_cutoff(self):
+        import json
+        import report
+
+        rows = []
+        for key, brand, year, actual, prediction in (
+            ('a', '问界', 2025, 100, 120), ('b', '智界', 2025, 300, 270), ('c', '问界', 2026, 100, 100),
+        ):
+            for day in (1, 3):
+                for method in ('进度法', '参数法'):
+                    q = prediction if method == '进度法' and day == 3 else actual
+                    rows.append(dict(id=str(len(rows)), stage='launch', model=key, activity=key, brand=brand,
+                                     start=f'{year}-01-01', end=f'{year}-01-20', cutoff=f'{year}-01-0{day}',
+                                     day=day, label=f'D{day} 收盘', method=method, metric='gross',
+                                     actual=actual, prediction=q, error=q-actual))
+        data = dict(stages=report.STAGE, metrics=report.METRIC, rows=rows, archived=[], summary=[])
+        page = self.page(report.render_view('测试', '', json.dumps(data)))
+        annual = page.locator('.fleet-table tbody tr').first.locator('button').last
+        self.assertIn('87.5%', annual.inner_text())
+        annual.click()
+        card = page.locator('.plan-row [data-plan="0"]')
+        self.assertIn('净偏差 -10 台', card.inner_text())
+        self.assertIn('总量准确率 97.5%', card.inner_text())
+        self.assertEqual(page.locator('.matrix tbody').count(), 2)
+        page.locator('[data-fleet-mode="volume"]').click()
+        self.assertIn('97.5%', annual.inner_text())
+        page.locator('.fleet-plot button').filter(has_text='D1').click()
+        self.assertIn('100%', annual.inner_text())
+        page.locator('[data-fleet-reset]').click()
+        self.assertEqual(page.locator('.matrix tbody').count(), 3)
+        page.select_option('#method', '参数法')
+        page.select_option('#point', 'D3 收盘')
+        self.assertIn('100%', annual.inner_text())
+        self.assertIn('可比 3/3', card.inner_text())
+
     def test_rules_compare_same_launch_samples_and_show_terminal_locks(self):
         page = self.page("""<select id="stage"><option>launch</option></select>
             <main id="results"></main><dialog id="parameters"></dialog>""")
         page.add_script_tag(content=(ROOT / 'comparison.js').read_text(encoding='utf-8'))
+        page.add_script_tag(content=(ROOT / 'portfolio.js').read_text(encoding='utf-8'))
         page.evaluate("""()=>{
+          // Force partial updates, including the first result after the empty trend.
+          let clock=0;
+          performance.now=()=>clock+=3100;
           const rows=[3,4].map(day=>({id:String(day),activity:'v',stage:'launch',metric:'lock',
             model:'v',day,method:'参数法',label:'D'+day+' 收盘',prediction:120,baseline:120,
             referenceKey:'A',actual:100,asOf:'2026-01-0'+(day+1)}));
@@ -63,7 +103,8 @@ class ResearchUITests(unittest.TestCase):
             el('results').innerHTML=lab.toolbar()+'<div id="single"></div>';
             lab.after();
           };
-          const lab=ComparisonLab.create({data,rows,el,escape:String,num:String,pct:n=>n+'%',delta:String,
+          const fleet=Portfolio.create({escape:String,num:String,pct:n=>n+'%',delta:String,paired:ComparisonLab.paired});
+          const lab=ComparisonLab.create({data,rows,fleet,el,escape:String,num:String,pct:n=>n+'%',delta:String,
             accuracy:()=>0,render,partial:()=>{}});
           render();
         }""")
@@ -72,6 +113,9 @@ class ResearchUITests(unittest.TestCase):
           [...document.querySelectorAll('.job')].every(n=>n.innerText.includes('完成'))""")
         self.assertEqual(page.locator('[data-common]').get_attribute('aria-pressed'), 'true')
         self.assertIn('WAPE 10%', page.locator('[data-plan="1"]').inner_text())
+        self.assertIn('100%', page.locator('.fleet-table button').first.inner_text())
+        page.locator('[data-fleet-mode=gain]').click()
+        self.assertEqual(page.locator('.fleet-legend span').all_inner_texts(), ['B 10', 'C 20'])
         self.assertIn('较前日换车 100%', page.locator('[data-plan="1"]').inner_text())
         self.assertIn('较前日换车 0%', page.locator('[data-plan="2"]').inner_text())
         self.assertEqual(page.locator('.terminal-lock b').all_text_contents(), ['100','120','110','100'])

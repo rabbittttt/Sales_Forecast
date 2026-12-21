@@ -42,6 +42,34 @@ def fixture():
 
 
 class SelectionTests(unittest.TestCase):
+    def test_campaign_brand_uses_configuration_then_existing_name_lookup(self):
+        e = fixture()
+        name = '问界 A 2027款'
+        e.masters[name] = {'品牌': ' 智界 ', '小订开始': START - DAY, '首销开始': START}
+        base = dict(launch(0), model=name, cutoff='2024-12-31', preOpen=True, day=0)
+        rows = [dict(base, stage='small', method='小订预测', metric='small_orders'), base,
+                dict(base, method='参数法')]
+        result = enrich(e, rows)
+        self.assertEqual([r['brand'] for r in result], ['智界'] * 3)
+        e.masters[name]['品牌'] = '待维护'
+        self.assertEqual(enrich(e, [base])[0]['brand'], '问界')
+        unknown, = enrich(e, [dict(base, model='unknown')])
+        self.assertEqual(unknown['brand'], '')
+
+    def test_steady_primary_brand_is_unambiguous(self):
+        e = fixture()
+        for model in ('a', 'b'):
+            e.masters[model] = {'primary_generation': 'parent', '品牌': '享界', '平销开始': START - 2 * DAY}
+        origin = START - 2 * DAY
+        rows = [dict(stage='steady', method='滚动平销', model='parent', day=1,
+                     label='起始日', cutoff=(origin-DAY).isoformat(), asOf=origin.isoformat(),
+                     metric=metric, periodStart=start.isoformat(), periodEnd=end.isoformat())
+                for metric, (start, end) in steady_periods(origin).items()]
+        result = enrich(e, rows)
+        self.assertEqual({r['brand'] for r in result}, {'享界'})
+        e.masters['b']['品牌'] = '尚界'
+        self.assertEqual(enrich(e, rows)[0]['brand'], '')
+
     def test_coverage_and_signed_error(self):
         rows = [launch(0, 100, 120), launch(1, 300, 270)]
         report, = summarize(rows)

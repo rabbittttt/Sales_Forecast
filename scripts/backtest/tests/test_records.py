@@ -28,7 +28,7 @@ class SnapshotTests(unittest.TestCase):
             (folder/'2026-02-05.html').write_bytes(page)
             self.assertTrue(first.exists())
             self.assertEqual(len(list(records.snapshots(root,'2026-02-05'))),1)
-            row=dict(source='现有汇总回算',model='A',method='进度法',metric='gross',baseline='进度法',
+            row=dict(source='现有汇总回算',model='A',brand='智界',start='2026-02-03',method='进度法',metric='gross',baseline='进度法',
                      actual=1000,stage='launch',activity='launch|A|2026-02-03',cutoff='2026-02-05',
                      label='D3 收盘',params='v1',batch='b',periodStart='',periodEnd='',prediction=1100)
             def replay(path,html,batch,cases):
@@ -38,6 +38,8 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(len(archived),1)
             self.assertEqual(archived[0]['error'],200)
             self.assertEqual(archived[0]['label'], 'D3 留档')
+            self.assertEqual(archived[0]['brand'], '智界')
+            self.assertEqual(archived[0]['start'], '2026-02-03')
             self.assertEqual(archived[0]['stamp'], '2026-02-05T18:00:00')
             self.assertEqual(row['label'], 'D3 收盘')
             self.assertEqual(row['prediction'],1100)

@@ -69,12 +69,14 @@
   const rows=data.rows.filter(current);
   if(rows.some(r=>r.params!==engineVersion))data.inputs=null;
   for(const r of rows){
+    if(!Object.hasOwn(r,'brand'))r.brand=Object.hasOwn(legacyBrands,r.model)?legacyBrands[r.model]:'';
     if(r.stage==='steady'&&r.start&&r.asOf){
       r.week=ComparisonLab.relativeWeek(r.start,r.asOf);
       r.label='W'+r.week;
     }
   }
-  const lab=ComparisonLab.create({data,rows,el,escape,num,pct,delta,accuracy,render,partial,openSection,integrated,focusModel:query.get('focusModel')||''});
+  const fleet=Portfolio.create({escape,num,pct,delta,paired:ComparisonLab.paired});
+  const lab=ComparisonLab.create({data,rows,el,fleet,escape,num,pct,delta,accuracy,render,partial,openSection,integrated,focusModel:query.get('focusModel')||''});
   data.detail=rows.concat((data.archived||[]).filter(current));
   let measure=query.get('measure')==='error'?'error':'accuracy';
   let windowStart=query.get('windowStart')||'';
@@ -90,6 +92,7 @@
   choices(stage,['small','launch','steady'].filter(k=>rows.some(r=>r.stage===k)),null,data.stages,query.get('stage')||'launch');
   function sync(change){
     pageIndex=0;
+    if(['stage','model'].includes(change))fleet.clear();
     if(change==='stage'){
       choices(metric,byStage().map(r=>r.metric),null,data.metrics,businessLabel[stage.value]);
       point.value=method.value=model.value='';
@@ -290,6 +293,7 @@
     let scored=0,displayed=0;
     function cell(g,c,m){
       const {row,reason}=lookup(g,c,m);
+      if(row&&!fleet.visible(row))return heatCell(null,'不在所选年度或品牌范围内',progress,c.label);
       if(row&&!seen.has(row)){
         // A weekly close can also be a closing milestone. Never count that forecast twice.
         seen.add(row);
@@ -300,6 +304,7 @@
     }
     const body=groups.map(g=>{
       if(windowStart&&!columns.some(c=>!c.before&&methods.some(m=>lookup(g,c,m).row)))return '';
+      if(fleet.filtered()&&!columns.some(c=>methods.some(m=>{const r=lookup(g,c,m).row;return r&&fleet.visible(r)})))return '';
       displayed++;
       const axis='<th scope="'+(stacked?'rowgroup':'row')+'" class="axis" rowspan="'+(stacked?2:1)+'">'+escape(g.model)+
         (!steady&&g.days?'<small>'+g.days+' 天</small>':'')+'</th>';
