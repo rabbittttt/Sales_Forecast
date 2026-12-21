@@ -3,10 +3,22 @@
   document.body.classList.toggle('embedded',window.self!==window.top);
   const query=new URLSearchParams(location.search);
   const section=window.self!==window.top?query.get('section'):null;
-  const integrated=['overview','review','tuning'].includes(section);
+  const integrated=['overview','single','review','tuning'].includes(section);
   const live=integrated && location.protocol!=='file:';
+  let activeSection=section==='single'?'single':'overview';
   function send(type,values){
     if(integrated)parent.postMessage({type,values},location.protocol==='file:'?'*':location.origin);
+  }
+  function applySection(next){
+    activeSection=next==='single'?'single':'overview';
+    document.body.classList.toggle('section-overview',integrated && activeSection==='overview');
+    document.body.classList.toggle('section-single',integrated && activeSection==='single');
+    if(integrated && activeSection==='single')requestAnimationFrame(()=>window.dispatchEvent(new Event('resize')));
+    window.scrollTo(0,0);
+  }
+  function openSection(next){
+    if(integrated)send('forecast:open-section',{section:next});
+    else applySection(next);
   }
   const data=JSON.parse(document.querySelector('#study-data').textContent);
   // The offline HTML carries its own pool blocks. HTTP requests stay
@@ -57,7 +69,7 @@
       r.label='W'+r.week;
     }
   }
-  const lab=ComparisonLab.create({data,rows,el,escape,num,pct,delta,accuracy,render,partial});
+  const lab=ComparisonLab.create({data,rows,el,escape,num,pct,delta,accuracy,render,partial,openSection,integrated});
   data.detail=rows.concat((data.archived||[]).filter(current));
   let measure=query.get('measure')==='error'?'error':'accuracy';
   let windowStart=query.get('windowStart')||'';
@@ -91,7 +103,15 @@
   ledger.open=query.get('panel')==='cases';
   const controls='#filters select,#filters input,#case-filters select,#case-filters input';
   let pageIndex=0;
-  if(integrated)document.body.classList.add('integrated','overview');
+  if(integrated){
+    document.body.classList.add('integrated','overview');
+    applySection(activeSection);
+    window.addEventListener('message',event=>{
+      if(event.source===window.parent && (location.protocol==='file:'||event.origin===location.origin) && event.data?.type==='forecast:section'){
+        applySection(event.data.section);
+      }
+    });
+  }
   function saveFilters(){
     const values=Object.fromEntries([...document.querySelectorAll(controls)].map(c=>[c.id,c.value]));
     send('forecast:filters',{...values,panel:ledger.open?'cases':'methods',measure,timeline,windowStart,page:String(pageIndex),scroll:String(window.scrollY)});
@@ -272,6 +292,7 @@
     return '<h2 class="heat-title">'+title+'<small>'+info+'</small></h2>'+lab.toolbar()+tools+
       '<div class="scroll heat-wrap"><table class="matrix '+style+(columns.length>10?' compact':'')+'" aria-label="'+title+' · '+(measure==='error'?'偏差台数':'预测准确率')+'">'+
       head+body+'</table></div><p class="muted heat-foot">'+basis+foot+'　·　— 无记录</p>'+
+      '<div id="selected-car-bar" class="selected-car-bar"></div>'+
       '<div id="single" class="single"></div>';
   }
   function detailButton(r){
@@ -331,6 +352,11 @@
     if(!dialog.open)dialog.showModal();dialog.scrollTop=0;
   }
   document.addEventListener('click',event=>{
+    const sectionBtn=event.target.closest?.('[data-open-section]');
+    if(sectionBtn){
+      openSection(sectionBtn.dataset.openSection);
+      return;
+    }
     if(event.target.dataset.timeline){
       timeline=event.target.dataset.timeline;
       windowStart=point.value='';
@@ -350,6 +376,11 @@
     if(event.target.dataset.move){pageIndex+=Number(event.target.dataset.move);renderCases();saveFilters();return}
     if(event.target.hasAttribute('data-close'))el('detail').close();
     if(event.target.dataset.entry&&!event.target.classList.contains('heat'))drill(recordIndex.get(event.target.dataset.entry));
+  });
+  document.addEventListener('dblclick',event=>{
+    if(integrated && activeSection==='overview' && event.target.closest?.('.matrix button.heat')){
+      openSection('single');
+    }
   });
   function renderCases(){
     if(ledger.open)el('case-table').innerHTML=cases();

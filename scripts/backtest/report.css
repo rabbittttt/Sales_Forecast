@@ -275,7 +275,24 @@ dialog details {margin-top:14px}
 .report-page .heat-wrap {max-height:clamp(340px,54vh,640px)}
 .single {margin:14px -12px -12px; padding:14px; border-top:1px solid var(--line)}
 .single .heat-title {margin-bottom:14px}
-.single .heat-title button {margin-left:auto}
+.single-actions {display:inline-flex; align-items:center; gap:8px; margin-left:auto}
+.single .heat-title .single-actions button {margin-left:0}
+body:not(.integrated) :is(.selected-car-bar, [data-open-section]) {display:none}
+.selected-car-bar {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px;
+  margin-top:10px; padding:8px 12px; border:1px solid var(--line); border-radius:10px;
+  background:var(--surface-muted); font-size:12.5px; color:var(--ink-2);
+}
+.selected-car-bar button {min-height:30px; padding:4px 12px; font-size:12px}
+body.section-overview #single {display:none}
+body.section-overview .heat-wrap {max-height:clamp(380px, calc(100dvh - 300px), 780px)}
+body.section-single :is(.heat-tools, .heat-wrap, .heat-foot, .selected-car-bar, .stability) {display:none}
+body.section-single #single {margin:8px -12px -12px; padding:14px 16px 18px}
+body.section-single #plan-curve {min-height:300px}
+@media(max-width:600px){
+  body.section-overview .heat-wrap {max-height:clamp(340px, 60dvh, 560px)}
+  .single-actions {margin-left:0; width:100%; justify-content:space-between}
+}
 .single-grid {display:grid; grid-template-columns:minmax(320px,1fr) minmax(0,2fr); gap:24px}
 .single-grid>div {min-width:0}
 .actual-total {margin:0 0 12px; color:var(--ink-2)}
@@ -329,7 +346,7 @@ dialog details {margin-top:14px}
   .plan-row button[data-plan] {align-content:flex-start}
   .plan-row button[data-plan]>span:first-child {line-height:1.25}
   .plan-row small .same-base {display:block}
-  .plan-row small span {max-width:100%}
+  .plan-row small span {max-width:100%; white-space:normal}
   .plan-row .add-plan {align-items:center; justify-content:center; text-align:center}
   .plan-row small {font-size:10.5px;flex-basis:auto;overflow-wrap:anywhere;max-width:100%}
   .single-grid td,.single-grid th {padding:8px 4px}

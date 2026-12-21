@@ -1,7 +1,8 @@
   // Keep the formal forecast mounted while the report is open.
   const localReport = location.protocol === 'file:' && /\/output_file\/static\/[^/]+$/i.test(location.pathname);
   const baseWorkspace = sandboxMode ? 'weights' : 'forecast';
-  const researchLabels = {overview:'整体回测',weights:'权重试算'};
+  const researchLabels = {overview:'整体回测',single:'单车方案对比',weights:'权重试算'};
+  const reportViews = new Set(['overview','single']);
   const reportFilters = new Map();
   let researchNav, researchPanel, sandboxLink, researchView = baseWorkspace;
 
@@ -12,11 +13,11 @@
     const tuning = view==='weights' && overview;
     const model = overview?.model || original;
     const stage = tuning?.stage || overview?.stage || state.forecastStage || 'launch';
-    if (view === 'overview') {
+    if (reportViews.has(view)) {
       const url = new URL(localReport ? '../../analysis_outputs/预测回测/回测报告.html' : 'backtest/',location.href);
       const defaults = {stage,metric:overview?.metric||'',
         point:overview?.point||'',method:overview?.method||''};
-      const saved = reportFilters.get(view);
+      const saved = reportFilters.get('overview') || reportFilters.get(view);
       url.search = new URLSearchParams({...defaults,...saved,section:view});
       if (saved) delete saved.entry;
       return url;
@@ -44,25 +45,28 @@
       else item.removeAttribute('aria-current');
     }
     const tabs = researchNav.querySelector('.forecast-research-tabs');
+    tabs.hidden = active !== 'research';
     for (const item of tabs.querySelectorAll('[data-research-view]')) {
       item.setAttribute('aria-pressed',String(item.dataset.researchView === (view === 'weights' ? 'overview' : view)));
     }
     const editor = tabs.querySelector('[data-weight-editor]');
     editor.hidden = view!=='weights';
     editor.textContent = view === 'weights' ? '方案对比' : '权重试算';
-    const visibleTabs = [...tabs.querySelectorAll('button')].filter(button => !button.hidden);
-    tabs.hidden = active !== 'research' || visibleTabs.length <= 1;
   }
 
   function researchMessage(event) {
     const frame = researchPanel.querySelector('iframe');
-    if (!frame || event.source !== frame.contentWindow || event.origin !== location.origin) return;
+    if (!frame || event.source !== frame.contentWindow || (location.protocol !== 'file:' && event.origin !== location.origin)) return;
     const {type,values} = event.data || {};
     if (!values || typeof values!=='object') return;
+    if (type === 'forecast:open-section' && reportViews.has(values.section)) {
+      navigateResearch(values.section);
+      return;
+    }
     // Only filter identifiers travel between views, never outcomes or drafts.
     const pick = keys => Object.fromEntries(keys.filter(k=>typeof values[k]==='string').map(k=>[k,values[k]]));
     if (type === 'forecast:filters') {
-      reportFilters.set(researchView,pick(['panel','stage','metric','point','method','model','segment',
+      reportFilters.set(reportViews.has(researchView)?'overview':researchView,pick(['panel','stage','metric','point','method','model','segment',
         'direction','minimum','measure','timeline','windowStart','source','page','scroll']));
     }
   }
@@ -71,7 +75,7 @@
   let removeReportTools;
   function mountReportTools(frame, view) {
     const doc = frame.contentDocument;
-    if (localReport || view!=='overview' || !doc?.querySelector('.report-page')) return;
+    if (localReport || !reportViews.has(view) || !doc?.querySelector('.report-page')) return;
     const tools = document.createElement('div');
     tools.className = 'forecast-report-tools';
     tools.innerHTML = '<div><span data-report-generated></span><span data-report-cutoff></span></div>' +
@@ -160,10 +164,17 @@
     const aliases = {tuning:'overview',backtest:'overview',research:'overview',trial:'overview',blind:'overview',review:'overview',sandbox:'overview'};
     const view = Object.hasOwn(aliases,key) ? aliases[key] : Object.hasOwn(researchLabels,key) ? key : baseWorkspace;
     if (view === researchView) return view !== baseWorkspace;
+    const previousView = researchView;
     researchView = view;
     markWorkspace(view);
     const embedded = view !== baseWorkspace;
     document.body.classList.toggle('forecast-study-open',embedded);
+    const existingFrame = researchPanel.querySelector('#forecastStudyFrame');
+    if (reportViews.has(previousView) && reportViews.has(view) && existingFrame) {
+      existingFrame.title = '预测研究 · ' + researchLabels[view];
+      existingFrame.contentWindow?.postMessage({type:'forecast:section',section:view},localReport?'*':location.origin);
+      return true;
+    }
     removeReportTools?.();
     researchPanel.replaceChildren();
     researchPanel.hidden = !embedded;
@@ -195,6 +206,7 @@
         const value=theme.getPropertyValue('--'+name);
         if (value) doc.documentElement.style.setProperty('--'+name,value);
       }
+      frame.contentWindow?.postMessage({type:'forecast:section',section:reportViews.has(researchView)?researchView:'overview'},localReport?'*':location.origin);
       removeReportTools?.();
       mountReportTools(frame,view);
       const back = doc.querySelector('a[href="../"]');

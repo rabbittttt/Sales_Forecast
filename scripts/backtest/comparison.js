@@ -78,7 +78,7 @@ const ComparisonLab=(()=>{
     }
     return {count:sample.length,values,checks,recentN:recent.length};
   }
-  function create({data,rows,el,escape,num,pct,delta,accuracy,render,partial}){
+  function create({data,rows,el,escape,num,pct,delta,accuracy,render,partial,openSection,integrated}){
     const {pointKey,metricKey,dateKey}=ComparisonReplay;
     const replay=ComparisonReplay.create(data.inputs);
     const states={},jobs=new Map(),cache=new Map(),pending=new Map();
@@ -299,7 +299,8 @@ const ComparisonLab=(()=>{
       if(scope==='single'){
         s.singles[i]={point:pointKey(selected),config:s.drafts[i]};
         store();detail();
-        el('single')?.scrollIntoView({block:'nearest'});
+        if(integrated)openSection?.('single');
+        else el('single')?.scrollIntoView({block:'nearest'});
         return;
       }
       if(!config||i===0)return;
@@ -400,7 +401,8 @@ const ComparisonLab=(()=>{
       const plot=host.querySelector('.plot'),readout=host.querySelector('.readout');
       let pos=0;
       function draw(){
-        const w=plot.clientWidth,h=202,end=w-22,bottom=173;
+        const singleView=document.body.classList.contains('section-single');
+        const w=plot.clientWidth,h=singleView?260:202,end=w-22,bottom=h-29;
         if(w<=0)return;
         const span=Math.max(1,Math.max(...allValues)-Math.min(...allValues));
         const scale=10**Math.floor(Math.log10(span/4));
@@ -416,7 +418,7 @@ const ComparisonLab=(()=>{
           svg+='<path d="M'+left+' '+y(q)+'H'+end+'" stroke="var(--line)" stroke-dasharray="3 3"/><text x="'+(left-7)+'" y="'+(y(q)+4)+'" text-anchor="end">'+num(q)+'</text>';
         }
         for(const n of new Set(Array.from({length:count},(_,i)=>Math.round(i*(labels.length-1)/(count-1))))){
-          svg+='<text x="'+x(n)+'" y="194" text-anchor="middle">'+labels[n]+'</text>';
+          svg+='<text x="'+x(n)+'" y="'+(h-8)+'" text-anchor="middle">'+labels[n]+'</text>';
         }
         values.forEach((a,i)=>{
           const d=a.map((v,n)=>number(v)?((number(a[n-1])?'L':'M')+x(n)+' '+y(v)):'').join('');
@@ -457,8 +459,13 @@ const ComparisonLab=(()=>{
       const local=i=>cache.get(address(r,configs[i]));
       const settled=!r.pending&&number(r.actual);
       const ts=r.stage==='steady'?r.label+' 起报 · '+r.asOf:r.label+' · '+r.cutoff;
+      const bar=el('selected-car-bar');
+      if(bar){
+        bar.innerHTML='<span>当前选中：<strong>'+escape(r.model)+'</strong> · '+escape(ts)+' · '+escape(r.method)+'</span>'+
+          '<button type="button" class="main" data-open-section="single">查看单车方案对比 →</button>';
+      }
       host.innerHTML='<h2 class="heat-title">单车方案对比<small>'+escape(r.model)+'　'+escape(ts)+'　'+escape(r.method)+'</small>'+
-        '<button data-entry="'+escape(r.id)+'">原始回放</button></h2><div class="single-grid">'+
+        '<div class="single-actions"><button type="button" class="single-back-btn" data-open-section="overview">← 返回整体回测</button><button data-entry="'+escape(r.id)+'">原始回放</button></div></h2><div class="single-grid">'+
         '<div><div class="actual-total">'+escape(data.metrics[r.metric])+' · 实绩　<b>'+(!settled?(r.pending?'待结算':'缺实绩'):num(r.actual)+' 台')+
         '</b></div><div id="plan-table"></div><p id="plan-note" class="muted"></p></div>'+
         '<div id="plan-curve"><p class="muted">正在读取同一截点的预测曲线…</p></div></div>';
@@ -687,7 +694,9 @@ const ComparisonLab=(()=>{
       if(btn.classList.contains('heat')){
         s.selected=d.entry;s.column=d.column;
         redraw();
-        el('single')?.scrollIntoView({block:'nearest'});
+        if(!integrated||!document.body.classList.contains('section-overview')){
+          el('single')?.scrollIntoView({block:'nearest'});
+        }
       }
     });
     return {project,choose,toolbar,selected:(r,column)=>current().selected===r.id&&current().column===column,

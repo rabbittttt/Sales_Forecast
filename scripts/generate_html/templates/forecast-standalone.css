@@ -1176,13 +1176,6 @@ body.forecast-app.forecast-study-open > :is(.topbar,.app-shell,.skip-link,.toast
   height:calc(var(--toolbar-height) + var(--navigation-height) + 1px);
   row-gap:0; margin:0; padding-inline:var(--navigation-gutter);
 }
-.planhub-embedded .forecast-study-open > .forecast-main-nav:not(:has(.forecast-research-tabs:not([hidden]))) {
-  display:flex; align-items:stretch; height:var(--workspace-nav-height, 52px);
-  margin:0; padding-inline:var(--navigation-gutter);
-}
-.forecast-study-open > .forecast-main-nav:not(:has(.forecast-research-tabs:not([hidden]))) > .forecast-report-tools {
-  margin-left:auto; align-self:center;
-}
 .planhub-embedded .forecast-study-open .forecast-research-tabs:not([hidden]) {
   grid-column:1/-1; position:static; align-self:stretch; align-items:stretch;
   height:auto; margin:0; padding:0; border:0; border-top:1px solid var(--line);
@@ -1191,8 +1184,5 @@ body.forecast-app.forecast-study-open > :is(.topbar,.app-shell,.skip-link,.toast
 @media (max-width:760px) {
   .planhub-embedded .forecast-study-open > .forecast-main-nav:has(.forecast-research-tabs:not([hidden])) {
     grid-template-columns:1fr 1fr; padding:0;
-  }
-  .planhub-embedded .forecast-study-open > .forecast-main-nav:not(:has(.forecast-research-tabs:not([hidden]))) {
-    height:45px; margin:0; padding:0;
   }
 }
