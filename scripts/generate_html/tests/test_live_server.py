@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import threading
 from unittest import TestCase, skipUnless
 from unittest.mock import MagicMock, Mock, patch
-from urllib.parse import quote
+from urllib.parse import quote, urljoin
 from urllib.error import URLError
 
 from core import live_server
@@ -639,9 +639,9 @@ class ForecastHTTPTests(TestCase):
                 self.assertEqual(status, 200)
                 self.assertIn("text/html", headers.get("Content-Type", ""))
                 self.assertIn(b"published forecast", body)
-                self.assertEqual(body.count(b'src="/__forecast_live.js"'), 1)
+                self.assertEqual(body.count(b'src="__forecast_live.js"'), 1)
                 self.assertIn(('data-revision="' + self.monitor.page()[1] + '"').encode(), body)
-                self.assertRegex(body, rb'<script[^>]*src="/__forecast_live.js"[^>]*\bdefer\b')
+                self.assertRegex(body, rb'<script[^>]*src="__forecast_live.js"[^>]*\bdefer\b')
                 self.assertEqual(headers.get("Cache-Control"), "no-store")
                 pages.append(body)
         self.assertEqual(pages[0], pages[1])
@@ -698,7 +698,7 @@ class ForecastHTTPTests(TestCase):
         body = self.get("/forecast/")[2]
         self.assertIn(b"previous publication", body)
         self.assertIn(b'data-previous-result="true"', body)
-        self.assertIn(b'src="/forecast/__forecast_live.js"', body)
+        self.assertIn(b'src="__forecast_live.js"', body)
 
         self.monitor.tick()
         self.build.assert_not_called()
@@ -757,13 +757,49 @@ class ForecastHTTPTests(TestCase):
         self.assertTrue(body.strip())
         self.build.assert_not_called()
 
+    def test_session_mount_survives_script_status_and_redirect(self):
+        self.server.public_prefix = "/forecast/"
+        self.monitor.seed(b"<html><head></head><body>published</body></html>")
+        outer = "https://portal.test/hima-apps/session/forecast/"
+        for target in ("/", "/forecast/"):
+            status, _, body = self.get(target)
+            self.assertEqual(status, 200)
+            script = body.split(b'<script src="', 1)[1].split(b'"', 1)[0].decode()
+            self.assertEqual(urljoin(outer, script), outer + "__forecast_live.js")
+            self.assertEqual(urljoin(urljoin(outer, script), "api/status"), outer + "api/status")
+        redirect = self.get("/forecast?subject=test")[1]["Location"]
+        self.assertEqual(urljoin(outer.rstrip("/"), redirect), outer + "?subject=test")
+
+    def test_storage_scope_is_per_response_not_cached_or_an_admin_grant(self):
+        self.server.public_prefix = "/forecast/"
+        original = b"<html><head></head><body>published</body></html>"
+        self.monitor.seed(original)
+        for target in ("/", "/forecast/?sandbox=1"):
+            for scope in ("a" * 64, "b" * 64, "invalid"):
+                connection = http.client.HTTPConnection(*self.server.server_address, timeout=3)
+                try:
+                    connection.request("GET", target, headers={"X-PlanHub-Forecast-Storage": scope})
+                    response = connection.getresponse()
+                    body = response.read()
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(int(response.getheader("Content-Length")), len(body))
+                finally:
+                    connection.close()
+                if scope == "invalid":
+                    self.assertNotIn(b"forecast-storage-scope", body)
+                else:
+                    self.assertIn(f'name="forecast-storage-scope" content="{scope}"'.encode(), body)
+                self.assertNotIn(b'data-admin="1"', body)
+                self.assertEqual(self.monitor.page()[0], original)
+                self.assertNotIn(b"forecast-storage-scope", self.get(target)[2])
+
     def test_public_prefix_keeps_script_status_assets_and_head_scoped(self):
         self.server.public_prefix = "/forecast/"
         self.monitor.seed(b"<html><body>published</body></html>")
         for target in ("/", "/forecast/"):
             status, headers, body = self.get(target)
             self.assertEqual(status, 200)
-            self.assertIn(b'src="/forecast/__forecast_live.js"', body)
+            self.assertIn(b'src="__forecast_live.js"', body)
             self.assertNotIn("X-Frame-Options", headers)
             self.assertNotIn("frame-ancestors", headers.get("Content-Security-Policy", ""))
         self.assertEqual(self.get("/forecast/__forecast_live.js")[0], 200)
@@ -774,7 +810,7 @@ class ForecastHTTPTests(TestCase):
         self.assertEqual(self.get("/forecast/readyz")[0], 503)
         self.assertNotIn(b"fixture failure", self.get("/forecast/healthz")[2])
         self.assertEqual(self.get("/forecast?x=1")[:2][0], 308)
-        self.assertEqual(self.get("/forecast?x=1")[1]["Location"], "/forecast/?x=1")
+        self.assertEqual(self.get("/forecast?x=1")[1]["Location"], "forecast/?x=1")
         self.assertEqual(self.get("/another/api/status")[0], 404)
         connection = http.client.HTTPConnection(*self.server.server_address, timeout=3)
         try:
@@ -816,7 +852,7 @@ function client(initial, hidden=false, previous=false) {
   const queue = [initial], requests = [], handlers = new Map(), labels = [];
   const toolbar = {append: label => labels.push(label)};
   const document = {
-    hidden, currentScript:{src:'https://portal.test/forecast/__forecast_live.js',
+    hidden, currentScript:{src:'https://portal.test/hima-apps/session/forecast/__forecast_live.js',
       dataset:{revision:'published', previousResult:previous ? 'true' : undefined}},
     addEventListener:(name, callback) => handlers.set(name, callback),
     head:{append() {}},
@@ -845,7 +881,7 @@ function client(initial, hidden=false, previous=false) {
     verifyRequests() {
       assert.equal(unexpected,0);
       for (const request of requests) {
-        assert.equal(request.url,'https://portal.test/forecast/api/status');
+        assert.equal(request.url,'https://portal.test/hima-apps/session/forecast/api/status');
         assert.equal(request.options.cache,'no-store');
       }
     }

@@ -233,7 +233,13 @@
   const forecastDraftSelector='[data-forecast-target],[data-forecast-input],[data-forecast-allocation],[data-forecast-ref],[data-forecast-ref-weight],[data-forecast-chart-ref],[data-small-ref],[data-small-weight],[data-small-input],[data-steady-ref],[data-steady-weight],[data-bridge-control],[data-lifecycle-ref],[data-lifecycle-weight],[data-lifecycle-chart-ref]';
   const forecastImportScopes=new Map();
   let forecastStorageWarning='';
-  const forecastStorageKey=(sandboxMode?'forecast-sandbox-drafts-v1:':'sales-forecast-independent-v1:')+location.pathname+(sandboxMode?':'+sandboxSlice:'');
+  // Never persist a session URL. Older gateways without an account scope
+  // can still render HIMA pages, with changes kept in this page only.
+  const forecastScope=document.querySelector('meta[name="forecast-storage-scope"]')?.content;
+  const forecastStoragePath=/^[0-9a-f]{64}$/.test(forecastScope)?'account:'+forecastScope:
+    location.pathname.startsWith('/hima-apps/')?null:location.pathname;
+  const forecastStorageKey=forecastStoragePath===null?null:
+    (sandboxMode?'forecast-sandbox-drafts-v1:':'sales-forecast-independent-v1:')+forecastStoragePath+(sandboxMode?':'+sandboxSlice:'');
   const lastSubjectKey=forecastStorageKey+':last-subject';
   const forecastDraftControlKey=control=>`${control.closest('[data-bridge-stage]')?.dataset.bridgeStage||''}|${control.tagName}|${[...control.attributes].filter(attr=>attr.name.startsWith('data-')||attr.name==='type'||(attr.name==='value'&&['checkbox','radio'].includes(control.type))).map(attr=>`${attr.name}=${attr.value}`).sort().join('|')}`;
   function forecastSubjectId(value){
@@ -322,6 +328,7 @@
   const sharedForecastUndo = new Map();
   // Per-page local storage: no uploads, and never store actual-order payloads.
   function persistForecastState(){
+    if(forecastStorageKey===null)return false;
     try{
       localStorage.setItem(forecastStorageKey,JSON.stringify({version:1,drafts:[...forecastDrafts],imports:[...importedForecastRows],scopes:[...forecastImportScopes]}));
       forecastStorageWarning='';return true;
@@ -331,13 +338,14 @@
     }
   }
   function loadForecastState(){
+    if(forecastStorageKey===null)return;
     try{
       let raw=localStorage.getItem(forecastStorageKey),migrated=false;
       if(raw===null&&!sandboxMode&&FORECAST_APP&&location.protocol==='file:'&&location.pathname.includes('/output_file/static/')){
         const oldPath=location.pathname.replace('/output_file/static/','/output_file/');
         raw=localStorage.getItem('sales-forecast-independent-v1:'+oldPath);migrated=raw!==null;
       }
-      if(raw===null&&!sandboxMode&&FORECAST_APP&&DATA.forecast_legacy_page){
+      if(raw===null&&!sandboxMode&&FORECAST_APP&&DATA.forecast_legacy_page&&!forecastScope){
         const oldPath=new URL(DATA.forecast_legacy_page,location.href).pathname;
         raw=localStorage.getItem('harmony-forecast-v1:'+oldPath);migrated=raw!==null;
       }
@@ -707,7 +715,7 @@
     if(!FORECAST_APP)return linked||DATA.subjects.find(item=>item.modules.includes("overview"))||DATA.subjects[0];
     if(linked?.type==='generation')return linked;
     try{
-      const remembered=forecastRequestedSubject(localStorage.getItem(lastSubjectKey));
+      const remembered=forecastStorageKey&&forecastRequestedSubject(localStorage.getItem(lastSubjectKey));
       if(remembered?.type==='generation')return remembered;
     }catch(error){console.debug("[预测代际] 无法读取上次选择",error)}
     return DATA.subjects.find(item=>moduleAvailable(item,'sales_forecast'))||
@@ -717,7 +725,7 @@
     captureForecastDraft();
     state.subject=id;
     if(FORECAST_APP){
-      try{localStorage.setItem(lastSubjectKey,id)}
+      try{if(forecastStorageKey)localStorage.setItem(lastSubjectKey,id)}
       catch(error){console.debug("[预测代际] 无法保存本次选择",error)}
     }
     if(state.module==="sales_forecast")state.forecastStageAuto=true;

@@ -3,7 +3,7 @@
   const archivedDay = document.querySelector('meta[name="forecast-slice-date"]')?.content;
   const sandboxSlice = archivedDay || (sandboxQuery.has('replay') && document.querySelector('meta[name="forecast-slices"]') ? DATA.config.forecast_as_of_date : '') || '';
   const sandboxGroups = new Map();
-  const sandboxWeightKey = () => 'forecast-sandbox-weights:' + location.pathname + ':' + JSON.stringify([state.subject,state.forecastCampaign]);
+  const sandboxWeightKey = () => 'forecast-sandbox-weights:' + forecastStoragePath + ':' + JSON.stringify([state.subject,state.forecastCampaign]);
   let sandboxOwner, sandboxOverrides;
   if (sandboxMode && archivedDay) DATA.config.forecast_as_of_date = archivedDay;
 
@@ -78,7 +78,7 @@
     if (owner !== sandboxOwner) {
       sandboxOwner = owner;
       sandboxGroups.clear();
-      try { sandboxOverrides = JSON.parse(localStorage.getItem(owner)) || {}; }
+      try { sandboxOverrides = forecastStoragePath && JSON.parse(localStorage.getItem(owner)) || {}; }
       catch { sandboxOverrides = {}; }
     }
     sandboxGroups.set(group,{defaults,labels});
@@ -231,7 +231,7 @@
         if(!Object.values(weights).some(n=>n>0)){inputs[0].setCustomValidity('至少一项权重须大于零');inputs[0].reportValidity();return;}
         sandboxOverrides[groups.value]=weights;
       }
-      try { localStorage.setItem(sandboxOwner,JSON.stringify(sandboxOverrides)); } catch { showToast('权重仅在本页生效'); }
+      try { if (forecastStoragePath) localStorage.setItem(sandboxOwner,JSON.stringify(sandboxOverrides)); } catch { showToast('权重仅在本页生效'); }
       captureForecastDraft();dlg.close();await renderAll();
     }
     dlg.querySelector('[data-save]').onclick=()=>apply(false);

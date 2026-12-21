@@ -9,7 +9,7 @@
     const keyFor = name => forecastModelKey(name, data.model_aliases || {});
     let saved = {};
     try {
-      const raw = JSON.parse(localStorage.getItem(storageKey));
+      const raw = forecastStorageKey && JSON.parse(localStorage.getItem(storageKey));
       if (raw && typeof raw === 'object' && !Array.isArray(raw)) saved = raw;
     } catch { /* Local storage can be unavailable in private browsing. */ }
 
@@ -62,7 +62,7 @@
           if (input.value) changed[key] = Math.round(input.valueAsNumber * 10000);
         }
         saved = changed;
-        try { localStorage.setItem(storageKey, JSON.stringify(saved)); }
+        try { if (forecastStorageKey) localStorage.setItem(storageKey, JSON.stringify(saved)); }
         catch { showToast('价格仅在本页生效'); }
         applyPrices();
         dialog.close();

@@ -564,6 +564,13 @@ class ForecastHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _send(self, content: bytes, content_type: str, status=200, head=False):
+        # Scope the live and replay pages per request, never the cached report.
+        # This opaque value selects browser storage only, never permissions.
+        if content_type.startswith("text/html"):
+            scopes = self.headers.get_all("X-PlanHub-Forecast-Storage", [])
+            if len(scopes) == 1 and re.fullmatch(r"[0-9a-f]{64}", scopes[0]):
+                meta = f'<meta name="forecast-storage-scope" content="{scopes[0]}">'
+                content = content.replace(b"</head>", meta.encode("ascii") + b"</head>", 1)
         self._headers(len(content), content_type, status)
         if not head:
             self.wfile.write(content)
@@ -637,7 +644,7 @@ class ForecastHandler(BaseHTTPRequestHandler):
         if prefix != "/" and path == prefix.rstrip("/"):
             self.send_response(308)
             query = urlsplit(self.path).query
-            self.send_header("Location", prefix + ("?" + query if query else ""))
+            self.send_header("Location", prefix.rstrip("/").rsplit("/", 1)[-1] + "/" + ("?" + query if query else ""))
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
@@ -773,7 +780,7 @@ class ForecastHandler(BaseHTTPRequestHandler):
             if self.server.imports:
                 content = content.replace(b"</head>", b'<meta name="forecast-import-api" content="api/imports"></head>', 1)
             previous = ' data-previous-result="true"' if status["previous_result"] else ""
-            client = (f'<script src="{prefix}__forecast_live.js" data-revision="{revision}"'
+            client = (f'<script src="__forecast_live.js" data-revision="{revision}"'
                       f'{previous} defer></script>').encode("utf-8")
             content = content.replace(b"</body>", client + b"</body>") if b"</body>" in content else content + client
             self._send(content, "text/html; charset=utf-8", head=head)

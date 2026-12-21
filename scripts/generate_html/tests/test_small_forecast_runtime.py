@@ -176,13 +176,13 @@ const source=require(require('path').join(require('path').dirname(DASHBOARD),'..
 const start=source.indexOf('  const forecastStages=');
 const end=source.indexOf('  loadForecastState();',start);
 assert(start>=0&&end>start,'production state loader must be found');
-const load=new Function('location','localStorage','FORECAST_APP',`
-  const document={querySelector:name=>name.includes('forecast-slice-date')&&location.searchParams.has('slice')?{content:location.searchParams.get('slice')}:null};
+const load=new Function('location','localStorage','FORECAST_APP','scope',`
+  const document={querySelector:name=>name.includes('forecast-storage-scope')?{content:scope}:name.includes('forecast-slice-date')&&location.searchParams.has('slice')?{content:location.searchParams.get('slice')}:null};
   const DATA={config:{}};
   ${source.slice(start,end)}
   loadForecastState();
   return {drafts:[...forecastDrafts],imports:[...importedForecastRows],
-    scopes:[...forecastImportScopes],warning:forecastStorageWarning};
+    scopes:[...forecastImportScopes],warning:forecastStorageWarning,save:persistForecastState,weightKey:sandboxWeightKey(),lastSubjectKey};
 `);
 const prefix='sales-forecast-independent-v1:';
 const page=new URL('file:///D:/workspace/forecast/output_file/static/report.html');
@@ -197,13 +197,38 @@ const saved={version:1,
     {model:'测试车型',date:'2026-11-14',metric:'small',quantity:0,stage:'small',source:'预测.csv'}]}]],
   scopes:[['测试车型',{launch:'all',small:'future'}]]};
 const raw=JSON.stringify(saved);
-function probe(location,initial,app=true){
+function probe(location,initial,app=true,scope=''){
   const storage=new Map(Object.entries(initial)),reads=[],writes=[];
   const result=load(location,{
     getItem:key=>{reads.push(key);return storage.has(key)?storage.get(key):null},
     setItem:(key,value)=>{writes.push(key);storage.set(key,value)}
-  },app);
+  },app,scope);
   return {result,storage,reads,writes};
+}
+// A gateway assigns a fresh path at handoff. Only a stable opaque account
+// scope is allowed to recover a previous draft, including sandbox settings.
+const first=new URL('https://portal.test/hima-apps/session-one/forecast/');
+const second=new URL('https://portal.test/hima-apps/session-two/forecast/');
+const account='a'.repeat(64),otherAccount='b'.repeat(64);
+for(const query of ['', '?sandbox=1&slice=2026-11-09']){
+  first.search=second.search=query;
+  const a=probe(first,{},true,account);
+  assert(a.result.save());
+  assert.equal(a.writes.length,1);
+  const key=a.writes[0];
+  assert(!key.includes('session-one'));
+  const b=probe(second,{[key]:raw},true,account);
+  assert.deepEqual(b.result.drafts,saved.drafts);
+  assert.equal(b.result.weightKey,a.result.weightKey);
+  assert.equal(b.result.lastSubjectKey,a.result.lastSubjectKey);
+  const other=probe(second,{[key]:raw},true,otherAccount);
+  assert.deepEqual(other.result.drafts,[]);
+  assert.notEqual(other.result.weightKey,b.result.weightKey);
+  assert.notEqual(other.result.lastSubjectKey,b.result.lastSubjectKey);
+  const unknown=probe(second,{},true,'invalid');
+  assert.equal(unknown.result.save(),false);
+  assert.deepEqual(unknown.reads,[]);
+  assert.deepEqual(unknown.writes,[]);
 }
 const moved=probe(page,{[oldKey]:raw,[harmonyKey]:'not forecast state'});
 assert.deepEqual(moved.result.drafts,saved.drafts);
