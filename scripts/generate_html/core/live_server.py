@@ -138,6 +138,7 @@ class LiveMonitor:
         self._state = "starting"
         self._error = ""
         self._applied = None
+        self._applied_artifacts = None
         self._pending = None
         self._stable_since = 0.0
         self._next_scan = 0.0
@@ -198,13 +199,15 @@ class LiveMonitor:
             return False
 
     def _save_checkpoint(self, snapshot: InputSnapshot, content: bytes, published_at: str) -> None:
-        if self.checkpoint_file is None:
-            return
+        self._applied_artifacts = None
         try:
+            self._applied_artifacts = self._cache_artifacts()
+            if self.checkpoint_file is None:
+                return
             saved = {"schema_version": 1, "snapshot": asdict(snapshot),
                      "service_version": self._service_version,
                      "revision": hashlib.sha256(content).hexdigest(),
-                     "artifacts": self._cache_artifacts(), "last_success_at": published_at}
+                     "artifacts": self._applied_artifacts, "last_success_at": published_at}
             _write_text_atomic(self.checkpoint_file, json.dumps(saved, ensure_ascii=False))
         except (OSError, ValueError, TypeError):
             # This optional optimization must not fail an already published report.
@@ -267,6 +270,7 @@ class LiveMonitor:
             reason = "程序版本变化，重新生成页面" if service_version else "上次页面未记录程序版本，重新生成页面"
         else:
             self._applied = current
+            self._applied_artifacts = actual
             reason = "程序、输入、业务日期与汇总均未变化，复用上次页面"
             LOGGER.info(reason)
         return reason
@@ -305,7 +309,16 @@ class LiveMonitor:
         restored = self._restored is not None
         if restored:
             reason = self._check_restart(current, reason)
-        if current == self._applied:
+        # A user can edit or remove one output even when the inputs have not changed.
+        pair_changed = False
+        if current == self._applied and not restored and self.cache_files:
+            try:
+                pair_changed = self._cache_artifacts() != self._applied_artifacts
+            except OSError:
+                pair_changed = True
+            if pair_changed:
+                reason = "销量汇总文件变化，重新核对 Excel 和数据库"
+        if current == self._applied and not pair_changed:
             if self._history is not None:
                 self._history.changes(self._pending, current)
                 self._finish_history("输入恢复，取消刷新")
@@ -341,7 +354,7 @@ class LiveMonitor:
                 return
             self._set_state("building")
             LOGGER.info("输入已稳定，开始更新预测")
-            if config_only and self._applied is not None and self._build_from_current_summary:
+            if (config_only or pair_changed) and self._applied is not None and self._build_from_current_summary:
                 content = self._try_reuse()
             if content is None:
                 content = self._history.rebuild(self.build, self.cache_files)
@@ -371,7 +384,7 @@ class LiveMonitor:
                     LOGGER.exception("留存回测输入失败，保留原动态发布结果")
         if self.output_file is not None:
             _write_text_atomic(self.output_file, content.decode("utf-8"))
-            self._save_checkpoint(current, content, published_at)
+        self._save_checkpoint(current, content, published_at)
         self.seed(content, published_at=published_at)
         self._applied = self._last_snapshot = current
         self._pending = None

@@ -53,6 +53,26 @@ class SummarySqliteTests(TestCase):
             rows = db.execute('SELECT 日期, 小订, D1, D1_2 FROM "小订""逐日" WHERE 代际名=?', ("甲",)).fetchall()
             self.assertEqual(rows, [("2026-09-01", 0, None, 10)])
 
+    def test_saved_excel_is_the_only_source_of_business_data(self):
+        self.daily["C2"] = 77
+        self.daily["I1"] = "尚未保存的字段"
+        self.publish()
+        with self.open() as sql:
+            self.assertEqual(sql[self.daily.title][2][2].value, 0)
+            self.assertEqual(sql[self.daily.title].max_column, 8)
+
+    def test_rejects_database_only_business_table(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("CREATE TABLE 额外日程 (代际名 TEXT)")
+        with self.assertRaisesRegex(SummaryDatabaseError, "工作表不一致"):
+            self.open()
+
+    def test_unchanged_row_count_does_not_hide_an_edited_cell(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute('UPDATE "小订""逐日" SET 小订=77 WHERE _excel_row=2')
+        with self.assertRaisesRegex(SummaryDatabaseError, "业务数据"):
+            self.open()
+
     def test_pinned_reader_retains_its_batch_during_publish(self):
         with self.open() as previous:
             self.daily["C2"] = 77

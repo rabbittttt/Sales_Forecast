@@ -1,11 +1,13 @@
 import os
+import sqlite3
+from contextlib import closing
 from argparse import Namespace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 from core.campaign_source import campaign_batch
 from core.data_paths import forecast_database_path, forecast_summary_path
@@ -165,6 +167,45 @@ class DatabaseRefreshTests(TestCase):
                 with self.assertRaisesRegex(ValueError, "不能覆盖"):
                     refresh.build_secondary(args.source, args.output, args.mapping, args.orders, args.as_of_date)
         self.assertEqual(private.read_bytes(), b"original")
+
+    def test_database_only_edit_is_repaired_from_verified_excel(self):
+        self.refresh()
+        original = self.args.output.read_bytes()
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("UPDATE 车型基本信息 SET 品牌='未发布' WHERE _excel_row=2")
+        with patch.object(refresh, "build_secondary", side_effect=AssertionError("Excel is current")):
+            self.refresh()
+        self.assertEqual(self.args.output.read_bytes(), original)
+        with open_workbook(self.database, source_path=self.args.output) as db, \
+             closing(load_workbook(self.args.output, read_only=True, data_only=True)) as book:
+            for sheet in book.worksheets:
+                self.assertEqual(list(sheet.values), list(db[sheet.title].iter_rows(values_only=True)))
+
+    def test_manually_edited_excel_does_not_become_the_business_source(self):
+        self.refresh()
+        with closing(load_workbook(self.args.output)) as book:
+            book["车型基本信息"]["A2"] = "手动覆盖"
+            book.save(self.args.output)
+        with patch.object(refresh, 'build_secondary', wraps=refresh.build_secondary) as rebuild:
+            self.refresh()
+        rebuild.assert_called_once()
+        with open_workbook(self.database, source_path=self.args.output) as db:
+            self.assertNotEqual(db["车型基本信息"][2][0].value, "手动覆盖")
+
+    def test_interrupt_between_replacements_restores_the_previous_pair(self):
+        self.refresh()
+        previous = self.args.output.read_bytes(), self.database.read_bytes()
+        replace = os.replace
+
+        def interrupt(source, target):
+            if target == self.database:
+                raise KeyboardInterrupt
+            return replace(source, target)
+
+        self.args.force = True
+        with patch.object(os, "replace", interrupt), self.assertRaises(KeyboardInterrupt):
+            self.refresh()
+        self.assertEqual(previous, (self.args.output.read_bytes(), self.database.read_bytes()))
 
     def test_database_audit_error_repairs_from_the_current_excel(self):
         self.refresh()

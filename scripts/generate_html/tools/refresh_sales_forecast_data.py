@@ -1051,10 +1051,13 @@ def publish_summary_pair(temporary, output, staged_db, database, resources):
             os.link(output, previous)
         except OSError:
             shutil.copy2(output, previous)
-    replace_summary(temporary, output)
     try:
+        replace_summary(temporary, output)
         os.replace(staged_db, database)
-    except OSError:
+    except BaseException:
+        # Roll back only if the Excel rename succeeded but SQLite is still staged.
+        if temporary.exists() or not staged_db.exists():
+            raise
         if previous is None:
             output.unlink()
         else:
@@ -2244,7 +2247,7 @@ def reuse_summary(args):
         database = paired_database(args.source, args.output, args.mapping)
         audit_day = date.fromisoformat(args.as_of_date) if args.as_of_date else date.today()
         if database is not None:
-            from core.summary_sqlite import open_workbook, publish_workbook
+            from core.summary_sqlite import open_workbook, publish_workbook, SummaryExcelChanged
             resources.enter_context(publication_lock(args.output))
             signature = forecast_database_signature(args.source, args.mapping, args.orders, args.as_of_date)
             try:
@@ -2253,6 +2256,10 @@ def reuse_summary(args):
                     return True
             except FileNotFoundError:
                 pass
+            except SummaryExcelChanged:
+                # The workbook is a derived export, never an independent input.
+                LOGGER.info("销量汇总 Excel 与已发布批次不一致，将从原始来源重新生成")
+                return False
             except (*SUMMARY_FORMAT_ERRORS, sqlite3.DatabaseError) as exc:
                 LOGGER.info("销量数据库需更新：%s", exc)
         if not summary_is_current(args.source, args.output, args.mapping, args.orders, args.as_of_date):

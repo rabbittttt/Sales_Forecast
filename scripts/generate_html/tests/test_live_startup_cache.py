@@ -95,6 +95,33 @@ class LiveStartupCacheTests(TestCase):
         self.assertEqual(scan.call_count, 2)
         build.assert_not_called()
 
+    def test_running_monitor_detects_changed_or_missing_output_without_input_changes(self):
+        database = self.root / "sales-summary.sqlite3"
+        database.write_bytes(b"original")
+        monitor, clock, _, build = self.publish(cache_files=(self.summary, database))
+        for target in (database, self.summary):
+            with self.subTest(target=target.name):
+                before = build.call_count
+                if target == database:
+                    target.write_bytes(b"modified")
+                else:
+                    target.unlink()
+                clock.advance(60)
+                monitor.tick()
+                self.assertEqual(monitor.status()["state"], "waiting")
+                self.assertEqual(build.call_count, before)
+                def recover():
+                    target.write_bytes(b"recovered")
+                    return b"new forecast"
+                build.side_effect = recover
+                clock.advance(60)
+                monitor.tick()
+                self.assertEqual(monitor.status()["state"], "ready")
+                self.assertEqual(build.call_count, before + 1)
+                clock.advance(60)
+                monitor.tick()
+                self.assertEqual(build.call_count, before + 1)
+
     def test_old_page_without_checkpoint_remains_available_during_normal_first_wait(self):
         self.output.parent.mkdir(parents=True)
         old = b"<html>previous page without checkpoint</html>"

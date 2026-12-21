@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import namedtuple
 from contextlib import closing
 from datetime import date, datetime, time, timedelta
+from io import BytesIO
 import hashlib
 import json
 import os
@@ -11,16 +12,19 @@ from pathlib import Path
 import sqlite3
 import tempfile
 
-from openpyxl.compat.strings import safe_string
-from openpyxl.utils.datetime import from_excel, to_excel
+from openpyxl import load_workbook
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 Cell = namedtuple("Cell", "value")
 
 
 class SummaryDatabaseError(ValueError):
     """An incomplete, incompatible or out-of-date forecast database."""
+
+
+class SummaryExcelChanged(SummaryDatabaseError):
+    """The shared output no longer belongs to the published pair."""
 
 
 def _quote(name):
@@ -52,39 +56,21 @@ def _columns(headers):
     return result
 
 
-def _excel_value(cell, epoch):
-    value = cell.value
-    if cell.data_type == "f" or value is None or value == "":
-        return None, None   # data_only=True on a newly saved workbook
-    if isinstance(value, bool):
-        return int(value), "bool"
-    if isinstance(value, (datetime, date, time, timedelta)):
-        # Mirror the XLSX date serial and millisecond precision. An Excel
-        # date-only cell comes back as datetime at midnight from openpyxl.
-        serial = float(safe_string(to_excel(value, epoch)))
-        value = from_excel(serial, epoch, timedelta=isinstance(value, timedelta))
-        if isinstance(value, datetime):
-            return (value.date().isoformat() if value.time() == time() else value.isoformat()), "datetime"
-        if isinstance(value, time):
-            return value.isoformat(), "time"
-        return value.total_seconds(), "timedelta"
-    if isinstance(value, (float, int)):
-        # XLSX writes numbers with 16 significant digits. The page should
-        # match the saved edition even when a computed ratio has more digits.
-        number = safe_string(value)
-        if not number:
-            return None, None
-        return (float(number) if any(c in number for c in ".eE") else int(number)), None
-    return value, None
-
-
-def _pack(cells, epoch):
-    values, tags = [], {}
-    for index, cell in enumerate(cells):
-        value, tag = _excel_value(cell, epoch)
-        values.append(value)
-        if tag:
-            tags[index] = tag
+def _pack(cells):
+    # Use the saved data-only values, including Excel's own rounding and date types.
+    values, tags = list(cells), {}
+    for index, value in enumerate(values):
+        if isinstance(value, bool):
+            values[index], tags[index] = int(value), "bool"
+        elif isinstance(value, datetime):
+            values[index] = value.date().isoformat() if value.time() == time() else value.isoformat()
+            tags[index] = "datetime"
+        elif isinstance(value, date):
+            values[index], tags[index] = value.isoformat(), "date"
+        elif isinstance(value, time):
+            values[index], tags[index] = value.isoformat(), "time"
+        elif isinstance(value, timedelta):
+            values[index], tags[index] = value.total_seconds(), "timedelta"
     return values, json.dumps(tags) if tags else None
 
 
@@ -99,6 +85,8 @@ def _unpack(values, tags):
             values[i] = datetime.fromisoformat(value)
         elif tag == "bool":
             values[i] = bool(value)
+        elif tag == "date":
+            values[i] = date.fromisoformat(value)
         elif tag == "time":
             values[i] = time.fromisoformat(value)
         elif tag == "timedelta":
@@ -108,9 +96,28 @@ def _unpack(values, tags):
     return tuple(values)
 
 
-def _write_sheet(db, sheet, epoch):
-    rows = sheet.iter_rows()
-    header_values, header_types = _pack(next(rows, ()), epoch)
+def _hash_row(digest, row):
+    digest.update(json.dumps(row, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+    digest.update(b"\n")
+
+
+def _verify_contents(db, expected):
+    digest = hashlib.sha256()
+    for entry in db.execute("SELECT name, headers, types, rows FROM _forecast_sheets ORDER BY rowid"):
+        _hash_row(digest, entry)
+        for row in db.execute(f"SELECT * FROM {_quote(entry[0])} ORDER BY _excel_row"):
+            _hash_row(digest, row)
+    if digest.hexdigest() != expected:
+        raise SummaryDatabaseError("销量汇总数据库的业务数据与 Excel 不一致")
+
+
+def _write_sheet(db, sheet, digest):
+    if sheet.max_row is None:
+        sheet.calculate_dimension(force=True)
+    rows = sheet.iter_rows(values_only=True)
+    header_values, header_types = _pack(next(rows, ()))
+    entry = (sheet.title, json.dumps(header_values, ensure_ascii=False), header_types, sheet.max_row)
+    _hash_row(digest, entry)
     columns = _columns(header_values)
     table = _quote(sheet.title)
     fields = ["_excel_row INTEGER PRIMARY KEY", "_excel_types TEXT", *map(_quote, columns)]
@@ -118,13 +125,14 @@ def _write_sheet(db, sheet, epoch):
 
     def records():
         for number, row in enumerate(rows, 2):
-            values, tags = _pack(row, epoch)
-            yield (number, tags, *values)
+            values, tags = _pack(row)
+            record = (number, tags, *values)
+            _hash_row(digest, record)
+            yield record
 
     placeholders = ", ".join("?" for _ in fields)
     db.executemany(f"INSERT INTO {table} VALUES ({placeholders})", records())
-    db.execute("INSERT INTO _forecast_sheets VALUES (?, ?, ?, ?)",
-               (sheet.title, json.dumps(header_values, ensure_ascii=False), header_types, sheet.max_row))
+    db.execute("INSERT INTO _forecast_sheets VALUES (?, ?, ?, ?)", entry)
     identity = [name for name in ("代际名", "二级代际名", "日期", "小时", "周期") if name in columns]
     if identity and ("日期" in identity or "周期" in identity):
         index = _quote("_forecast_lookup_" + sheet.title)
@@ -135,7 +143,9 @@ def publish_workbook(database, workbook, *, source_path, signature, metadata):
     """Publish one closed SQLite file; source_path is the same batch's saved XLSX."""
     database = Path(database)
     database.parent.mkdir(parents=True, exist_ok=True)
-    source_hash = _digest(source_path)
+    # The published XLSX bytes are the only source for business columns and rows.
+    saved = Path(source_path).read_bytes()
+    source_hash = hashlib.sha256(saved).hexdigest()
     with tempfile.NamedTemporaryFile(dir=database.parent, prefix="." + database.name + ".",
                                      suffix=".tmp", delete=False) as handle:
         temporary = Path(handle.name)
@@ -143,14 +153,21 @@ def publish_workbook(database, workbook, *, source_path, signature, metadata):
         with closing(sqlite3.connect(temporary)) as db, db:
             db.execute("BEGIN")
             db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
-            db.execute("CREATE TABLE _forecast_edition "
-                       "(source_sha256 TEXT, signature TEXT, metadata TEXT, metadata_sha256 TEXT)")
-            payload = json.dumps(metadata, ensure_ascii=False, allow_nan=False)
-            db.execute("INSERT INTO _forecast_edition VALUES (?, ?, ?, ?)",
-                       (source_hash, signature, payload, hashlib.sha256(payload.encode()).hexdigest()))
             db.execute("CREATE TABLE _forecast_sheets (name TEXT PRIMARY KEY, headers TEXT, types TEXT, rows INTEGER)")
-            for sheet in workbook.worksheets:
-                _write_sheet(db, sheet, workbook.epoch)
+            digest = hashlib.sha256()
+            with BytesIO(saved) as stream, closing(load_workbook(stream, read_only=True, data_only=True)) as excel:
+                if excel.sheetnames != workbook.sheetnames:
+                    raise SummaryExcelChanged("销量汇总工作表已变化，请重新刷新")
+                for sheet in excel.worksheets:
+                    _write_sheet(db, sheet, digest)
+            _verify_contents(db, digest.hexdigest())
+            db.execute("CREATE TABLE _forecast_edition "
+                       "(source_sha256 TEXT, signature TEXT, metadata TEXT, metadata_sha256 TEXT, contents_sha256 TEXT)")
+            payload = json.dumps(metadata, ensure_ascii=False, allow_nan=False)
+            db.execute("INSERT INTO _forecast_edition VALUES (?, ?, ?, ?, ?)",
+                       (source_hash, signature, payload, hashlib.sha256(payload.encode()).hexdigest(), digest.hexdigest()))
+        if _digest(source_path) != source_hash:
+            raise SummaryExcelChanged("建立数据库期间销量汇总已变化，请重新刷新")
         os.replace(temporary, database)
     finally:
         temporary.unlink(missing_ok=True)
@@ -192,6 +209,10 @@ class _Workbook:
         self.sheetnames = list(self._by_name)
         if not self.sheetnames or not isinstance(metadata, dict):
             raise SummaryDatabaseError("销量汇总数据库缺少表目录或元数据")
+        tables = {row[0] for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'")}
+        if tables != {"_forecast_edition", "_forecast_sheets", *self.sheetnames}:
+            raise SummaryDatabaseError("销量汇总数据库与 Excel 的工作表不一致")
         for sheet in self.worksheets:
             # Validate table/column structure before allowing a cached page
             # build. SQL identifiers are quoted even when they came from Excel.
@@ -229,14 +250,18 @@ def open_workbook(database, *, source_path, signature=None):
             raise SummaryDatabaseError("销量汇总数据库版本不兼容")
         if db.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
             raise SummaryDatabaseError("销量汇总数据库完整性校验失败")
-        edition = db.execute("SELECT source_sha256, signature, metadata, metadata_sha256 "
+        edition = db.execute("SELECT source_sha256, signature, metadata, metadata_sha256, contents_sha256 "
                              "FROM _forecast_edition").fetchone()
-        if not edition or edition[0] != _digest(source_path) or (signature is not None and edition[1] != signature):
+        if edition and edition[0] != _digest(source_path):
+            raise SummaryExcelChanged("销量汇总数据库与当前 Excel 不匹配")
+        if not edition or (signature is not None and edition[1] != signature):
             raise SummaryDatabaseError("销量汇总数据库与当前 Excel 或刷新批次不匹配")
         payload = edition[2]
         if not isinstance(payload, str) or hashlib.sha256(payload.encode()).hexdigest() != edition[3]:
             raise SummaryDatabaseError("销量汇总数据库的页面元数据校验失败")
-        return _Workbook(db, json.loads(payload), edition[1], edition[0])
+        book = _Workbook(db, json.loads(payload), edition[1], edition[0])
+        _verify_contents(db, edition[4])
+        return book
     except SummaryDatabaseError:
         db.close()
         raise
