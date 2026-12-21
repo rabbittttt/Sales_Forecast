@@ -3,16 +3,21 @@
   document.body.classList.toggle('embedded',window.self!==window.top);
   const query=new URLSearchParams(location.search);
   const section=window.self!==window.top?query.get('section'):null;
-  const integrated=['overview','single','review','tuning'].includes(section);
+  const integrated=['single','overview','ledger','review','tuning'].includes(section);
   const live=integrated && location.protocol!=='file:';
-  let activeSection=section==='single'?'single':'overview';
+  let activeSection=section==='single'?'single':section==='ledger'?'ledger':'overview';
   function send(type,values){
     if(integrated)parent.postMessage({type,values},location.protocol==='file:'?'*':location.origin);
   }
   function applySection(next){
-    activeSection=next==='single'?'single':'overview';
-    document.body.classList.toggle('section-overview',integrated && activeSection==='overview');
+    activeSection=next==='single'?'single':next==='ledger'?'ledger':'overview';
     document.body.classList.toggle('section-single',integrated && activeSection==='single');
+    document.body.classList.toggle('section-overview',integrated && activeSection==='overview');
+    document.body.classList.toggle('section-ledger',integrated && activeSection==='ledger');
+    if(integrated && activeSection==='ledger'){
+      ledger.open=true;
+      renderCases();
+    }
     if(integrated && activeSection==='single')requestAnimationFrame(()=>window.dispatchEvent(new Event('resize')));
     window.scrollTo(0,0);
   }
@@ -69,7 +74,7 @@
       r.label='W'+r.week;
     }
   }
-  const lab=ComparisonLab.create({data,rows,el,escape,num,pct,delta,accuracy,render,partial,openSection,integrated});
+  const lab=ComparisonLab.create({data,rows,el,escape,num,pct,delta,accuracy,render,partial,openSection,integrated,focusModel:query.get('focusModel')||''});
   data.detail=rows.concat((data.archived||[]).filter(current));
   let measure=query.get('measure')==='error'?'error':'accuracy';
   let windowStart=query.get('windowStart')||'';
@@ -111,6 +116,34 @@
         applySection(event.data.section);
       }
     });
+    const basisBtn=el('basisToggle'),basisDialog=el('basisDialog');
+    const appendixDetails=[...document.querySelectorAll('body > details')].find(d=>d.id!=='case-list');
+    if(basisBtn && basisDialog && appendixDetails){
+      basisBtn.hidden=false;
+      basisBtn.onclick=()=>{
+        basisDialog.innerHTML='<button type="button" data-close-basis>关闭</button><h2>口径与样本说明</h2>'+
+          appendixDetails.innerHTML.replace(/^<summary>[^<]*<\/summary>/,'');
+        basisDialog.showModal();
+      };
+      basisDialog.onclick=e=>{
+        if(e.target===basisDialog||e.target.hasAttribute('data-close-basis'))basisDialog.close();
+      };
+    }
+    const toolbar=document.createElement('div');
+    toolbar.className='ledger-toolbar';
+    const pills=document.createElement('div');
+    pills.className='anomaly-pills';
+    const anomItems=[['','全部'],['低准确','低准确 <50%'],['高估','高估'],['低估','低估'],['正常','±10% 内'],['核对异常','核对异常'],['未出数','未出数']];
+    pills.innerHTML=anomItems.map(([val,txt])=>'<button type="button" class="anom-pill" data-anom-pill="'+escape(val)+'" aria-pressed="'+(val===(el('direction')?.value||''))+'">'+escape(txt)+'</button>').join('');
+    const exports=document.createElement('div');
+    exports.className='ledger-export-links';
+    const csvLinks=[...document.querySelectorAll('body > p a[href$=".csv"]')];
+    if(csvLinks.length){
+      exports.innerHTML='<span>导出 CSV：</span>'+csvLinks.map(a=>'<a href="'+escape(a.getAttribute('href'))+'">'+escape(a.textContent)+'</a>').join('');
+    }
+    toolbar.append(pills);
+    if(csvLinks.length)toolbar.append(exports);
+    el('case-filters')?.before(toolbar);
   }
   function saveFilters(){
     const values=Object.fromEntries([...document.querySelectorAll(controls)].map(c=>[c.id,c.value]));
@@ -298,21 +331,46 @@
   function detailButton(r){
     return '<button data-entry="'+escape(r.id)+'">'+escape(r.model)+'</button>';
   }
-  function cases(){
+  function filteredCases(){
     const direction=el('direction').value,min=el('minimum').valueAsNumber||0,src=el('source').value;
-    const list=data.detail.filter(r=>r.stage===stage.value&&r.metric===metric.value&&byModel(r)&&withMethod(r)&&atPoint(r))
+    return data.detail.filter(r=>r.stage===stage.value&&r.metric===metric.value&&byModel(r)&&withMethod(r)&&atPoint(r))
       .filter(r=>!src||src===r.source)
       .filter(r=>!min||(r.error!=null&&Math.abs(r.error)>=min))
-      .filter(r=>!direction||rankStatus(r)===direction||direction==='正常'&&r.error!=null&&Math.abs(r.error)<=r.actual*.1)
+      .filter(r=>{
+        if(!direction)return true;
+        if(direction==='低准确'){const s=accuracy(r);return s!=null&&s<50;}
+        if(direction==='正常')return r.error!=null&&Math.abs(r.error)<=r.actual*.1;
+        return rankStatus(r)===direction;
+      })
       .sort((a,b)=>(Math.abs(b.error??0)||0)-(Math.abs(a.error??0)||0)||b.cutoff.localeCompare(a.cutoff));
+  }
+  function syncAnomPills(){
+    const current=el('direction')?.value||'';
+    for(const pill of document.querySelectorAll('[data-anom-pill]')){
+      pill.setAttribute('aria-pressed',String(pill.dataset.anomPill===current));
+    }
+  }
+  function accBadge(r){
+    const score=accuracy(r);
+    if(score==null)return '<span class="acc-pill missing">—</span>';
+    const tone=bands[score>=95?4:score>=85?3:score>=70?2:score>=50?1:0][0];
+    return '<span class="acc-pill '+tone+'">'+pct(score)+'</span>';
+  }
+  function cases(){
+    const list=filteredCases();
+    syncAnomPills();
+    send('forecast:ledger-count',{count:String(list.length)});
     const pageSize=100;
     pageIndex=Math.min(pageIndex,Math.max(0,Math.ceil(list.length/pageSize)-1));
     const start=pageIndex*pageSize;
     ledger.querySelector('summary').textContent='逐活动明细 · A 原始回放与留档 · '+list.length+' 条';
     return (list.length<=pageSize?'':'<p class="pagination"><button data-move="-1" '+(start?'':'disabled')+'>上一页</button>　'+(start+1)+'–'+Math.min(start+pageSize,list.length)+'　<button data-move="1" '+(start+pageSize>=list.length?'disabled':'')+'>下一页</button></p>')+
       table(['车型或活动','来源','截止日 / 留档时间','时点','方法','预测','实绩','净偏差','准确率','方向','未解释','原因'],
-        list.slice(start,start+pageSize).map(r=>[detailButton(r),escape(r.source),escape(r.stamp?.replace('T',' ')||r.cutoff),escape(r.label),escape(r.method),
-          num(r.prediction),num(r.actual),signed(r.error),pct(accuracy(r)),rankStatus(r),signed(r.unexplained),escape(r.mismatch?r.check:r.reason||'')]));
+        list.slice(start,start+pageSize).map(r=>{
+          const jump=integrated&&rows.some(v=>v.id===r.id)?' <button type="button" class="ledger-jump-btn" data-jump-single="'+escape(r.id)+'">单车</button>':'';
+          return [detailButton(r)+jump,escape(r.source),escape(r.stamp?.replace('T',' ')||r.cutoff),escape(r.label),escape(r.method),
+            num(r.prediction),num(r.actual),signed(r.error),accBadge(r),rankStatus(r),signed(r.unexplained),escape(r.mismatch?r.check:r.reason||'')];
+        }));
   }
   const recordIndex=new Map(data.detail.map(r=>[r.id,r]));
   const fullRow=r=>data.read?data.read('details',r.chunkIndex):r;
@@ -373,6 +431,20 @@
       result.querySelector('[data-measure][aria-pressed=true]').focus({preventScroll:true});
       return;
     }
+    const anomPill=event.target.closest?.('[data-anom-pill]');
+    if(anomPill){
+      el('direction').value=anomPill.dataset.anomPill;
+      pageIndex=0;
+      renderCases();
+      saveFilters();
+      return;
+    }
+    const jumpSingle=event.target.closest?.('[data-jump-single]');
+    if(jumpSingle){
+      lab.selectRecord?.(jumpSingle.dataset.jumpSingle);
+      openSection('single');
+      return;
+    }
     if(event.target.dataset.move){pageIndex+=Number(event.target.dataset.move);renderCases();saveFilters();return}
     if(event.target.hasAttribute('data-close'))el('detail').close();
     if(event.target.dataset.entry&&!event.target.classList.contains('heat'))drill(recordIndex.get(event.target.dataset.entry));
@@ -384,7 +456,10 @@
   });
   function renderCases(){
     if(ledger.open)el('case-table').innerHTML=cases();
-    else ledger.querySelector('summary').textContent='逐活动明细 · A 原始回放与留档';
+    else{
+      ledger.querySelector('summary').textContent='逐活动明细 · A 原始回放与留档';
+      if(integrated)send('forecast:ledger-count',{count:String(filteredCases().length)});
+    }
   }
   ledger.ontoggle=()=>{renderCases();saveFilters()};
   function syncSelectionHighlight(){

@@ -276,6 +276,11 @@ dialog details {margin-top:14px}
 .single {margin:14px -12px -12px; padding:14px; border-top:1px solid var(--line)}
 .single .heat-title {margin-bottom:14px}
 .single-actions {display:inline-flex; align-items:center; gap:8px; margin-left:auto}
+.single-actions button[data-entry].main {
+  padding:0 12px; min-height:34px; background:var(--primary); color:#fff;
+  border:1px solid var(--primary); border-radius:var(--control-radius); font-size:13px;
+}
+.single-actions button[data-entry].main:enabled:hover {background:var(--primary-strong); border-color:var(--primary-strong); text-decoration:none}
 .single .heat-title .single-actions button {margin-left:0}
 body:not(.integrated) :is(.selected-car-bar, [data-open-section]) {display:none}
 .selected-car-bar {
@@ -359,4 +364,177 @@ body.section-single #plan-curve {min-height:300px}
   .report-page .matrix.stacked {--axis-width:88px}
   .drawer-end {padding-inline:10px}
   .drawer-end .run-controls button {flex-basis:0; min-width:82px}
+}
+
+/* --- 3-Tab Research Redesign: single-line filters, full-width single-car workbench, full-screen ledger --- */
+.basis-trigger {
+  min-height:26px; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:500;
+  color:var(--ink-2); background:var(--surface-muted); border:1px solid var(--control-line);
+}
+.basis-trigger[hidden] {display:none}
+#basisDialog {width:min(640px,94vw); max-height:86dvh; overflow:auto; padding:18px 20px}
+#basisDialog h2 {margin-bottom:10px}
+#basisDialog p {font-size:13px; line-height:1.65; color:var(--ink-2)}
+#basisDialog [data-close-basis] {float:right; min-height:30px; padding:2px 10px; font-size:12px}
+
+.drawer-scope-banner {
+  margin:4px 0 12px; padding:8px 10px; border-radius:10px; border:1px solid var(--line);
+  font-size:12px; line-height:1.5;
+}
+.drawer-scope-banner.global {background:var(--primary-soft); border-color:#bfd2f6; color:var(--primary-strong)}
+.drawer-scope-banner.single {background:#fff9f0; border-color:#f3d1a2; color:#924208}
+
+.acc-pill {
+  display:inline-flex; align-items:center; justify-content:center; min-width:52px;
+  padding:2px 8px; border-radius:6px; font-size:12px; font-weight:600; font-style:normal;
+  background:var(--fill,var(--surface-muted)); color:var(--text,var(--muted));
+}
+.acc-pill.missing {font-weight:400}
+
+/* Compact inline filter strip in integrated desktop mode */
+@media(min-width:841px){
+  body.integrated.report-page #filters {
+    display:flex; flex-wrap:wrap; align-items:center; gap:8px;
+    min-height:44px; padding:6px var(--navigation-gutter);
+    border-bottom:1px solid var(--line);
+  }
+  body.integrated.report-page #filters label {
+    display:inline-flex; align-items:center; gap:6px; flex:none;
+    height:32px; padding:0 6px 0 10px; border:1px solid var(--control-line);
+    border-radius:9px; background:var(--card); color:var(--muted); font-size:12px; white-space:nowrap;
+  }
+  body.integrated.report-page #filters label[hidden] {display:none}
+  body.integrated.report-page #filters select {
+    width:auto; min-width:64px; min-height:28px; height:28px; padding:0 4px 0 2px;
+    border:0; background:transparent; color:var(--ink); font-size:12.5px; font-weight:600;
+  }
+  body.integrated.report-page #filters select:hover {background:transparent}
+  body.integrated.report-page .report-status {
+    min-height:28px; padding:3px var(--navigation-gutter) 4px;
+    border-bottom:1px solid var(--line); background:var(--surface-muted);
+  }
+  body.integrated.report-page .report-status strong {display:none}
+  body.integrated.report-page .report-status .report-meta {margin:0 auto 0 0; font-size:11.5px}
+}
+@media(max-width:840px){
+  body.integrated.report-page .report-status .basis-trigger {margin-left:auto; min-height:24px; padding:1px 8px; font-size:11px}
+}
+
+/* Hide legacy bottom appendix/CSV links in integrated mode (relocated into modal & Tab 3) */
+body.integrated > details:not(#case-list),
+body.integrated > p {display:none}
+
+/* Tab 1: Overview — maximized heatmap + sticky selected-car footer bar */
+body.section-overview #case-list {display:none}
+body.section-overview .panel > .heat-title {display:none}
+body.section-overview .heat-wrap {max-height:clamp(400px, calc(100dvh - 280px), 780px)}
+body.section-overview .selected-car-bar {
+  position:sticky; bottom:0; z-index:6; margin:10px -12px -12px; padding:9px 14px;
+  border:0; border-top:1px solid var(--control-line); border-radius:0 0 18px 18px;
+  background:rgba(255,255,255,.97); backdrop-filter:blur(6px);
+  box-shadow:0 -4px 14px rgba(15,23,42,.05);
+}
+
+/* Tab 2: Dedicated Single-Car Workbench (NO cohort accuracy bar!) */
+body.section-single #case-list,
+body.section-single .panel > .heat-title,
+body.section-single .comparison-tools,
+body.section-single .plan-row,
+body.section-single .stability,
+body.section-single .heat-tools,
+body.section-single .heat-wrap,
+body.section-single .heat-foot,
+body.section-single .selected-car-bar {display:none}
+body.section-single .panel {padding:0; overflow:hidden}
+body.section-single #single {margin:0; padding:14px 16px 18px; border-top:0}
+body.section-single #single > .heat-title {display:none}
+body.section-single .actual-total {display:none}
+body.section-single .single-grid {grid-template-columns:100%; gap:14px}
+body.section-single #plan-curve {min-height:340px}
+
+.single-workbench-bar {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;
+  margin-bottom:10px;
+}
+.single-nav-controls {display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0}
+.single-nav-controls select {
+  width:auto; min-width:168px; max-width:260px; min-height:34px; font-weight:700; font-size:13.5px;
+}
+.single-nav-controls button[data-car-step] {min-height:34px; padding:0 10px; font-size:12.5px}
+.single-methods {margin-left:2px}
+.single-methods button {min-height:28px; padding:0 10px; font-size:12.5px}
+.cutoff-row {
+  display:flex; align-items:center; gap:8px; margin-bottom:12px; padding-bottom:10px;
+  border-bottom:1px solid var(--line);
+}
+.cutoff-label {font-size:12px; color:var(--muted); white-space:nowrap; flex:none}
+.cutoff-strip {display:flex; align-items:center; gap:6px; overflow-x:auto; padding-bottom:2px; scrollbar-width:thin}
+.cutoff-pill {
+  display:flex; flex-direction:column; align-items:center; gap:1px; flex:none;
+  min-height:42px; padding:4px 11px; border-radius:10px; border:1px solid var(--control-line);
+  background:var(--card); color:var(--ink); font-size:12px; font-weight:500;
+}
+.cutoff-pill strong {font-size:12px; font-weight:650}
+.cutoff-pill span {font-size:11px; color:var(--muted)}
+.cutoff-pill[aria-pressed=true] {background:var(--primary); border-color:var(--primary); color:#fff}
+.cutoff-pill[aria-pressed=true] span {color:rgba(255,255,255,.9)}
+
+.single-kpi-grid {
+  display:grid; grid-template-columns:repeat(auto-fit, minmax(195px, 1fr)); gap:10px; margin-bottom:4px;
+}
+.single-kpi-card {
+  display:flex; flex-direction:column; align-items:flex-start; justify-content:space-between; gap:4px;
+  min-height:92px; padding:12px 14px; border:1px solid var(--line); border-radius:12px;
+  background:var(--card); color:var(--ink); text-align:left; white-space:normal; font-weight:400;
+}
+.single-kpi-card.actual {background:var(--surface-muted)}
+.single-kpi-card.plan.current {border-color:var(--primary); background:#f5f8ff}
+.single-kpi-card.add {
+  align-items:center; justify-content:center; text-align:center;
+  border-style:dashed; border-color:var(--control-line); background:var(--surface-muted); color:var(--muted);
+}
+.single-kpi-card.add:enabled:hover {background:var(--primary-soft); border-color:var(--primary); color:var(--primary-strong)}
+.single-kpi-card .kpi-top {display:flex; width:100%; align-items:center; justify-content:space-between; gap:6px; font-size:12px; font-weight:600}
+.single-kpi-card strong {font-size:22px; line-height:1.2; font-weight:700; letter-spacing:-.02em}
+.single-kpi-card strong small {font-size:12px; font-weight:400; color:var(--muted)}
+.single-kpi-card em {font-style:normal; font-size:12px; color:var(--ink-2)}
+
+/* Tab 3: Full-Screen Anomaly & Audit Ledger */
+body.section-ledger main#results {display:none}
+body.section-ledger #case-list {
+  display:block; margin:var(--dashboard-gap) var(--navigation-gutter) 0; padding:14px;
+}
+body.section-ledger #case-list > summary {display:none}
+body.section-ledger #case-list .scroll {max-height:calc(100dvh - 300px)}
+body:not(.integrated) .ledger-toolbar {display:none}
+.ledger-toolbar {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px;
+  margin-bottom:10px;
+}
+.anomaly-pills {display:flex; flex-wrap:wrap; align-items:center; gap:6px}
+.anom-pill {
+  min-height:29px; padding:3px 11px; border-radius:999px; font-size:12px; font-weight:500;
+  border:1px solid var(--control-line); background:var(--card); color:var(--ink-2);
+}
+.anom-pill[aria-pressed=true] {
+  border-color:var(--primary); background:var(--primary-soft); color:var(--primary-strong); font-weight:650;
+}
+.ledger-export-links {display:flex; flex-wrap:wrap; align-items:center; gap:10px; font-size:12px; color:var(--muted)}
+.ledger-export-links a {
+  padding:4px 9px; border:1px solid var(--control-line); border-radius:8px;
+  background:var(--card); color:var(--primary-strong); font-weight:600;
+}
+.ledger-export-links a:hover {background:var(--primary-soft); text-decoration:none}
+.ledger-jump-btn {
+  min-height:22px; margin-left:6px; padding:1px 7px; border-radius:6px; font-size:11px;
+  font-weight:600; color:var(--ink-2); border:1px solid var(--control-line); background:var(--surface-muted);
+}
+.ledger-jump-btn:enabled:hover {background:var(--primary-soft); border-color:var(--primary); color:var(--primary-strong)}
+
+@media(max-width:600px){
+  .single-kpi-grid {grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px}
+  .single-kpi-grid > .single-kpi-card:last-child:nth-child(odd) {grid-column:1 / -1; min-height:60px}
+  .single-kpi-card strong {font-size:18px}
+  .single-nav-controls select {min-width:130px; flex:1}
+  body.section-ledger #case-list {margin:10px 10px 0; padding:10px}
 }

@@ -76,13 +76,14 @@ async function checkResearchNav({page,frame},origin) {
   const before = await frame.locator('#subjectSelect').inputValue();
   const section = view => frame.locator('[data-research-view="'+view+'"]');
   assert.deepEqual(await frame.locator('.forecast-main-nav > button').allTextContents(),['销量预测','预测研究']);
-  assert.deepEqual(await frame.locator('[data-research-view]').allTextContents(),['整体回测','单车方案对比']);
+  assert.deepEqual(await frame.locator('[data-research-view]').allTextContents(),['单车方案对比','整体回测','逐活动明细']);
   assert.equal(await frame.locator('#forecastSandboxActions a').count(),0);
   for (const width of [390,1440]) {
     await page.setViewportSize({width,height:900});
     const nav = frame.locator('.forecast-main-nav');
-    assert(!await section('overview').isVisible());
     assert(!await section('single').isVisible());
+    assert(!await section('overview').isVisible());
+    assert(!await section('ledger').isVisible());
     await tab('research').click();
     assert.equal(await nav.locator('.brand-mark').count(),0);
     if (width === 1440 && await frame.evaluate(() => document.documentElement.classList.contains('planhub-embedded'))) {
@@ -90,8 +91,10 @@ async function checkResearchNav({page,frame},origin) {
       assert(navBox && Math.abs(navBox.height - 121) <= 1, 'embedded research nav must stay at 121px, got ' + navBox?.height);
     }
     {
-      const control=section('overview');
-      await embedded.locator('main').filter({hasText:'首销 · 总大定'}).waitFor();
+      const control=section('single');
+      await embedded.locator('#single').filter({hasText:'单车方案对比'}).waitFor();
+      assert.equal(await section('single').getAttribute('aria-pressed'),'true');
+      assert(!await embedded.locator('.heat-wrap').isVisible());
       const tools=frame.locator('.forecast-report-tools');
       await tools.getByText('数据截止 2026-11-13').waitFor();
       assert(await tools.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
@@ -103,6 +106,9 @@ async function checkResearchNav({page,frame},origin) {
         building=false;
         await embedded.locator('.report-meta').filter({hasText:'updated'}).waitFor();
       }
+      await section('overview').click();
+      await frame.locator('[data-research-view="overview"][aria-pressed="true"]').waitFor();
+      await embedded.locator('.heat-wrap').waitFor({state:'visible'});
       {
         const cells=embedded.locator('.matrix .heat');
         assert.deepEqual(await embedded.locator('#method option').allTextContents(),['全部方法','进度法','参数法']);
@@ -175,20 +181,26 @@ async function checkResearchNav({page,frame},origin) {
         await embedded.locator('#single [data-entry]').click();
         await embedded.locator('#detail').filter({hasText:'准确率 80%'}).waitFor();
         await embedded.locator('#detail [data-close]').click();
-        await embedded.locator('#single [data-open-section="overview"]').click();
+        await embedded.locator('#single [data-open-section="overview"]').count();
+        await section('overview').click();
         await frame.locator('[data-research-view="overview"][aria-pressed="true"]').waitFor();
+        await section('ledger').click();
+        await frame.locator('[data-research-view="ledger"][aria-pressed="true"]').waitFor();
         const ledger=embedded.locator('#case-list');
-        assert.equal(await ledger.evaluate(d=>d.open),false);
-        await ledger.locator('summary').click();
+        assert.equal(await ledger.evaluate(d=>d.open),true);
+        assert(await ledger.isVisible());
         await ledger.locator('[data-entry]').first().click();
         await embedded.locator('#detail [data-close]').click();
-        await ledger.locator('summary').click();
+        await section('single').click();
+        await frame.locator('[data-research-view="single"][aria-pressed="true"]').waitFor();
         assert.equal(await embedded.locator('#single').count(),1);
       }
       const bounds=await control.boundingBox();
       assert(bounds.x>=0 && bounds.x+bounds.width<=width && bounds.height>=36);
-      const singleBounds=await section('single').boundingBox();
-      assert(singleBounds && singleBounds.x>=0 && singleBounds.x+singleBounds.width<=width && singleBounds.height>=36);
+      const overviewBounds=await section('overview').boundingBox();
+      assert(overviewBounds && overviewBounds.x>=0 && overviewBounds.x+overviewBounds.width<=width && overviewBounds.height>=36);
+      const ledgerBounds=await section('ledger').boundingBox();
+      assert(ledgerBounds && ledgerBounds.x>=0 && ledgerBounds.x+ledgerBounds.width<=width && ledgerBounds.height>=36);
       assert(await nav.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
       assert.equal(await tab('research').getAttribute('aria-current'),'page');
       assert.equal(await control.getAttribute('aria-pressed'),'true');
@@ -196,7 +208,7 @@ async function checkResearchNav({page,frame},origin) {
       assert(!await frame.locator('.app-shell').isVisible());
       const query=new URL(await frame.locator('#forecastStudyFrame').getAttribute('src')).searchParams;
       assert.equal(query.has('study'),false);
-      assert.equal(query.get('section'),'overview');
+      assert.equal(query.get('section'),'single');
     }
     assert.equal(await frame.locator('[data-weight-editor]:visible').count(),0);
     if (width === 390) await frame.evaluate(() => history.back());

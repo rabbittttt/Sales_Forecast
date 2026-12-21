@@ -1,8 +1,8 @@
   // Keep the formal forecast mounted while the report is open.
   const localReport = location.protocol === 'file:' && /\/output_file\/static\/[^/]+$/i.test(location.pathname);
   const baseWorkspace = sandboxMode ? 'weights' : 'forecast';
-  const researchLabels = {overview:'整体回测',single:'单车方案对比',weights:'权重试算'};
-  const reportViews = new Set(['overview','single']);
+  const researchLabels = {single:'单车方案对比',overview:'整体回测',ledger:'逐活动明细',weights:'权重试算'};
+  const reportViews = new Set(['single','overview','ledger']);
   const reportFilters = new Map();
   let researchNav, researchPanel, sandboxLink, researchView = baseWorkspace;
 
@@ -16,7 +16,7 @@
     if (reportViews.has(view)) {
       const url = new URL(localReport ? '../../analysis_outputs/预测回测/回测报告.html' : 'backtest/',location.href);
       const defaults = {stage,metric:overview?.metric||'',
-        point:overview?.point||'',method:overview?.method||''};
+        point:overview?.point||'',method:overview?.method||'',focusModel:original};
       const saved = reportFilters.get('overview') || reportFilters.get(view);
       url.search = new URLSearchParams({...defaults,...saved,section:view});
       if (saved) delete saved.entry;
@@ -61,6 +61,19 @@
     if (!values || typeof values!=='object') return;
     if (type === 'forecast:open-section' && reportViews.has(values.section)) {
       navigateResearch(values.section);
+      return;
+    }
+    if (type === 'forecast:ledger-count' && typeof values.count === 'string') {
+      const tab = researchNav.querySelector('[data-research-view="ledger"]');
+      if (tab) {
+        let badge = tab.querySelector('.research-tab-badge');
+        if (!badge) {
+          badge = document.createElement('span');
+          badge.className = 'research-tab-badge';
+          tab.append(badge);
+        }
+        badge.textContent = values.count;
+      }
       return;
     }
     // Only filter identifiers travel between views, never outcomes or drafts.
@@ -161,7 +174,7 @@
   function syncResearchView(requestedView) {
     if (!researchNav) return false;
     const key = requestedView || new URLSearchParams(location.search).get('workspace');
-    const aliases = {tuning:'overview',backtest:'overview',research:'overview',trial:'overview',blind:'overview',review:'overview',sandbox:'overview'};
+    const aliases = {tuning:'overview',backtest:'overview',research:'single',trial:'overview',blind:'overview',review:'overview',sandbox:'overview'};
     const view = Object.hasOwn(aliases,key) ? aliases[key] : Object.hasOwn(researchLabels,key) ? key : baseWorkspace;
     if (view === researchView) return view !== baseWorkspace;
     const previousView = researchView;
@@ -206,7 +219,7 @@
         const value=theme.getPropertyValue('--'+name);
         if (value) doc.documentElement.style.setProperty('--'+name,value);
       }
-      frame.contentWindow?.postMessage({type:'forecast:section',section:reportViews.has(researchView)?researchView:'overview'},localReport?'*':location.origin);
+      frame.contentWindow?.postMessage({type:'forecast:section',section:reportViews.has(researchView)?researchView:'single'},localReport?'*':location.origin);
       removeReportTools?.();
       mountReportTools(frame,view);
       const back = doc.querySelector('a[href="../"]');
@@ -220,7 +233,7 @@
   function navigateResearch(view) {
     if (view === 'research') {
       if (researchView !== 'forecast') return;
-      view = 'overview';
+      view = 'single';
       reportFilters.clear();
     }
     if (view === researchView) return;

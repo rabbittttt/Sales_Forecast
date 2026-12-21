@@ -221,16 +221,17 @@ def render_view(meta, appendix, payload):
       <label>时点<select id="point"></select></label><label>方法<select id="method"></select></label>
       <label>车型或活动<select id="model"></select></label>
     </section>
-    <div class="report-status"><strong>预测准确率</strong><p class="report-meta">{meta}</p></div>
+    <div class="report-status"><strong>预测准确率</strong><p class="report-meta">{meta}</p><button type="button" id="basisToggle" class="basis-trigger" hidden>ⓘ 口径说明</button></div>
     <main id="results"></main>
     <details id="case-list"><summary>逐活动明细</summary>
-      <div id="case-filters"><label>偏差方向<select id="direction"><option value="">全部</option><option>高估</option><option>低估</option><option>准确</option><option value="正常">正常（±10% 内）</option><option>未出数</option><option>待结算</option><option>缺实绩</option><option>核对异常</option></select></label>
+      <div id="case-filters"><label>偏差方向<select id="direction"><option value="">全部</option><option value="低准确">低准确（&lt;50%）</option><option>高估</option><option>低估</option><option>准确</option><option value="正常">正常（±10% 内）</option><option>未出数</option><option>待结算</option><option>缺实绩</option><option>核对异常</option></select></label>
       <label>绝对偏差下限（台）<input type="number" id="minimum" min="0" placeholder="不限"></label>
       <label>记录来源<select id="source"><option value="">全部来源</option><option>当日留档</option><option>现有汇总回算</option></select></label></div>
       <div id="case-table"></div>
     </details>
     <dialog id="detail"></dialog>
     <dialog id="parameters" aria-labelledby="editTitle"></dialog>
+    <dialog id="basisDialog" aria-label="口径与样本说明"></dialog>
     {appendix}
     {DATA_TAG}{payload}</script>
     <script>{bundle()}</script>
