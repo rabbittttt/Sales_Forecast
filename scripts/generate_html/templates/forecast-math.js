@@ -633,25 +633,29 @@
     const referenceStart=item.small_start_date || item.dates?.[0];
     const datedReference=Number.isFinite(dateNumber(referenceStart));
     const closedD1=!current.asOf || (datedReference && referenceStart<current.asOf);
-    const reference=closedD1 ? smallReferenceDailyPrefix(item,Math.max(itemDays||0,n,1),current.asOf) : [];
+    const original=closedD1 ? smallReferenceDailyPrefix(item,Math.max(itemDays||0,n,1),current.asOf) : [];
+    const alignedOrders=original.length===itemDays ? alignBlindDays(original,item,target,targetDays) : null;
+    const reference=alignedOrders??original;
     const hourly = current.d1Hours;
     const quantities = [];
     if (n) {
-      const d1=closedD1 ? (reference[0] ?? observedQuantity(item.small_hourly_total)) : NaN;
+      const d1=closedD1 ? (original[0] ?? observedQuantity(item.small_hourly_total)) : NaN;
       quantities.push(['d1','D1 全天',completed[0],d1]);
     }
     else if (hourly) {
-      quantities.push(['d1','D1 发布后前'+hourly.elapsed+'小时',hourly.orders,closedD1?smallReferenceHourlyCount(item,reference[0],hourly.elapsed):NaN]);
+      quantities.push(['d1','D1 发布后前'+hourly.elapsed+'小时',hourly.orders,closedD1?smallReferenceHourlyCount(item,original[0],hourly.elapsed):NaN]);
     }
     if (n>=2) {
       const sum=orders=>orders.reduce((total,value)=>total+observedQuantity(value),0);
-      const equivalent=alignedSmallCumulative(reference,itemDays,targetDays,n,item.total_complete!==false);
+      const equivalent=alignedSmallCumulative(reference,alignedOrders?targetDays:itemDays,targetDays,n,item.total_complete!==false);
       quantities.push(['size','D1–D'+n+' 累计',sum(completed),equivalent]);
       if (datedReference && typeof current.factor==='function' && Number.isFinite(dateNumber(target.smallStartDate))) {
+        const factor=i=>current.factor(referenceStart,i);
+        const slopeOrders=alignedOrders ? alignBlindDays(removeCalendarEffect(original,factor),item,target,targetDays) : original;
         const slope=smallDailySlopeEvidence({
-          current:completed, reference, currentDays:targetDays, referenceDays:itemDays,
+          current:completed, reference:slopeOrders, currentDays:targetDays, referenceDays:alignedOrders?targetDays:itemDays,
           currentFactor:i=>current.factor(target.smallStartDate,i),
-          referenceFactor:i=>current.factor(referenceStart,i),
+          referenceFactor:alignedOrders?()=>1:factor,
         });
         if (slope) add('slope',slope.value,slope.evidence);
       }
@@ -793,7 +797,32 @@
 
   // A known terminal total does not make a partial daily history complete.
   // Do not replace missing actual days with a standardized curve or stretch a prefix.
-  function adaptSmallDailyOrders(item = {}, targetDays, factor = () => 1) {
+  // Align the two independent periods at configuration disclosure. Preserve each
+  // period's volume and keep its opening impulse on its first calendar day.
+  function alignBlindDays(orders, item, target, days) {
+    const source=item.schedule, dest=target?.schedule;
+    if (!source?.blind_start || !dest?.blind_start || !source.reveal || !dest.reveal) return null;
+    const split=(info,start)=>(dateNumber(info.reveal)-dateNumber(start))/86400000;
+    const from=split(source,item.small_start_date), to=split(dest,target.smallStartDate);
+    if (!(from>0 && from<orders.length && to>0 && to<days) ||
+        !Number.isInteger(from)||!Number.isInteger(to)||!Number.isInteger(days)||days>366||
+        !orders.every(v=>Number.isFinite(v)&&v>=0))return [];
+    const sum=values=>values.reduce((s,x)=>s+x,0);
+    function fit(values,n){
+      if(values.length===n)return values;
+      const volume=sum(values);
+      if(n===1)return [volume];
+      const curve=Array.from({length:n},(_,i)=>{
+        const x=i*(values.length-1)/(n-1), left=Math.floor(x);
+        return values[left]+((values[left+1]??values[left])-values[left])*(x-left);
+      });
+      const mass=sum(curve);
+      return curve.map(v=>mass?v*volume/mass:volume/n);
+    }
+    return [...fit(orders.slice(0,from),to),...fit(orders.slice(from),days-to)];
+  }
+
+  function adaptSmallDailyOrders(item = {}, targetDays, factor = () => 1, target = null) {
     if (item.total_complete === false || item.daily_actual === false) return [];
     const orders = item.daily_orders || [];
     let curve;
@@ -813,6 +842,11 @@
     const ordersWithoutCalendar = removeCalendarEffect(curve.map((value, index) =>
       value - (index ? curve[index - 1] : 0)), factor);
     let total = 0;
+    const segmented = alignBlindDays(ordersWithoutCalendar,item,target,targetDays);
+    if(segmented){
+      const volume=segmented.reduce((sum,v)=>sum+v,0);
+      return volume>0?segmented.map(v=>v/volume):[];
+    }
     const adapted = stretchCompletion(ordersWithoutCalendar.map(value => (total += value)), targetDays);
     return adapted.map((value, index) => value - (index ? adapted[index - 1] : 0));
   }
@@ -1047,7 +1081,7 @@
     return {rows, missing, missingDates, expected, error:''};
   }
 
-  function smallExtensionRows({start, originalEnd, end, today, originalRows, daily, fallback, todayFloor=0}) {
+  function smallExtensionRows({start, originalEnd, end, today, originalRows, daily, fallback, todayFloor=0, reveal}) {
     const days=(dateNumber(end)-dateNumber(originalEnd))/86400000;
     const originalDays=(dateNumber(originalEnd)-dateNumber(start))/86400000+1;
     if (!Number.isInteger(days) || days<0 || !Number.isInteger(originalDays) || originalDays<1 || originalDays+days>366)
@@ -1057,8 +1091,9 @@
     const checked=completedSmallOrderDays(startExtension,end,today,daily,fallback);
     if (checked.error || checked.missingDates.length)
       return {error:checked.error || '延期逐日小订缺失：'+checked.missingDates.join('、')};
-    const completed=originalRows.filter(row=>row.actual);
-    const minimum=Math.min(...(completed.length?completed:originalRows).map(row=>row.orders));
+    const normal=reveal?originalRows.filter(row=>row.date>=reveal):originalRows;
+    const completed=normal.filter(row=>row.actual);
+    const minimum=Math.min(...(completed.length?completed:normal).map(row=>row.orders));
     if (!Number.isFinite(minimum) || minimum<0)
       return {error:'原小订窗口缺少可用日量，无法计算延期日量'};
     const rows=Array.from({length:days},(_,i)=>{
@@ -1483,6 +1518,7 @@
     fixedWeightEvidence,
     closeness,
     adaptSmallDailyOrders,
+    alignBlindDays,
     smallReferenceScore,
     smallScoreObservation,
     smallScoreWeights,

@@ -14,6 +14,25 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is required for forecast math numeric tests")
 class ForecastMathTests(unittest.TestCase):
+    def test_disclosure_anchors_both_small_order_phases_without_restarting_d1(self):
+        cases = self.run_node("""(() => {
+          const daily=[15,10,8,7,6,100,60,40,30,25,20,16,14,12];
+          const item={small_start_date:'2026-08-01',schedule:{blind_start:'2026-08-01',reveal:'2026-08-06'},
+            days:14,daily_orders:daily};
+          const target={smallStartDate:'2026-09-01',schedule:{blind_start:'2026-09-01',reveal:'2026-09-10'}};
+          const fit=m.adaptSmallDailyOrders(item,14,()=>1,target);
+          const extra=m.smallExtensionRows({start:'2026-09-01',originalEnd:'2026-09-04',end:'2026-09-05',
+            reveal:'2026-09-03',today:'2026-09-05',daily:[],originalRows:[1,2,100,40].map((orders,i)=>
+               ({orders,actual:true,date:'2026-09-0'+(i+1)}))});
+          return [fit,m.adaptSmallDailyOrders(item,14),extra.minimum];
+        })()""")
+        fit, base, minimum = cases
+        self.assertEqual(base.index(max(base)), 5)
+        self.assertEqual(fit.index(max(fit)), 9)
+        self.assertAlmostEqual(sum(fit[:9]),sum(base[:5]))
+        self.assertAlmostEqual(sum(fit[9:]),sum(base[5:]))
+        self.assertEqual(minimum,40)
+
     def test_extended_small_order_window_replaces_estimates_with_dated_observations(self):
         cases = self.run_node('''(() => {
           const base = {start:'2026-09-01',originalEnd:'2026-09-03',end:'2026-09-07',

@@ -1406,6 +1406,17 @@ def restrict_launch_reference(item, master, today):
             item[field] = None
 
 
+def campaign_dates(row):
+    if not row or "盲订开始日期" not in row:
+        return {}
+    fields = {"blind_start":"盲订开始日期", "reveal":"配置公开日期",
+              "small_delay":"小订延期至", "launch_delay":"首销延期至",
+              "original_small_start":"原定小订开始", "original_small_end":"原定小订结束",
+              "original_launch":"原定首销开始", "original_end":"原定首销结束"}
+    schedule = {key: calendar_day(row.get(field)) or "" for key,field in fields.items()}
+    return {"schedule":schedule, "blind_order":bool(schedule["blind_start"])}
+
+
 def read_public_forecast(book, history, today=None, *, replay=False):
     """Reconstruct raw candidates from public business cells; resolve stages later."""
     from core.model_identity import model_key
@@ -1501,7 +1512,7 @@ def read_public_forecast(book, history, today=None, *, replay=False):
         small_total = reported_small if applies and (row.get("小订参考总量有效", True) or reported_small == 0) else None
         if replay and not (calendar_day(row.get("小订结束")) and calendar_day(row.get("小订结束")) < cutoff):
             small_total = None
-        windows[model_key(model)] = {"generation": model, "history_model": row.get("历史传播名"),
+        windows[model_key(model)] = {**campaign_dates(row), "generation": model, "history_model": row.get("历史传播名"),
             "primary_generation": row.get("primary_generation") or model,
             "secondary_generation": row.get("secondary_generation") or "",
             "has_small": has_reservation(row),
@@ -1704,6 +1715,7 @@ def read_public_forecast(book, history, today=None, *, replay=False):
             "small_hourly_curve": [], "daily_actual": actual, "source_sheet": source_sheet,
             "source_model": row.get("原始名称"), "event_id": "|".join(("small", model_key(name),
                 model_key(generation or name), start or "no-date", str(source_sheet or "no-sheet")))}
+        item.update(campaign_dates(master))
         completed = max((current-date.fromisoformat(start)).days, 0) if start else 0
         item["cancel_progress"] = [small_cancel_curves.get(name, {}).get(f"D{i+1}")
                                    for i in range(min(int(item.get("days") or 0), completed))] if not replay or complete else []

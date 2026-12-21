@@ -174,9 +174,15 @@
       `<option value="${key}"${key===(value===true?'yes':value===false?'no':'')?' selected':''}>${label}</option>`).join('');
     const targetEvent=history.find(item=>item.model===data.target?.name&&item.small_start_date===data.target?.small_start_date);
     const selectedBlind=data.target?.blind_order??targetEvent?.blind_order;
-    const basis=`<section class="forecast-small-settings"><h5>小订窗口</h5><div class="forecast-window-fields">
+    const schedule=data.target?.schedule;
+    const editor='<button type="button" class="forecast-btn" data-campaign-dates="blind" hidden>盲订与延期</button>';
+    const basis=schedule?`<section class="forecast-small-settings"><div class="forecast-window-fields">
+      <h5>小订窗口</h5><span>${schedule.blind_start?'盲订 '+esc(schedule.blind_start)+' · 配置公开 '+esc(schedule.reveal||'待定'):'无盲订'}</span>
+      ${schedule.small_delay?'<span>小订延期至 '+esc(schedule.small_delay)+'</span>':''}
+      <input type="hidden" data-small-input="blind" data-published-timing value="${selectedBlind?'yes':'no'}" disabled>${editor}</div></section>`:
+      `<section class="forecast-small-settings"><h5>小订窗口</h5><div class="forecast-window-fields">
       <label>是否盲订<select data-small-input="blind">${blindOptions(selectedBlind)}</select></label>
-      <label>小订延期至<input type="date" data-small-input="extendedEnd"></label></div>
+      <label>小订延期至<input type="date" data-small-input="extendedEnd"></label>${editor}</div>
       <details class="forecast-parameter-details"><summary>到天参考车型盲订分类</summary><div class="forecast-bridge-fields">${history.map(item=>`<label>${esc(item.model)} · ${esc(item.small_start_date||'')}<select data-small-input="referenceBlind" data-small-event="${esc(item.event_id||item.model)}">${blindOptions(item.blind_order)}</select></label>`).join('')}</div></details></section>`;
     const daily=renderLifecycleReferenceCard('small','daily','小订到天基础曲线','分配未来逐日小订；历史日历影响先剔除，再应用目标日期系数',history,'data-small-daily-ref','data-small-daily-weight','data-small-daily-reference-chart');
     const slope=renderLifecycleReferenceCard('small','slope','每日斜率（仅展示）','剔除日历影响后的日量环比；独立主辅选择，不参与预测计算',history,'data-small-slope-ref','data-small-slope-weight','data-small-slope-reference-chart');
@@ -272,7 +278,7 @@
           <label>小订天数<input type="number" min="1" max="366" data-forecast-target="smallDays" value="${target.small_days||''}"${noSmall}><small>天</small></label>
           <label>首销开始<input type="date" data-forecast-target="launchDate" value="${esc(target.launch_date||'')}"></label>
           <label>首销发布时段<select data-forecast-target="period" title="表格时段优先；自动模式取首销D1首个正数大定小时，没有则不推断">${periodOptions(target.launch_period)}</select></label>
-          <label>首销天数<input type="number" min="1" max="90" data-forecast-target="days" value="${target.launch_days||''}"><small>天</small></label>
+          <label>首销天数<input type="number" min="1" max="366" data-forecast-target="days" value="${target.launch_days||''}"><small>天</small></label>
         </div></div>
         <span class="forecast-status confirmed" data-forecast-feedback role="status" aria-live="polite"><i></i><span>参数实时生效</span></span>
         <div class="forecast-target-meta"><div class="forecast-stage-switcher" role="group" aria-label="选择预测阶段">${forecastStages.map(stage=>`<button type="button" data-forecast-stage-switch="${stage.id}" aria-pressed="${activeForecastStage===stage.id}">${stage.label}</button>`).join("")}</div><div class="forecast-tabs forecast-target-tabs" role="tablist" aria-label="预测内容"><button id="forecast-tab-result" class="${activeForecastView==='result'?'active':''}" role="tab" aria-selected="${activeForecastView==='result'}" tabindex="${activeForecastView==='result'?0:-1}" data-forecast-tab="result">预测结论</button><button id="forecast-tab-evidence" class="${activeForecastView==='evidence'?'active':''}" role="tab" aria-selected="${activeForecastView==='evidence'}" tabindex="${activeForecastView==='evidence'?0:-1}" data-forecast-tab="evidence">预测依据</button><button id="forecast-tab-score" class="${activeForecastView==='score'?'active':''}" role="tab" aria-selected="${activeForecastView==='score'}" tabindex="${activeForecastView==='score'?0:-1}" data-forecast-tab="score">预测打分</button></div><div class="forecast-target-sources"><b class="forecast-stage-status" data-forecast-current-day aria-live="polite">${esc(forecastStages.find(item=>item.id===activeForecastStage)?.label||'销量预测')}状态判定中</b><span class="forecast-source-brief" data-forecast-source-brief></span><span class="forecast-time-brief" data-forecast-time-brief></span><details class="forecast-source-details"><summary>来源与时间详情</summary><div class="forecast-source-decision"><b>数据来源</b><span data-forecast-day-source>正在检查当前预测阶段的时间窗口与数据来源</span></div><div class="forecast-source-decision"><b>时间口径</b><span data-forecast-time-summary>正在核对当前时间与各阶段窗口</span></div><p>人工参数仅保存到当前浏览器；重新生成同路径页面后，人工修改项仍保留，真实值按最新数据读取。</p></details><button type="button" data-forecast-reset title="恢复当前车型三个阶段的参数、参考和权重；保留外部导入">恢复系统推荐</button></div></div>
@@ -312,7 +318,7 @@
             </div>
             <div class="forecast-suggestion" data-forecast-suggestion></div>
           </section>
-          <section class="forecast-common-controls forecast-result-section" data-forecast-region="common"><div class="forecast-block-head forecast-window-fields"><h4>公共参数</h4><label>首销延期至<input data-forecast-input="extensionEnd" type="date"></label></div><div class="forecast-common-grid">
+          <section class="forecast-common-controls forecast-result-section" data-forecast-region="common"><div class="forecast-block-head forecast-window-fields"><h4>公共参数</h4>${target.schedule?(target.schedule.launch_delay?'<span>首销延期至 '+esc(target.schedule.launch_delay)+'</span>':''):'<label>首销延期至<input data-forecast-input="extensionEnd" type="date"></label>'}<button type="button" class="forecast-btn" data-campaign-dates="launch" hidden>首销延期</button></div><div class="forecast-common-grid">
             <div class="forecast-d1-card" data-forecast-d1-card><div class="forecast-block-head"><div><small>首日锚点</small><h4 data-forecast-d1-title>D1大定</h4></div><span data-forecast-d1-stage>判定中</span></div><label data-forecast-d1-input-wrap>D1预测大定<input data-forecast-input="d1Gross" type="number" min="0" placeholder="系统自动"><small>单</small></label><div class="forecast-d1-value"><strong data-forecast-d1-value>—</strong><em>单</em><details class="forecast-d1-details"><summary>来源与状态</summary><small data-forecast-d1-note></small></details></div><div class="forecast-d1-components"><span>小转大 <b data-forecast-d1-small>—</b></span><span>直接大定 <b data-forecast-d1-direct>—</b></span></div></div>
             <label class="forecast-common-lock">大定到锁单率<span>首销期锁单 ÷ 总大定</span><span class="forecast-common-lock-input"><input data-forecast-input="lock" type="number" min="0" max="100" step="0.1" value="${(target.lock_rate*100).toFixed(1)}"><small>%</small></span><em>用于两种方法的首销期锁单测算</em></label>
           </div>${renderBridgeControls('launch')}</section>

@@ -1,3 +1,29 @@
+  function bindCampaignDates(root,target) {
+    if(!target || !window.parent || window.parent===window || !/^https?:$/.test(location.protocol))return;
+    let portal;
+    try {portal=window.parent.planHubFrameAccount;}catch{return;}
+    if(!portal || !location.pathname.includes('/forecast/') || DATA.config?.sandbox_replay)return;
+    const source=new URL('../vehicle-config/timing.js',new URL('.',location.href));
+    for(const button of root.querySelectorAll('[data-campaign-dates]')){
+      button.hidden=false;
+      button.onclick=async()=>{
+        button.disabled=true;
+        try {
+          if(!window.openCampaignTiming)await new Promise((resolve,reject)=>{
+            const script=document.createElement('script');
+            script.src=source.href;
+            script.onload=resolve;
+            script.onerror=()=>reject(Error('无法加载车型配置，请检查工作台权限或版本'));
+            document.head.append(script);
+          });
+          await window.openCampaignTiming({model:target.primary_generation||target.name,
+            secondary:target.secondary_generation||'',group:button.dataset.campaignDates,
+            afterPublish:()=>{button.textContent='已发布 · 待预测刷新';}});
+        }catch(error){button.textContent=error.message;}
+        finally{button.disabled=false;}
+      };
+    }
+  }
   let forecastRailObserver;
   function bindForecastWorkspaceV2(){
     forecastRailObserver?.disconnect();
@@ -13,6 +39,14 @@
     if(scroller)forecastRailObserver.observe(scroller);
     const data=JSON.parse(root.dataset.forecastConfig||'{}'),historyList=data.history||[],history=new Map(historyList.map(item=>[item.model,item])),targetList=[...data.targets||[],...data.steady_targets||[]],actualList=[...data.steady_actuals||[],...data.actuals||[]],modelAliases=data.model_aliases||{};
     bindVehiclePrices(root, data);
+    bindCampaignDates(root,data.target);
+    if(data.target?.schedule){
+      const settings=root._forecastNavSettings||root;
+      for(const control of settings.querySelectorAll('[data-forecast-target]')){
+        if(['smallStartDate','smallDays','launchDate','days'].includes(control.dataset.forecastTarget))
+          control.dataset.publishedTiming='true';
+      }
+    }
     root._forecastSubjectId=state.subject+(data.target?.secondary_generation?'|'+forecastModelKey(data.target.name):'');root._forecastTouched=new Set();
     const modelKey=value=>forecastModelKey(value,modelAliases),sameModel=(a,b)=>sameForecastModel(a,b,modelAliases),findTarget=name=>targetList.find(item=>sameModel(item.name,name)),findActual=name=>actualList.find(item=>sameModel(item.model,name));
     const findStageActual=(name,stage)=>{const base=findActual(name),variant=base?.stage_profiles?.[stage];return variant?{...base,...variant}:base};
@@ -42,7 +76,7 @@
     const windowInputErrors=()=>Object.fromEntries([['days','launch','首销天数'],['smallDays','small','小订天数']].flatMap(([key,stage,label])=>{const control=targetSettings.querySelector(`[data-forecast-target="${key}"]`);return control&&!control.disabled&&control.validity?.valid===false?[[stage,`${label}须为${control.min}～${control.max}的整数，请修正参数。`]]:[]}));
     const targetState=()=>{const name=data.target?.name||'',configured=findTarget(name),launchDate=targetSettings.querySelector('[data-forecast-target="launchDate"]')?.value||'',windowConfig={...data.target,...configured},windows=window.ForecastMath.forecastWindows(windowConfig,{launchDate,days:targetDayValue('days'),smallStartDate:targetSettings.querySelector('[data-forecast-target="smallStartDate"]')?.value,smallDays:targetDayValue('smallDays')}),launchDay=launchDate?new Date(`${launchDate}T00:00:00`):null,weekday=launchDay&&!Number.isNaN(launchDay.getTime())?['周日','周一','周二','周三','周四','周五','周六'][launchDay.getDay()]:(configured?.launch_weekday||data.target?.launch_weekday||'未维护');
       const small = scoringSmall(name, windowConfig, windows.smallEndDate);
-      return {name,primary_generation:windowConfig.primary_generation,price_yuan:windowConfig.price_yuan,
+      return {name,schedule:windowConfig.schedule,primary_generation:windowConfig.primary_generation,price_yuan:windowConfig.price_yuan,
         windowInputErrors:windowInputErrors(),releaseDefaults:windowConfig,hasSmall:windowConfig.has_small,tier:targetSettings.querySelector('[data-forecast-target="tier"]')?.value||'',energy:targetSettings.querySelector('[data-forecast-target="energy"]')?.value||'',node:targetSettings.querySelector('[data-forecast-target="node"]')?.value||'',weekday,smallPeriod:targetSettings.querySelector('[data-forecast-target="smallPeriod"]')?.value||'未维护',period:targetSettings.querySelector('[data-forecast-target="period"]')?.value||'未维护',launchDate,days:windows.days,small:small.value,smallEstimated:small.estimated,endDate:windows.endDate,configuredLaunchDate:configured?.launch_date||'',smallStartDate:windows.smallStartDate,smallEndDate:windows.smallEndDate,smallDays:windows.smallDays,steadyStartDate:windows.steadyStartDate,windowChanged:windows.launchChanged,smallDateSourceLabel:configured?.small_date_source_label||data.target?.small_date_source_label||'',steadyDateSourceLabel:configured?.steady_date_source_label||data.target?.steady_date_source_label||'',dateSourceLabel:configured?.date_source_label||'日期数据缺失',selectedSource:configured?.selected_source||'missing',selectedSourceLabel:configured?.selected_source_label||'数据缺失',fieldSources:configured?.field_sources||{},missingFields:configured?.missing_fields||[],validationIssues:configured?.validation_issues,hardErrors:configured?.hard_errors||[],dataError:!!configured?.data_error,dataMissing:!!configured?.data_missing,sourceLatestDate:configured?.source_latest_date||''}};
     const configuredAsOfDate=String(DATA.config?.forecast_as_of_date||'').trim(),todayIso=()=>/^\d{4}-\d{2}-\d{2}$/.test(configuredAsOfDate)?configuredAsOfDate:isoDate(new Date());
     const absoluteStage=target=>window.ForecastMath.launchStage(target,todayIso());
@@ -609,8 +643,12 @@
         });
         applySystemSuggestion();
       }
-      const get=id=>Number(root.querySelector(`[data-forecast-input="${id}"]`)?.value||0),rate=id=>window.ForecastMath.observedRate(window.ForecastMath.weightedObserved([{value:root.querySelector(`[data-forecast-input="${id}"]`)?.value,weight:1}])/100),target=targetState(),stageInfo=absoluteStage(target),smallCount=window.ForecastMath.launchSmallInput(smallInput?.value),small=smallCount.value,baseConversion=rate('conversion'),baseShare=rate('direct'),lockRate=rate('lock'),refs=chosen(),actual=actualForTarget(target),today=todayIso();
-      const extensionInput=root.querySelector('[data-forecast-input="extensionEnd"]'),extensionEnd=extensionInput?.value||'';
+      const get=id=>Number(root.querySelector(`[data-forecast-input="${id}"]`)?.value||0),rate=id=>window.ForecastMath.observedRate(window.ForecastMath.weightedObserved([{value:root.querySelector(`[data-forecast-input="${id}"]`)?.value,weight:1}])/100),publishedTarget=targetState(),schedule=publishedTarget.schedule;
+      const baseDays=schedule?.original_launch&&schedule.original_end?dayIndexForDate(schedule.original_launch,schedule.original_end)+1:0;
+      const hasDelay=baseDays>0&&schedule?.launch_delay===publishedTarget.endDate&&baseDays<publishedTarget.days;
+      const target=hasDelay?{...publishedTarget,days:baseDays,endDate:calendarType(publishedTarget.launchDate,baseDays-1).date}:publishedTarget;
+      const stageInfo=absoluteStage(target),smallCount=window.ForecastMath.launchSmallInput(smallInput?.value),small=smallCount.value,baseConversion=rate('conversion'),baseShare=rate('direct'),lockRate=rate('lock'),refs=chosen(),actual=actualForTarget(target),today=todayIso();
+      const extensionInput=root.querySelector('[data-forecast-input="extensionEnd"]'),extensionEnd=hasDelay?publishedTarget.endDate:extensionInput?.value||'';
       const extensionDays=extensionEnd&&stageInfo.end?dayIndexForDate(stageInfo.end,extensionEnd):0;
       const extensionInvalid=!!extensionEnd&&(!stageInfo.end||extensionDays<0||stageInfo.days+extensionDays>366);
       const extended=!!extensionEnd&&!extensionInvalid&&extensionDays>0;

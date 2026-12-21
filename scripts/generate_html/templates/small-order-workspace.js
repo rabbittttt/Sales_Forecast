@@ -8,7 +8,7 @@
     const minimumEvidence=3;
     const smallScoreRules=[
       {key:'d1',label:'D1 小订量',rule:'D1 当天对齐发布后已结束的小时，首日结束后比较双方 D1 全天小订量。',missing:'缺少对应时段的实绩时，此项不计分。'},
-      {key:'size',label:'同期累计小订量',rule:'按当前完整天数比较累计量。异长窗口保留历史 D1、D2 及末两天日占比，中段按目标天数伸缩。',missing:'未满两个完整日或缺少同期实绩时，此项不计分。'},
+      {key:'size',label:'同期累计小订量',rule:'按当前完整天数比较累计量。有盲订时按配置公开日分段对齐，其他车型按小订天数对齐。',missing:'未满两个完整日或缺少同期实绩时，此项不计分。'},
       {key:'slope',label:'全程小订日环比',rule:'各自剔除日历影响，从 D2/D1 起比较全部有效相邻日。最近三组权重加倍，末两天按距截止日对齐。',missing:'前日为零或缺失不计算，至少需要一组有效环比。'},
       ...window.ForecastMath.vehicleScoreRules.map(rule=>({...rule})),
       {key:'tier',label:'产品档位',rule:'完全一致100%；同为SUV、MPV或轿车85%；其他已维护档位45%。'},
@@ -114,13 +114,18 @@
     const classControls=[...workspace.querySelectorAll('[data-small-input="referenceBlind"]')];
     const referenceClasses=new Map(classControls.map(control=>[control.dataset.smallEvent,control]));
     const matchesBlind=item=>{
+      if(data.target?.schedule){
+        if(item.blind_order!==data.target.blind_order)return false;
+        if(data.target.schedule.reveal&&!item.schedule?.reveal)return false;
+        return true;
+      }
       if(!blindControl?.value)return true;
       return referenceClasses.get(item.event_id||item.model)?.value===blindControl.value;
     };
     const ranked=(task='progress')=>{
       const target=targetState(),hourly=task==='hourly';
       const current=hourly?hourlyContext():scoreObservation(target);
-      return history.filter(item=>!sameModel(item.generation||item.model,target.name)&&window.ForecastMath.smallReferenceAvailable(item,task)&&(task!=='daily'||matchesBlind(item)))
+      return history.filter(item=>!sameModel(item.generation||item.model,target.name)&&window.ForecastMath.smallReferenceAvailable(item,task)&&matchesBlind(item))
         .map(item=>({item,...(hourly?scoreHourly(item,current):scoreResult(item,target,current,task))}))
         .filter(row=>row.parts.length)
         .sort((a,b)=>(hourly
@@ -129,11 +134,20 @@
     };
     const selects=[...workspace.querySelectorAll('[data-small-ref]')],weights=[...workspace.querySelectorAll('[data-small-weight]')];
     const groups={progress:{selects,weights},daily:{selects:[...workspace.querySelectorAll('[data-small-daily-ref]')],weights:[...workspace.querySelectorAll('[data-small-daily-weight]')]},hourly:{selects:[...workspace.querySelectorAll('[data-small-hourly-ref]')],weights:[...workspace.querySelectorAll('[data-small-hourly-weight]')]}};
-    const referenceDailyShape=(item,index,days)=>{const factors=context.factors('small'),factor=i=>factors[context.calendarType(item.small_start_date||item.dates?.[0]||'',i).type]||1,orders=window.ForecastMath.adaptSmallDailyOrders(item,days,factor),first=orders[0];return first>0?orders[index]/first:NaN;};
+    const shapes=new Map();
+    const referenceDailyShape=(item,index,days)=>{
+      let result=shapes.get(item);
+      if(!result||result.days!==days){
+        const factors=context.factors('small'),factor=i=>factors[context.calendarType(item.small_start_date||item.dates?.[0]||'',i).type]||1;
+        result={days,orders:window.ForecastMath.adaptSmallDailyOrders(item,days,factor,targetState())};
+        shapes.set(item,result);
+      }
+      return result.orders[0]>0?result.orders[index]/result.orders[0]:NaN;
+    };
     groups.slope={selects:[...workspace.querySelectorAll('[data-small-slope-ref]')],weights:[...workspace.querySelectorAll('[data-small-slope-weight]')]};
     const itemKey=item=>item.event_id||item.model;
     const stageEligible=(item,stage)=>stage.key==='d1'?(Number(item.d1_share)>0&&(item.small_hourly_curve||[]).some(Number)):stage.key==='active'?(item.small_progress||[]).some(Number):true;
-    const initializeReferences=(onlyTask='')=>{const target=targetState();Object.entries(groups).forEach(([task,group])=>{if(onlyTask&&task!==onlyTask)return;const rows=ranked(task).filter(row=>row.eligible&&(task==='hourly'||task==='slope'||(task==='daily'?referenceDailyShape(row.item,0,target.smallDays)>0:(stageEligible(row.item,{key:'active'})&&rebasedForecastCompletionCurve(row.item,'small_progress',target.smallDays).some(Number.isFinite)))));group.selects.forEach((select,index)=>{[...select.options].forEach(option=>option.disabled=!!option.value&&(sameModel(option.dataset.model||option.textContent,target.name)||lifecycleUnavailable(task,history.find(item=>itemKey(item)===option.value)||{})||(task==='daily'&&!matchesBlind(history.find(item=>itemKey(item)===option.value)||{}))));if(select.selectedOptions?.[0]?.disabled)select.value='';
+    const initializeReferences=(onlyTask='')=>{const target=targetState();Object.entries(groups).forEach(([task,group])=>{if(onlyTask&&task!==onlyTask)return;const rows=ranked(task).filter(row=>row.eligible&&(task==='hourly'||task==='slope'||(task==='daily'?referenceDailyShape(row.item,0,target.smallDays)>0:(stageEligible(row.item,{key:'active'})&&completionCurve(row.item,target.smallDays).some(Number.isFinite)))));group.selects.forEach((select,index)=>{[...select.options].forEach(option=>option.disabled=!!option.value&&(sameModel(option.dataset.model||option.textContent,target.name)||lifecycleUnavailable(task,history.find(item=>itemKey(item)===option.value)||{})||!matchesBlind(history.find(item=>itemKey(item)===option.value)||{})));if(select.selectedOptions?.[0]?.disabled)select.value='';
         if(!select.value){
           const available=rows.filter(row=>!group.selects.some(other=>other!==select&&other.value===itemKey(row.item)));
           select.value=available.length?itemKey(available[0].item):'';
@@ -143,19 +157,27 @@
         }
       });
     };
-    const selectedRefs=(task='progress')=>{const group=groups[task]?.selects.length?groups[task]:groups.progress;return group.selects.map((select,index)=>({item:history.find(candidate=>itemKey(candidate)===select.value),weight:Math.max(Number(group.weights[index]?.value||0),0)})).filter(row=>row.item&&window.ForecastMath.smallReferenceAvailable(row.item,task)&&(task!=='daily'||matchesBlind(row.item))&&row.weight>0);};
+    const selectedRefs=(task='progress')=>{const group=groups[task]?.selects.length?groups[task]:groups.progress;return group.selects.map((select,index)=>({item:history.find(candidate=>itemKey(candidate)===select.value),weight:Math.max(Number(group.weights[index]?.value||0),0)})).filter(row=>row.item&&window.ForecastMath.smallReferenceAvailable(row.item,task)&&matchesBlind(row.item)&&row.weight>0);};
     const weightedValue=(getter,fallback=NaN,task='progress')=>window.ForecastMath.weightedObserved(selectedRefs(task).map(row=>({value:getter(row.item),weight:row.weight})),fallback);
     const stageFor=target=>window.ForecastMath.smallStage(target,today());
-    const referenceCompletion=(day,days)=>weightedValue(item=>rebasedForecastCompletion(item,'small_progress',day,days).value);
+    function completionCurve(item,days){
+      const target=targetState();
+      if(!target.schedule?.reveal)return rebasedForecastCompletionCurve(item,'small_progress',days);
+      const daily=window.ForecastMath.adaptSmallDailyOrders(item,days,()=>1,target);
+      const total=daily.reduce((sum,x)=>sum+x,0);
+      let amount=0;
+      return total>0?daily.map(x=>(amount+=x)/total):[];
+    }
+    const referenceCompletion=(day,days)=>weightedValue(item=>completionCurve(item,days)[day-1]);
     const referenceHourlyCompletion=hour=>weightedValue(item=>window.ForecastMath.smallHourlyCurve(item,hourlyContext().startHour)[hour],NaN,'hourly');
     const renderEvidence=(target,stage,forecast)=>{
       const refs=selectedRefs(),chartRefs=lifecycleChartReferences(workspace.querySelector('[data-lifecycle-reference="small-progress"]'),history,refs),body=refs.map(({item},index)=>`<div><b>${index?'辅助':'主参考'} · ${esc(item.model)}</b><span>最终小订 ${fmt(item.total)}单</span><span>周期 ${item.days||0}天</span><span>D1占比 ${Number.isFinite(item.d1_share)?(item.d1_share*100).toFixed(1)+'%':'—'}</span><span>D1分时 ${(item.small_hourly_curve||[]).some(Number)?'可用':'缺失'}</span></div>`).join('');
       const days=Math.max(Number(forecast?.targetDays||target.smallDays||1),1),labels=Array.from({length:forecast.displayDays||days},(_,index)=>`D${index+1}`),total=Number(forecast?.total||0),evidence=window.ForecastMath.smallDailyEvidence({rows:forecast.rows||[],startDate:target.smallStartDate,days:forecast.displayDays||days,total,factor:index=>context.factors('small')[context.calendarType(target.smallStartDate,index).type]||1}),actualValues=evidence.cumulative.map((value,index)=>evidence.rows[index]?.actual?Math.min(value,1):null),forecastValues=Array(days).fill(null);
       if(!forecast.error&&total>0){evidence.cumulative.forEach((value,index)=>{if(evidence.rows[index]?.actual===false)forecastValues[index]=value;});const anchor=evidence.anchorIndex;if(anchor>=0&&forecastValues.some(Number.isFinite))forecastValues[anchor]=actualValues[anchor];}
       const chartSeries=[];if(actualValues.some(Number.isFinite))chartSeries.push({label:`${target.name} · 真实累计`,values:actualValues,color:'#2859f5',role:'actual'});if(forecastValues.some(Number.isFinite))chartSeries.push({label:`${target.name} · 预测累计`,values:forecastValues,color:'#00A878',role:'forecast',dashed:true});
-      chartRefs.forEach(({item,label,color})=>chartSeries.push({label,values:rebasedForecastCompletionCurve(item,'small_progress',days),color,role:'reference'}));
+      chartRefs.forEach(({item,label,color})=>chartSeries.push({label,values:completionCurve(item,days),color,role:'reference'}));
       workspace.querySelector('[data-small-evidence]').innerHTML=`<div class="forecast-reference-facts">${body||'暂无有效参考车型'}</div><p>当前阶段：${esc(stage.label)}。自动推荐至少需${minimumEvidence}项有效证据；已有小订量时还需同期实绩可比。主辅权重不改变候选得分。</p>`;
-      workspace.querySelector('[data-small-reference-chart]').innerHTML=renderLifecycleLineChart({series:chartSeries,labels,unit:'percent',title:'当前真实进度与主辅参考累计完成度',note:'蓝色实线为已结束完整日真实累计÷本次预测终局；绿色虚线为本次预测的后续累计。橙/紫线为主辅参考按当前小订窗口重定基的完成度，与预测使用同一条参考曲线。周期对齐：D1、D2及最后两天的日占比保持不变，中间部分按剩余周期比例拉伸后重新累计；仅对齐参考曲线，不改写历史真实销量。同长度不拉伸；不同长度且任一周期不足5天时不自动推荐该完成度参考。',ariaLabel:`${target.name}当前真实累计小订完成度与主辅参考累计曲线对比`,empty:'当前与所选参考均没有可绘制的小订累计曲线'});
+      workspace.querySelector('[data-small-reference-chart]').innerHTML=renderLifecycleLineChart({series:chartSeries,labels,unit:'percent',title:'当前真实进度与主辅参考累计完成度',note:'蓝色实线为已结束完整日真实累计÷本次预测终局；绿色虚线为本次预测的后续累计。橙/紫线为主辅参考按当前小订窗口重定基的完成度，与预测使用同一条参考曲线。有盲订时按配置公开日分段对齐，其他车型保留 D1、D2 和最后两天的日占比，按天数调整中段。',ariaLabel:`${target.name}当前真实累计小订完成度与主辅参考累计曲线对比`,empty:'当前与所选参考均没有可绘制的小订累计曲线'});
       const dailyNode=workspace.querySelector('[data-small-daily-reference-chart]');
       if(dailyNode){
         const selected=selectedRefs('daily'),dailyRefs=lifecycleChartReferences(workspace.querySelector('[data-lifecycle-reference="small-daily"]'),history,selected),dailySeries=dailyRefs.map(({item,label,color})=>({label,values:Array.from({length:days},(_,index)=>referenceDailyShape(item,index,days)),color,role:'reference'}));
@@ -197,7 +219,7 @@
       const rankingRows=task=>ranked(task).map(row=>{
         if(!row.eligible)return row;
         const usable=task==='daily'?referenceDailyShape(row.item,0,target.smallDays)>0:
-          stageEligible(row.item,{key:'active'})&&rebasedForecastCompletionCurve(row.item,'small_progress',target.smallDays).some(Number.isFinite);
+          stageEligible(row.item,{key:'active'})&&completionCurve(row.item,target.smallDays).some(Number.isFinite);
         return usable?row:{...row,eligible:false,meta:'缺少可用曲线'};
       }).sort((a,b)=>Number(b.eligible)-Number(a.eligible)).slice(0,scoreCandidateLimit);
       const progressScore={
@@ -221,7 +243,7 @@
       const signature=JSON.stringify([blindControl?.value,...classControls.map(control=>control.value)]);
       if(signature===blindSignature)return;
       blindSignature=signature;
-      initializeReferences('daily');
+      initializeReferences();
       const chart=workspace.querySelector('[data-lifecycle-reference="small-daily"]');
       for(const input of chart?.querySelectorAll?.('[data-lifecycle-chart-ref]')||[]){
         const item=history.find(item=>itemKey(item)===input.value);
@@ -230,8 +252,14 @@
       }
       if(chart?.querySelectorAll)refreshLifecycleRecommendationCharts({querySelectorAll:()=>[chart]},root);
     };
-    const update=()=>{syncDailyClasses();enforceDistinctRefs();const target=targetState(),stage=stageFor(target),current=targetItem(),actual=findActual(target.name),targetDays=Math.max(stage.days||target.smallDays||current?.daily_orders?.length||1,1),refs=selectedRefs();
-      const extendedEnd=workspace.querySelector('[data-small-input="extendedEnd"]')?.value||'';
+    const update=()=>{shapes.clear();syncDailyClasses();enforceDistinctRefs();
+      const active=targetState(),datesConfig=active.schedule;
+      const original=datesConfig?.original_small_end;
+      const publishedDelay=datesConfig?.small_delay===active.smallEndDate&&original&&original>=active.smallStartDate&&
+        (!datesConfig.reveal||datesConfig.reveal<=original)&&original<active.smallEndDate;
+      const target=publishedDelay?{...active,smallEndDate:original,smallDays:Math.round((Date.parse(original)-Date.parse(active.smallStartDate))/86400000)+1}:active;
+      const stage=stageFor(target),current=targetItem(),actual=findActual(target.name),targetDays=Math.max(stage.days||target.smallDays||current?.daily_orders?.length||1,1),refs=selectedRefs();
+      const extendedEnd=publishedDelay?active.smallEndDate:workspace.querySelector('[data-small-input="extendedEnd"]')?.value||'';
       const extended=!!extendedEnd&&extendedEnd!==target.smallEndDate;
       const displayStage=extended?window.ForecastMath.smallStage({...target,smallEndDate:extendedEnd},today()):stage;
       const stageLabel=displayStage.key==='active'?`${displayStage.label} · D${displayStage.day}`:displayStage.label,error=root.querySelector('[data-small-error]');let message='',confidence='中置信度',d1=NaN,total=0,actualTotal=0,completion=NaN,intradayFloorInfo='',hourly=null;
@@ -256,7 +284,7 @@
         const latest=actualRows.at(-1)?.date||'',present=new Set([...(actual?.small_daily_days||[]),...fallback].map(row=>row.date)),unupdated=latest?checked.missingDates.filter(day=>day>latest&&!present.has(day)):[],gaps=checked.missingDates.filter(day=>!unupdated.includes(day));
         message=[gaps.length?`已结束日小订数量缺失或无效：${forecastDateRanges(gaps)}（共${gaps.length}天）`:'',unupdated.length?`小订尚未更新：${forecastDateRanges(unupdated)}（最新完整真实日${latest}）；未更新日期不补0`:'','仅需要过去完整日，不要求最终总小订'].filter(Boolean).join('；');
       }else if(!refs.length&&stage.key!=='ended'){message='没有达到要求的可比小订历史，无法形成预测。'}else if(stage.key==='before'){
-        const estimates=refs.map(({item,weight})=>{const value=Number(item.total||0);return {value,weight}}).filter(row=>row.value>0),weightTotal=estimates.reduce((sum,row)=>sum+row.weight,0);total=weightTotal?estimates.reduce((sum,row)=>sum+row.value*row.weight,0)/weightTotal:0;d1=total*weightedValue(item=>item.d1_share);confidence='低置信度 · 尚无本车型实绩';
+        const estimates=refs.map(({item,weight})=>{const value=Number(item.total||0);return {value,weight}}).filter(row=>row.value>0),weightTotal=estimates.reduce((sum,row)=>sum+row.weight,0);total=weightTotal?estimates.reduce((sum,row)=>sum+row.value*row.weight,0)/weightTotal:0;d1=total*(target.schedule?.reveal?referenceCompletion(1,targetDays):weightedValue(item=>item.d1_share));confidence='低置信度 · 尚无本车型实绩';
       }else if(stage.key==='d1'){
         const bucket=smallHourlyBucket(actual,target.smallStartDate);if(bucket?.hourly_valid===false){message=bucket.hourly_status||'小订D1分时数据异常，暂不参与拟合。';}else if(!bucket?.hours?.length){message='小订D1分时数据缺失，当前不使用完整日数据冒充分时快照。';}else{hourly=window.ForecastMath.smallHourlyForecast({hours:bucket.hours,references:selectedRefs('hourly'),startHour:hourlyContext().startHour});if(hourly.error)message=hourly.error;else{
           // A newer daily snapshot is a lower bound, not an hourly observation.
@@ -320,7 +348,7 @@
       }
       let extensionNote='';
       if(!message&&extended){
-        const extra=window.ForecastMath.smallExtensionRows({start:target.smallStartDate,originalEnd:target.smallEndDate,
+        const extra=window.ForecastMath.smallExtensionRows({start:target.smallStartDate,originalEnd:target.smallEndDate,reveal:target.schedule?.reveal,
           end:extendedEnd,today:today(),originalRows:rows,daily:actual?.small_daily_days||[],fallback,todayFloor:observedToday()});
         if(extra.error)message=extra.error;
         else{
@@ -331,7 +359,7 @@
           total+=extra.rows.reduce((sum,row)=>sum+row.orders,0);
           completion=total>0&&Number.isFinite(actualTotal)?actualTotal/total:NaN;
           confidence=displayStage.key==='ended'?'真实终值':'含小订延期预测';
-          extensionNote=`延期至${extendedEnd}，延长${extra.rows.length}天；未结束延长日按原窗口最低日量${fmt(extra.minimum)}单估算，已有实绩优先。`;
+          extensionNote=`延期至${extendedEnd}，延长${extra.rows.length}天；未结束延长日按${target.schedule?.reveal?'配置公开后':'原窗口'}最低日量${fmt(extra.minimum)}单估算，已有实绩优先。`;
         }
       }
       const finalSource='「小订当日数量」中已知日量的合计';

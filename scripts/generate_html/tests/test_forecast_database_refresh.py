@@ -16,6 +16,30 @@ from tests import test_forecast_source_backfill_e2e as fixtures
 from tools import refresh_sales_forecast_data as refresh
 
 
+class CampaignScheduleTests(TestCase):
+    def test_effective_and_original_windows_stay_with_the_selected_stage(self):
+        from core.forecast_summary import campaign_dates
+        book = Workbook()
+        sheet = book.active
+        sheet.title = '车型基本信息'
+        sheet.append(['代际名', '二级代际名', '小订开始', '小订结束', '首销开始', '首销结束'])
+        sheet.append(['车型甲', '阶段一', '2026-08-01', '2026-08-20', '2026-08-20', '2026-09-09'])
+        sheet.append(['车型甲', '阶段二', None, None, '2026-10-01', '2026-10-15'])
+        refresh.append_schedule_dates(book, {refresh.normalize('阶段一'): {
+            '代际名': '车型甲', '盲订开始日期': '2026-08-01', '配置公开日期': '2026-08-10',
+            '小订延期至': '2026-08-20', '首销延期至': '2026-09-09', '原定小订开始': '2026-08-10',
+            '原定小订结束': '2026-08-18', '原定首销开始': '2026-08-18', '原定首销结束': '2026-09-01'}})
+        headers, first, second = list(sheet.values)
+        a, b = [campaign_dates(dict(zip(headers, row))) for row in (first, second)]
+        self.assertTrue(a['blind_order'])
+        self.assertEqual(a['schedule']['reveal'], '2026-08-10')
+        self.assertEqual(a['schedule']['original_end'], '2026-09-01')
+        self.assertEqual(a['schedule']['launch_delay'], '2026-09-09')
+        self.assertFalse(b['blind_order'])
+        self.assertEqual(b['schedule']['small_delay'], '')
+        self.assertEqual(b['schedule']['original_launch'], '2026-10-01')
+
+
 class DatabaseRefreshTests(TestCase):
     def setUp(self):
         root = Path(self.enterContext(TemporaryDirectory())).resolve()

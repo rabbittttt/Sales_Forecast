@@ -1012,6 +1012,8 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
                               shared_day_cancels=shared_day_cancels)
         timings['合并计算与结果排版'] = perf_counter() - stage_started
     stage_started = perf_counter()
+    if database is not None or '车型基本信息' in workbook.sheetnames:
+        append_schedule_dates(workbook, mapping)
     reorder_summary_sheets(workbook)
     sheet_count = len(workbook.sheetnames)
     resources.enter_context(stage_excel(output, temporary, workbook))
@@ -1032,6 +1034,37 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
                 ' | '.join(f'{name} {seconds:.2f}s' for name, seconds in timings.items()),
                 perf_counter() - started)
     LOGGER.info("刷新完成：%s（%d个传播名、%d天、%d个Sheet）", output, len(models), day_count, sheet_count)
+
+
+def append_schedule_dates(book, mapping):
+    """Keep calendar inputs beside the effective dates in both public outputs."""
+    from copy import copy
+    from core.forecast_summary import MASTER_SHEET
+    sheet = book[MASTER_SHEET]
+    headers = [cell.value for cell in sheet[1]]
+    if "代际名" not in headers:
+        return
+    extra = ("盲订开始日期", "配置公开日期", "小订延期至", "首销延期至",
+             "原定小订开始", "原定小订结束", "原定首销开始", "原定首销结束")
+    columns = [k for k in extra if k not in headers]
+    for row in range(1, sheet.max_row + 1):
+        existing = dict(zip(headers, (cell.value for cell in sheet[row])))
+        name = existing.get("二级代际名") or existing.get("代际名")
+        record = mapping.get(normalize(name), {}) if name else {}
+        if (record.get("代际名") and record["代际名"] != existing.get("代际名")):
+            record = {}
+        for j, field in enumerate(columns, len(headers)+1):
+            raw = record.get(field)
+            if field.startswith("原定") and field not in record:
+                raw = existing.get(field[2:])
+            if field.startswith("原定") and not any(record.get(k) for k in extra[:4]):
+                raw = existing.get(field[2:])
+            cell = sheet.cell(row,j)
+            cell.value = field if row == 1 else _as_date(raw)
+            cell._style = copy(sheet.cell(row, headers.index("小订开始")+1)._style)
+            if row > 1:
+                cell.number_format = "yyyy-mm-dd"
+    fit_summary_columns(sheet)
 
 
 def replace_summary(temporary, output):
