@@ -1026,20 +1026,30 @@ body.forecast-app .forecast-workspace.forecast-studio .forecast-decision-grid[da
 .forecast-ranking-table .forecast-ranking-reference + :is(th,td) {
   padding-inline-start: 6px;
 }
-/* Small-order 3-column proportion override */
+/* Published schedules only need room for the status and editor. */
 @container (min-width: 900px) {
   .forecast-workspace.forecast-studio .forecast-stage-common .forecast-day-allocation[data-bridge-stage="small"] {
     grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.35fr) minmax(0, 0.8fr);
   }
+  .forecast-workspace.forecast-studio .forecast-stage-common [data-bridge-stage="small"]:has(.forecast-window-summary) {
+    grid-template-columns:fit-content(30%) minmax(0,3fr) minmax(0,2fr);
+  }
+  [data-bridge-stage="small"] .forecast-weight-group {--batch-top:0px}
 }
-/* Published timing summary & portal action button styling */
 .forecast-workspace.forecast-studio .forecast-stage-common .forecast-window-fields.forecast-window-summary {
-  display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px;
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 16px;
 }
-.forecast-window-chip {
-  display:inline-flex; align-items:center; min-height:32px; padding:4px 10px;
-  border:1px solid var(--line); border-radius:8px; background:var(--surface-muted);
-  color:var(--ink-2); font-size:13px; line-height:1.35;
+.forecast-window-status {
+  display:grid; gap:2px; color:var(--ink); font-size:var(--type-body); line-height:1.5;
+}
+[data-bridge-stage="small"] .forecast-weight-group {
+  position:relative; container:small-weights / inline-size;
+}
+@container small-weights (min-width: 250px) {
+  .forecast-workspace.forecast-studio .forecast-weight-batch:not([open]) {margin:0}
+  .forecast-workspace.forecast-studio .forecast-weight-batch > summary {
+    position:absolute; inset:var(--batch-top,12px) 0 auto auto; padding:0;
+  }
 }
 .forecast-btn {
   display:inline-flex; align-items:center; justify-content:center; min-height:32px; padding:4px 10px;

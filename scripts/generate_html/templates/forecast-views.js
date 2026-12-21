@@ -190,8 +190,10 @@
     const schedule=data.target?.schedule;
     const editor='<button type="button" class="forecast-btn" data-campaign-dates="blind" hidden>盲订与延期</button>';
     const basis=schedule?`<section class="forecast-small-settings"><h5>小订窗口</h5><div class="forecast-window-fields forecast-window-summary">
-      <span class="forecast-window-chip">${schedule.blind_start?'盲订 '+esc(schedule.blind_start)+' · 配置公开 '+esc(schedule.reveal||'待定'):'无盲订'}</span>
-      ${schedule.small_delay?'<span class="forecast-window-chip">小订延期至 '+esc(schedule.small_delay)+'</span>':''}
+      <div class="forecast-window-status">
+        ${schedule.blind_start?'<span>盲订 '+esc(schedule.blind_start)+'</span><span>配置公开 '+esc(schedule.reveal||'待定')+'</span>':'无盲订'}
+        ${schedule.small_delay?'<span>小订延期至 '+esc(schedule.small_delay)+'</span>':''}
+      </div>
       ${editor}</div><input type="hidden" data-small-input="blind" data-published-timing value="${selectedBlind?'yes':'no'}" disabled></section>`:
       `<section class="forecast-small-settings"><h5>小订窗口</h5><div class="forecast-window-fields">
       <label>是否盲订<select data-small-input="blind">${blindOptions(selectedBlind)}</select></label>
