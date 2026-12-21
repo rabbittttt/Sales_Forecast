@@ -89,7 +89,7 @@
     }
     const status = latestStatus;
     const short = id => id ? String(id).slice(0, 12) : "—";
-    const states = {starting:"启动中", ready:"已就绪", building:"生成中", stabilizing:"等待文件稳定", awaiting_publication:"等待小订与首销首次发布", waiting:"等待文件稳定", error:"失败，等待重试"};
+    const states = {starting:"启动中", ready:"已就绪", building:"生成中", stabilizing:"等待文件稳定", awaiting_publication:"等待小订与首销首次发布", waiting:"按最新输入重算", error:"失败，等待重试"};
     const diagnostic = [
       "后台状态　" + (states[status.state] || status.state || "—"),
       "刷新原因　" + (status.refresh_reason || "—"),
@@ -115,9 +115,9 @@
     observer.observe(frame);
   }
 
-  let checking = false;
+  let checking = false, reloading = false, lastImportCheck = 0, importRevision;
   async function checkForUpdate() {
-    if (checking || document.hidden || !frameInView || document.body?.classList?.contains('forecast-study-open')) return;
+    if (checking || reloading || document.hidden || !frameInView || document.body?.classList?.contains('forecast-study-open')) return;
     if (frame && (frame.getClientRects().length === 0 || frame.checkVisibility?.({visibilityProperty:true}) === false)) return;
     checking = true;
     try {
@@ -129,13 +129,19 @@
       const settings=document.querySelector('meta[name="forecast-weights"]');
       const weightsChanged=settings && (JSON.parse(settings.content).revision!==status.weight_revision ||
         (settings.dataset.admin==='1')!==status.weight_admin);
-      if(document.querySelector('dialog[data-official-weights][open]'))return;
+      if(document.querySelector('dialog[open], [data-forecast-import][aria-busy="true"]'))return;
       if (weightsChanged || (status.revision && status.revision !== revision)) {
         // The dashboard saves the current model and manual inputs on pagehide.
+        reloading = true;
         location.reload();
       } else {
         updateRefreshNotice(status.previous_result, status.state);
-        document.querySelector(".forecast-workspace")?._syncSharedImports?.();
+        // The comparison overlay is independent of the generated forecast.
+        if (status.import_revision !== importRevision || Date.now() - lastImportCheck >= 15000) {
+          importRevision = status.import_revision;
+          lastImportCheck = Date.now();
+          document.querySelector(".forecast-workspace")?._syncSharedImports?.();
+        }
       }
     } catch {
       // Keep the current report when the local service is temporarily unavailable.
@@ -143,7 +149,7 @@
       checking = false;
     }
   }
-  setInterval(checkForUpdate, 15000);
+  setInterval(checkForUpdate, 1000);
   document.addEventListener("visibilitychange", checkForUpdate);
   checkForUpdate();
 })();

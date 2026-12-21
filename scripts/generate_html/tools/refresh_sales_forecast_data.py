@@ -45,7 +45,8 @@ from core.forecast_summary import CANCEL_RATE, CANCEL_TOTAL, SUMMARY_NAME, INDEX
 from core.forecast_summary import GROSS_DAILY_SHEET, GROSS_PROGRESS_SHEET, LAUNCH_CANCEL_SHEET, LAUNCH_CANCEL_DAILY_SHEET, SMALL_CANCEL_SHEET, SMALL_CANCEL_DAILY_SHEET
 from core.forecast_summary import PUBLIC_SHEET_ORDER, SMALL_HOURLY_SHEET, LAUNCH_HOURLY_SHEET, calendar_day
 from core.excel import WorkbookItem, _source_date_range, grain_from_sheet, load_data_workbook, compact_diagnostic_ranges, reset_conflict_diagnostics
-from core.campaign_source import campaign_sheet_names, campaign_batch, edition_signature, is_edition, open_source, published_path
+from core.campaign_source import (campaign_sheet_names, campaign_batch, check_current_edition,
+                                  edition_signature, is_edition, open_source, published_path)
 from core.summary_temp import cleanup_stale_refreshes, publication_lock, stage_excel
 from core.discovery import subjects_from_sources
 from core.forecast_summary import visible_target_names
@@ -1026,6 +1027,7 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
         with publication_lock(output):
             if signature != forecast_database_signature(source, mapping_path, orders_dir, as_of_date):
                 raise ValueError("生成期间订单输入已变化，请重新刷新")
+            check_current_edition(source)
             publish_summary_pair(temporary, output, staged_db, database, resources)
     else:
         replace_summary(temporary, output)
@@ -2312,6 +2314,7 @@ def reuse_summary(args):
             metadata = forecast_page_metadata(book, args.orders, {})
             if forecast_database_signature(args.source, args.mapping, args.orders, args.as_of_date) != signature:
                 raise ValueError("建立数据库期间订单输入已变化，请重新刷新")
+            check_current_edition(args.source)
             publish_workbook(database, book, source_path=args.output, signature=signature, metadata=metadata)
             LOGGER.info("已根据当前销量汇总更新数据库：%s", database)
         return True

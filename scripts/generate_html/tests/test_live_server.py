@@ -1,4 +1,4 @@
-"""Fast checks for stable-input publication and the local forecast HTTP service."""
+"""Fast checks for immediate publication and the local forecast HTTP service."""
 from __future__ import annotations
 
 import dataclasses
@@ -24,7 +24,9 @@ from urllib.error import URLError
 from core import live_server
 from core.campaign_source import CampaignNotPublished
 from core.data_paths import FORECAST_SUMMARY_NAME
+from core.live_inputs import InputProbe, check_workbooks
 from core.live_server import ForecastServer, InputSnapshot, LiveMonitor, scan_inputs
+from core.score_weights import weights_path
 from core.renderer import FORECAST_PAGE_NAME
 
 
@@ -73,6 +75,91 @@ class InputSnapshotTests(TestCase):
 
     def scan(self, input_dir=None):
         return scan_inputs(input_dir or self.orders, project_root=self.project)
+
+    def live(self):
+        self.enterContext(patch.dict(os.environ, {
+            "ORDER_SOURCE_MODE":"excel", "SALES_FORECAST_DATA_DIR":str(self.root / "data"),
+            "VEHICLE_CONFIG_CAMPAIGN_DB":""}))
+        clock = FakeClock()
+        build = Mock(return_value=b"first")
+        watch = InputProbe(self.orders, (), self.project)
+        monitor = LiveMonitor(self.scan, build, clock=clock, probe=watch,
+                              validate=check_workbooks, scan_interval=60)
+        monitor.tick()
+        self.assertEqual(monitor.status()["state"], "ready")
+        return monitor, build
+
+    def test_wal_publication_and_official_weights_wake_monitor_without_clock_advance(self):
+        monitor, build = self.live()
+        with closing(sqlite3.connect(self.database)) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("UPDATE draft SET data='draft only'")
+            db.commit()
+            monitor.tick()
+            build.assert_called_once()
+            db.execute("INSERT INTO publications SELECT 2,data FROM publications WHERE revision=1")
+            db.execute("UPDATE draft SET published_revision=2")
+            monitor.tick()
+            build.assert_called_once()
+            db.commit()
+            monitor.tick()
+            self.assertEqual(build.call_count, 2)
+        weight_file = weights_path(self.project)
+        weight_file.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(weight_file)) as db, db:
+            db.execute("CREATE TABLE weights (revision INTEGER PRIMARY KEY, settings TEXT)")
+            db.execute("INSERT INTO weights VALUES (1, ?)", (json.dumps({"steady":{"price":1}}),))
+        monitor.tick()
+        self.assertEqual(build.call_count, 3)
+        self.config.write_text('{"forecast_as_of_date":"2025-12-01"}', encoding="utf-8")
+        monitor.tick()
+        self.assertEqual(build.call_count, 4)
+        monitor.tick()
+        self.assertEqual(build.call_count, 4)
+
+    def test_incomplete_excel_keeps_previous_result_and_completed_file_wakes_immediately(self):
+        from openpyxl import Workbook
+        monitor, build = self.live()
+        source = self.orders / "订单.xlsx"
+        source.write_bytes(b"PK")
+        with self.assertLogs(live_server.LOGGER, level="ERROR"):
+            monitor.tick()
+        self.assertEqual(monitor.page()[0], b"first")
+        self.assertTrue(monitor.status()["previous_result"])
+        build.assert_called_once()
+        Workbook().save(source)
+        build.return_value = b"new orders"
+        monitor.tick()
+        self.assertEqual(monitor.page()[0], b"new orders")
+        self.assertEqual(build.call_count, 2)
+        (self.orders / "~$订单.xlsx").touch()
+        (self.references / FORECAST_SUMMARY_NAME).touch()
+        (self.references / "小订及首销数据整理.xlsx").touch()
+        monitor.tick()
+        self.assertEqual(build.call_count, 2)
+        source.replace(self.models / "车型基本信息.xlsx")
+        monitor.tick()
+        self.assertEqual(build.call_count, 3)
+        (self.models / "车型基本信息.xlsx").unlink()
+        monitor.tick()
+        self.assertEqual(build.call_count, 4)
+
+    def test_same_length_and_timestamp_replacement_still_wakes_forecast(self):
+        from zipfile import ZipFile, ZIP_STORED
+        first = self.orders / "订单.xlsx"
+        second = self.orders / ".upload.xlsx"
+        for target, marker in ((first, b"1"), (second, b"2")):
+            with ZipFile(target, "w", compression=ZIP_STORED) as book:
+                book.writestr("xl/workbook.xml", b"<workbook>" + marker + b"</workbook>")
+        info = first.stat()
+        os.utime(second, ns=(info.st_atime_ns, info.st_mtime_ns))
+        monitor, build = self.live()
+        second.replace(first)
+        self.assertEqual(first.stat().st_mtime_ns, info.st_mtime_ns)
+        self.assertEqual(first.stat().st_size, info.st_size)
+        monitor.tick()
+        self.assertEqual(build.call_count, 2)
+        self.assertIn("输入工作簿变化", monitor.status()["refresh_reason"])
 
     def test_snapshot_is_frozen_and_covers_orders_references_models_and_config(self):
         for folder, name in ((self.orders, "订单.xlsx"),
@@ -155,7 +242,7 @@ class InputSnapshotTests(TestCase):
         clock = FakeClock()
         builder = Mock(return_value=b"published")
         output = self.root / "external-runtime" / FORECAST_PAGE_NAME
-        first = LiveMonitor(self.scan, builder, clock=clock, output_file=output, stable_seconds=0)
+        first = LiveMonitor(self.scan, builder, clock=clock, output_file=output)
         first.tick()
         first.tick()
         self.assertEqual(first.status()["state"], "ready")
@@ -263,7 +350,7 @@ class LiveMonitorTests(TestCase):
         self.scan = Mock(side_effect=lambda: self.current)
         self.build = Mock(return_value=b"<html>fresh</html>")
         self.monitor = LiveMonitor(self.scan, self.build, clock=self.clock,
-                                   scan_interval=300, stable_seconds=60)
+                                   scan_interval=300)
 
     def tick_after(self, seconds):
         self.clock.advance(seconds)
@@ -271,16 +358,11 @@ class LiveMonitorTests(TestCase):
 
     def publish_initial(self):
         self.monitor.tick()
-        self.tick_after(60)
         self.assertEqual(self.build.call_count, 1)
         return self.monitor.page()
 
-    def test_initial_build_also_waits_for_sixty_seconds_of_stability(self):
+    def test_initial_build_starts_on_first_scan(self):
         self.monitor.tick()
-        self.assertIsNone(self.monitor.page()[0])
-        self.tick_after(59.9)
-        self.build.assert_not_called()
-        self.tick_after(.1)
         self.assertEqual(self.build.call_count, 1)
         body, revision = self.monitor.page()
         self.assertEqual(body, b"<html>fresh</html>")
@@ -303,33 +385,22 @@ class LiveMonitorTests(TestCase):
             self.build.assert_not_called()
 
             self.current = snapshot(day="2026-11-12")
-            self.tick_after(59)
+            self.tick_after(0.5)
             self.assertEqual(self.monitor.status()["state"], "ready")
-            self.tick_after(1)
-            self.assertEqual(self.monitor.status()["state"], "waiting")
-            self.tick_after(59)
-            self.build.assert_not_called()
-            self.assertEqual(output.read_bytes(), rendered)
-            self.tick_after(1)
             self.build.assert_called_once_with()
             self.assertEqual(output.read_bytes(), self.build.return_value)
             reuse.assert_called_once_with()
 
-    def test_unusable_startup_summary_falls_back_to_waiting_before_rebuild(self):
+    def test_unusable_startup_summary_immediately_rebuilds(self):
         reuse = Mock(return_value=None)
         self.monitor = LiveMonitor(self.scan, self.build, clock=self.clock, build_from_current_summary=reuse)
-
         self.monitor.tick()
-        self.assertEqual(self.monitor.status()["state"], "waiting")
-        self.assertIsNone(self.monitor.page()[0])
-        self.tick_after(59)
-        self.build.assert_not_called()
-        self.tick_after(1)
+        self.assertEqual(self.monitor.status()["state"], "ready")
         self.assertEqual(self.monitor.page()[0], self.build.return_value)
         self.build.assert_called_once_with()
         reuse.assert_called_once_with()
 
-    def test_input_changes_during_startup_render_discard_the_page_and_start_a_fresh_wait(self):
+    def test_input_changes_during_startup_render_discard_the_page_and_restart_immediately(self):
         def reuse_summary():
             self.clock.advance(20)
             self.current = snapshot(files=(("orders.xlsx", 200, 11),))
@@ -345,22 +416,28 @@ class LiveMonitorTests(TestCase):
             self.assertEqual(self.monitor.status()["state"], "waiting")
             self.assertIsNone(self.monitor.page()[0])
             self.assertFalse(output.exists())
-            self.tick_after(59)
-            self.build.assert_not_called()
-            self.tick_after(1)
+            self.monitor.tick()
             self.assertEqual(output.read_bytes(), self.build.return_value)
             self.build.assert_called_once_with()
             reuse.assert_called_once_with()
 
-    def test_change_during_stability_window_restarts_the_full_wait(self):
-        self.monitor.tick()
-        self.tick_after(55)
+    def test_probe_bypasses_deep_scan_timer_and_coalesces_changes(self):
+        signal = [1]
+        self.monitor = LiveMonitor(self.scan, self.build, clock=self.clock, scan_interval=60,
+                                   probe=lambda:signal[0])
+        self.publish_initial()
+        scans = self.scan.call_count
+        self.tick_after(0.5)
+        self.assertEqual(self.scan.call_count, scans)
+        signal[0] += 1
+        self.tick_after(0.5)
+        self.build.assert_called_once()
         self.current = snapshot(files=(("orders.xlsx", 200, 12),))
-        self.monitor.tick()
-        self.tick_after(59)
-        self.build.assert_not_called()
-        self.tick_after(1)
-        self.assertEqual(self.build.call_count, 1)
+        signal[0] += 2
+        self.tick_after(0.5)
+        self.assertEqual(self.build.call_count, 2)
+        self.tick_after(60)
+        self.assertEqual(self.build.call_count, 2)
 
     def test_idle_ticks_do_not_scan_or_rebuild_until_the_poll_interval(self):
         published = self.publish_initial()
@@ -374,7 +451,7 @@ class LiveMonitorTests(TestCase):
         self.assertEqual(self.build.call_count, 1)
         self.assertEqual(self.monitor.page(), published)
 
-    def test_file_addition_deletion_and_modification_each_require_stability(self):
+    def test_file_addition_deletion_and_modification_rebuild_on_detection(self):
         variants = [snapshot(files=()),
                     snapshot(files=(("orders.xlsx", 101, 10),)),
                     snapshot(files=(("orders.xlsx", 100, 10), ("new.xlsx", 200, 4)))]
@@ -385,24 +462,16 @@ class LiveMonitorTests(TestCase):
                 self.current = changed
                 self.build.return_value = b"<html>changed</html>"
                 self.tick_after(300)
-                self.assertEqual(self.monitor.page(), original)
-                self.tick_after(59)
-                self.assertEqual(self.build.call_count, 1)
-                self.tick_after(1)
                 self.assertEqual(self.build.call_count, 2)
                 body, revision = self.monitor.page()
                 self.assertEqual(body, b"<html>changed</html>")
                 self.assertNotEqual(revision, original[1])
 
-    def test_calculation_update_alone_waits_for_stability(self):
-        page = self.publish_initial()
+    def test_calculation_update_alone_refreshes_immediately(self):
+        self.publish_initial()
         self.current = dataclasses.replace(self.current, calculation="new-rule")
         self.tick_after(300)
         self.assertIn("后台计算代码变化", self.monitor.status()["refresh_reason"])
-        self.tick_after(59)
-        self.assertEqual(self.monitor.page(), page)
-        self.assertEqual(self.build.call_count, 1)
-        self.tick_after(1)
         self.assertEqual(self.build.call_count, 2)
         self.tick_after(300)
         self.assertEqual(self.build.call_count, 2)
@@ -412,30 +481,28 @@ class LiveMonitorTests(TestCase):
         self.current = snapshot(day="2026-11-12")
         self.build.return_value = b"<html>next day</html>"
         self.tick_after(300)
-        self.assertEqual(self.monitor.page(), old)
-        self.tick_after(60)
+        self.assertNotEqual(self.monitor.page(), old)
         self.assertEqual(self.build.call_count, 2)
         self.assertEqual(self.monitor.page()[0], b"<html>next day</html>")
 
-    def test_seed_is_available_while_initial_inputs_are_stabilizing(self):
-        self.monitor.seed(b"<html>last good</html>")
-        old = self.monitor.page()
-        self.assertEqual(old[0], b"<html>last good</html>")
-        self.monitor.tick()
-        self.tick_after(59)
-        self.build.assert_not_called()
-        self.assertEqual(self.monitor.page(), old)
-        self.tick_after(1)
-        self.assertEqual(self.build.call_count, 1)
-        self.assertNotEqual(self.monitor.page()[1], old[1])
+    def test_new_input_interrupts_failure_backoff(self):
+        self.monitor = LiveMonitor(self.scan, self.build, clock=self.clock, scan_interval=60,
+                                   probe=lambda:self.current)
+        self.build.side_effect = [RuntimeError("incomplete"), b"new"]
+        with self.assertLogs(live_server.LOGGER, level="ERROR"):
+            self.monitor.tick()
+        self.tick_after(0.5)
+        self.build.assert_called_once()
+        self.current = snapshot(day="2026-12-01")
+        self.tick_after(0.5)
+        self.assertEqual(self.monitor.page()[0], b"new")
 
     def test_build_failure_keeps_the_old_page_and_retries_after_scan_interval(self):
         self.monitor.seed(b"<html>last good</html>")
         old = self.monitor.page()
         self.build.side_effect = [RuntimeError("test build failed"), b"<html>recovered</html>"]
-        self.monitor.tick()
         with self.assertLogs(live_server.LOGGER, level="ERROR"):
-            self.tick_after(60)
+            self.monitor.tick()
         self.assertEqual(self.monitor.page(), old)
         self.assertIn("test build failed", self.monitor.status()["error"])
         self.tick_after(299)
@@ -461,8 +528,6 @@ class LiveMonitorTests(TestCase):
         self.assertEqual(self.scan.call_count, scans)
         self.scan.side_effect = lambda: self.current
         self.tick_after(1)
-        self.build.assert_not_called()
-        self.tick_after(60)
         self.assertEqual(self.build.call_count, 1)
         self.assertEqual(self.monitor.page()[0], b"<html>fresh</html>")
         self.assertFalse(self.monitor.status()["error"])
@@ -472,11 +537,9 @@ class LiveMonitorTests(TestCase):
             output = Path(directory) / FORECAST_PAGE_NAME
             output.write_bytes(b"<html>last good</html>")
             monitor = LiveMonitor(self.scan, self.build, clock=self.clock,
-                                  scan_interval=300, stable_seconds=60, output_file=output)
+                                  scan_interval=300, output_file=output)
             monitor.seed(output.read_bytes())
             old = monitor.page()
-            monitor.tick()
-            self.clock.advance(60)
             with patch.object(live_server, "_write_text_atomic", side_effect=OSError("replace denied")), \
                  self.assertLogs(live_server.LOGGER, level="ERROR"):
                 monitor.tick()
@@ -501,14 +564,11 @@ class LiveMonitorTests(TestCase):
 
         self.build.side_effect = build
         self.monitor.tick()
-        self.tick_after(60)
         self.assertEqual(self.monitor.page(), old)
         self.assertEqual(self.build.call_count, 1)
         self.build.side_effect = None
         self.build.return_value = b"<html>stable inputs</html>"
-        self.tick_after(59)
-        self.assertEqual(self.build.call_count, 1)
-        self.tick_after(1)
+        self.monitor.tick()
         self.assertEqual(self.build.call_count, 2)
         self.assertEqual(self.monitor.page()[0], b"<html>stable inputs</html>")
 
@@ -517,7 +577,7 @@ class LiveMonitorTests(TestCase):
         self.current = snapshot("2026-11-12", (("/private/内部车型-大定选配比例.xlsx", 95, 20),))
         self.tick_after(300)
         status = self.monitor.status()
-        self.assertTrue(status["previous_result"])
+        self.assertFalse(status["previous_result"])
         self.assertIn("业务日期", status["refresh_reason"])
         self.assertIn("2 份输入工作簿", status["refresh_reason"])
         self.assertIn("大定选配比例", status["refresh_reason"])
@@ -527,17 +587,14 @@ class LiveMonitorTests(TestCase):
         self.assertTrue(self.monitor.status()["last_success_at"])
         self.assertFalse(self.monitor.status()["previous_result"])
 
-    def test_visual_config_update_reuses_current_summary_after_stability_wait(self):
+    def test_visual_config_update_reuses_current_summary_immediately(self):
         self.current = snapshot(files=(("config.json", 1, 1),))
         reuse = Mock(return_value=b"first")
         monitor = LiveMonitor(self.scan, self.build, clock=self.clock, build_from_current_summary=reuse)
         monitor.tick()
         self.current = snapshot(files=(("config.json", 1, 2),))
         self.clock.advance(300)
-        monitor.tick()
-        self.assertEqual(monitor.status()["state"], "waiting")
         self.assertEqual(reuse.call_count, 1)
-        self.clock.advance(60)
         reuse.return_value = b"second"
         monitor.tick()
         self.assertEqual(monitor.page()[0], b"second")
@@ -561,8 +618,6 @@ class LiveMonitorTests(TestCase):
             read_finished.set()
 
         self.build.side_effect = build
-        self.monitor.tick()
-        self.clock.advance(60)
         worker = threading.Thread(target=self.monitor.tick)
         reader = threading.Thread(target=read)
         worker.start()
@@ -585,7 +640,7 @@ class ForecastHTTPTests(TestCase):
         self.clock = FakeClock()
         self.build = Mock(return_value=b"<html>fresh page</html>")
         self.monitor = LiveMonitor(lambda: snapshot(), self.build, clock=self.clock,
-                                   scan_interval=300, stable_seconds=60)
+                                   scan_interval=300)
         self.server = ForecastServer(("127.0.0.1", 0), self.monitor)
         self.worker = threading.Thread(target=self.server.serve_forever,
                                        kwargs={"poll_interval": .01}, daemon=True)
@@ -666,7 +721,7 @@ class ForecastHTTPTests(TestCase):
         status, _, waiting = self.get("/")
         self.assertEqual(status, 200)
         self.assertIn("正在生成销量预测", waiting.decode("utf-8"))
-        self.assertIn(b"setTimeout(()=>location.reload(),5000)", waiting)
+        self.assertIn(b"setTimeout(()=>location.reload(),1000)", waiting)
         self.assertEqual(self.get("/healthz")[0], 200)
         self.assertFalse(json.loads(self.get("/healthz")[2])["ready"])
         self.assertEqual(self.get("/readyz")[0], 503)
@@ -687,7 +742,7 @@ class ForecastHTTPTests(TestCase):
 
         self.assertEqual(status, 200)
         self.assertIn("销量预测生成失败", body.decode("utf-8"))
-        self.assertIn(b"setTimeout(()=>location.reload(),5000)", body)
+        self.assertIn(b"setTimeout(()=>location.reload(),1000)", body)
         self.assertNotIn(b"fixture backend path", body)
 
     def test_previous_page_remains_available_until_the_new_version_publishes(self):
@@ -700,10 +755,8 @@ class ForecastHTTPTests(TestCase):
         self.assertIn(b'data-previous-result="true"', body)
         self.assertIn(b'src="__forecast_live.js"', body)
 
-        self.monitor.tick()
         self.build.assert_not_called()
         self.assertTrue(json.loads(self.get("/forecast/api/status")[2])["previous_result"])
-        self.clock.advance(60)
         self.monitor.tick()
         self.build.assert_called_once_with()
         current = json.loads(self.get("/forecast/api/status")[2])
@@ -717,8 +770,6 @@ class ForecastHTTPTests(TestCase):
         self.monitor.seed(b"<html>last good</html>")
         old = json.loads(self.get("/api/status")[2])["revision"]
         self.build.side_effect = RuntimeError("fixture failure")
-        self.monitor.tick()
-        self.clock.advance(60)
         with self.assertLogs(live_server.LOGGER, level="ERROR"):
             self.monitor.tick()
         failed = json.loads(self.get("/api/status")[2])
@@ -906,11 +957,25 @@ assert.equal(current.requests.length,2);
 current.verifyRequests();
 """)
 
+    def test_open_dialog_defers_reload_until_edit_is_complete(self):
+        self.run_client("""
+const current = client(reply('published'));
+await flush();
+current.document.querySelector = selector => selector.includes('dialog[open]') ? {} : null;
+current.queue.push(reply('new-page'));
+await current.poll();
+assert.equal(current.reloads,0);
+current.document.querySelector = () => null;
+current.queue.push(reply('new-page'));
+await current.poll();
+assert.equal(current.reloads,1);
+""")
+
     def test_same_or_empty_revision_keeps_the_current_page(self):
         self.run_client("""
 const current = client(reply('published'));
 await flush();
-assert.equal(current.interval,15000);
+assert.equal(current.interval,1000);
 for (const revision of ['published','',null]) {
   current.queue.push(reply(revision));
   await current.poll();

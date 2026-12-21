@@ -1,4 +1,4 @@
-"""Stable-input monitoring and serving of the latest successful forecast."""
+"""Input monitoring and serving of the latest successful forecast."""
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
@@ -20,7 +20,7 @@ import time
 from typing import Callable
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from core.release import calculation_revision
+from core.release import page_revision
 from core.refresh_history import RefreshHistory, changed_files
 from core.live_versions import previous_published_page
 from core.external_imports import ImportConflict, ImportStore, valid_text
@@ -49,6 +49,7 @@ class InputSnapshot:
     day: str
     files: tuple[tuple[str, int, int], ...]
     calculation: str = ""
+    identities: tuple[tuple[str, int, int], ...] = ()
 
 
 def scan_inputs(input_dir: Path, project_root: Path = PROJECT_ROOT) -> InputSnapshot:
@@ -59,6 +60,7 @@ def scan_inputs(input_dir: Path, project_root: Path = PROJECT_ROOT) -> InputSnap
         if root.is_dir():
             paths.extend(path for path in root.iterdir() if path.suffix.lower() == ".xlsx")
     workbooks = {}
+    identities = {}
     for path in paths:
         if path.name.startswith(("~$", ".")) or path.name in {FORECAST_SUMMARY_NAME, LEGACY_NAME}:
             continue
@@ -67,7 +69,10 @@ def scan_inputs(input_dir: Path, project_root: Path = PROJECT_ROOT) -> InputSnap
         except FileNotFoundError:
             continue  # A broken link or a file removed during the scan.
         if stat.S_ISREG(info.st_mode):
-            workbooks[path.resolve()] = (info.st_size, info.st_mtime_ns)
+            resolved = path.resolve()
+            workbooks[resolved] = (info.st_size, info.st_mtime_ns)
+            # Copy tools may preserve length and modification time across replacements.
+            identities[str(resolved)] = (info.st_ino, info.st_ctime_ns)
     edition = published_path(project_root)
     _, revision, digest = edition_signature(edition)
     workbooks[edition] = (revision, int(digest, 16))
@@ -80,12 +85,14 @@ def scan_inputs(input_dir: Path, project_root: Path = PROJECT_ROOT) -> InputSnap
     facts = [("config.json", len(settings), int.from_bytes(hashlib.sha256(settings).digest(), "big"))]
     facts.extend((str(path), *workbooks[path]) for path in sorted(workbooks))
     return InputSnapshot(str(config.get("forecast_as_of_date") or date.today().isoformat()),
-                         tuple(facts), calculation_revision(PROJECT_ROOT))
+                         tuple(facts), page_revision(PROJECT_ROOT),
+                         tuple((key, *identities[key]) for key in sorted(identities)))
 
 
 def _input_changes(old: InputSnapshot, new: InputSnapshot) -> tuple[str, bool]:
     """Return a public change description and whether only config changed."""
     changed = changed_files(old.files, new.files)
+    changed.update(changed_files(old.identities, new.identities))
     reasons = []
     if old.calculation != new.calculation:
         reasons.append("后台计算代码变化")
@@ -109,15 +116,18 @@ def _input_changes(old: InputSnapshot, new: InputSnapshot) -> tuple[str, bool]:
 
 class LiveMonitor:
     def __init__(self, scan: Callable[[], InputSnapshot], build: Callable[[], bytes],
-                 clock=time.monotonic, scan_interval=60, stable_seconds=60,
+                 clock=time.monotonic, scan_interval=0.5,
                  output_file: Path | None = None, cache_files: tuple[Path, ...] = (), *,
+                 probe=None, validate=None,
                  build_from_current_summary: Callable[[], bytes | None] | None = None,
                  service_version: str = "", page_version: str = "", slices_dir: Path | None = None):
         self.scan = scan
         self.build = build
         self.clock = clock
         self.scan_interval = scan_interval
-        self.stable_seconds = stable_seconds
+        self.probe = probe
+        self.validate = validate
+        self._observed = None
         self.output_file = output_file
         self.slices_dir = slices_dir
         self.cache_files = cache_files
@@ -139,8 +149,6 @@ class LiveMonitor:
         self._error = ""
         self._applied = None
         self._applied_artifacts = None
-        self._pending = None
-        self._stable_since = 0.0
         self._next_scan = 0.0
 
     def seed(self, content: bytes, *, previous: bool = False, reason: str = "", published_at: str = "") -> None:
@@ -184,10 +192,11 @@ class LiveMonitor:
                 return False
             source = saved["snapshot"]
             snapshot = InputSnapshot(source["day"], tuple(tuple(row) for row in source["files"]),
-                                     source.get("calculation", ""))
+                                     source.get("calculation", ""),
+                                     tuple(tuple(row) for row in source.get("identities", ())))
             if not isinstance(snapshot.day, str) or not all(
                 len(row) == 3 and isinstance(row[0], str) and isinstance(row[1], int) and isinstance(row[2], int)
-                for row in snapshot.files
+                for row in (*snapshot.files, *snapshot.identities)
             ):
                 return False
             self._restored = (snapshot, saved["artifacts"], saved.get("service_version", ""))
@@ -260,7 +269,7 @@ class LiveMonitor:
             reason = "共享销量汇总暂不可用"
             self._begin_history(reason, current=current)
             self._history.log(f"汇总检查失败={exc}")
-            LOGGER.info("快速启动依赖不可用，按稳定检查流程重新生成")
+            LOGGER.info("快速启动依赖不可用，重新生成")
             return reason
         if artifacts != actual:
             reason = "共享销量汇总已变化"
@@ -281,8 +290,9 @@ class LiveMonitor:
         try:
             self._tick()
         except Exception as exc:
-            self._pending = None
-            self._next_scan = self.clock() + self.scan_interval
+            # A new commit bypasses this delay even after a failed build.
+            retry = min(5, self.scan_interval) if self.probe else self.scan_interval
+            self._next_scan = self.clock() + retry
             if isinstance(exc, CampaignNotPublished):
                 if self.status()["state"] != "awaiting_publication":
                     if self._history is None:
@@ -301,8 +311,16 @@ class LiveMonitor:
 
     def _tick(self) -> None:
         now = self.clock()
-        if self._pending is None and now < self._next_scan:
+        # Sample before the full scan: an edit during a scan or a failed build
+        # must wake the next tick, not become the new baseline unseen.
+        try:
+            observed = self.probe() if self.probe else None
+        except OSError as exc:
+            # A temporarily inaccessible folder must not disable the regular scan.
+            observed = (exc.errno, exc.filename)
+        if now < self._next_scan and observed == self._observed:
             return
+        self._observed = observed
         current = self.scan()
         self._next_scan = now + self.scan_interval
         reason, config_only = _input_changes(self._last_snapshot, current) if self._last_snapshot is not None else ("", False)
@@ -319,41 +337,23 @@ class LiveMonitor:
             if pair_changed:
                 reason = "销量汇总文件变化，重新核对 Excel 和数据库"
         if current == self._applied and not pair_changed:
-            if self._history is not None:
-                self._history.changes(self._pending, current)
-                self._finish_history("输入恢复，取消刷新")
-            elif restored or self._state == "error":
+            if restored or self._state != "ready":
                 self._begin_history(reason or "重试检查通过，输入未变化", current=current, restored=restored)
                 self._history.excel = self._history.sqlite = self._history.html = "复用"
                 self._finish_history("复用上次页面")
-            self._pending = None
             self._set_state("ready", reason=reason)
             return
-        if current != self._pending:
-            if self._pending is not None:
-                self._finish_history("等待期间输入再变，重新计时")
-            if self._history is None:
-                previous = self._last_snapshot or self._pending
-                if not reason and previous is not None:
-                    reason = _input_changes(previous, current)[0]
-                self._begin_history(reason or self._refresh_reason, previous=previous, current=current)
+        if self._history is None:
+            self._begin_history(reason or self._refresh_reason, previous=self._last_snapshot, current=current)
+        self._set_state("building", reason=reason)
+        if self.validate:
+            self.validate(current, self._applied)
         content = None
         if self._applied is None and self._build_from_current_summary is not None and not self._startup_summary_checked:
-            self._set_state("building", reason=reason)
             LOGGER.info("检查现有销量汇总，尝试生成当前版本页面")
             content = self._try_reuse()
             self._startup_summary_checked = True
         if content is None:
-            if current != self._pending:
-                self._pending = current
-                self._stable_since = now
-                self._set_state("waiting", reason=reason)
-                LOGGER.info("需要从原始输入更新预测，等待连续 %s 秒稳定", self.stable_seconds)
-                return
-            if now - self._stable_since < self.stable_seconds:
-                return
-            self._set_state("building")
-            LOGGER.info("输入已稳定，开始更新预测")
             if (config_only or pair_changed) and self._applied is not None and self._build_from_current_summary:
                 content = self._try_reuse()
             if content is None:
@@ -366,11 +366,9 @@ class LiveMonitor:
         if after != current:
             self._finish_history("生成期间输入变化，放弃本次页面")
             next_reason = "生成期间：" + _input_changes(current, after)[0]
-            self._begin_history(next_reason, previous=current, current=after)
-            self._pending = after
-            self._stable_since = finished
+            self._next_scan = 0
             self._set_state("waiting", reason=next_reason)
-            LOGGER.info("生成期间输入再次变化，等待稳定后重新生成")
+            LOGGER.info("生成期间输入再次变化，立即按最新输入重算")
             return
         published_at = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
         if self.slices_dir is not None:
@@ -387,7 +385,6 @@ class LiveMonitor:
         self._save_checkpoint(current, content, published_at)
         self.seed(content, published_at=published_at)
         self._applied = self._last_snapshot = current
-        self._pending = None
         self._next_scan = finished + self.scan_interval
         self._history.html = "重新生成并发布"
         self._finish_history("成功")
@@ -408,7 +405,8 @@ class LiveMonitor:
             if on_first_ready is not None and self.status()["state"] == "ready":
                 on_first_ready()
                 on_first_ready = None
-            stop.wait(5)
+            if self._state != "waiting":
+                stop.wait(min(0.5, self.scan_interval))
 
 
 def normalize_prefix(value: str) -> str:
@@ -461,6 +459,7 @@ class ForecastServer(ThreadingHTTPServer):
         self.replay_lock = threading.Lock()
         self.instance_id = instance_id
         self.imports = ImportStore(import_db) if import_db is not None else None
+        self.import_revision = str(time.monotonic_ns())
         self.score_db = score_db
         self.forecast_secret = os.environ.get("SALES_FORECAST_PROXY_SECRET", "")
         self.asset_dir = asset_dir
@@ -493,6 +492,7 @@ class ForecastHandler(BaseHTTPRequestHandler):
                 if not isinstance(data, dict) or "record" not in data:
                     raise ValueError("缺少导入记录")
                 result = self.server.imports.write(model, data.get("revision"), data["record"])
+                self.server.import_revision = str(time.monotonic_ns())
             else:
                 result = self.server.imports.read(model, int(params.get("known", ["-1"])[0]))
             reply(result)
@@ -693,6 +693,8 @@ class ForecastHandler(BaseHTTPRequestHandler):
                     self.send_error(503, "Score settings unavailable")
                     return
                 status = {**status, "weight_revision": revision, "weight_admin": bool(self._weight_admin())}
+            if self.server.imports:
+                status["import_revision"] = self.server.import_revision
             data = json.dumps({**status, "instance": self.server.instance_id},
                               ensure_ascii=False).encode("utf-8")
             self._send(data, "application/json; charset=utf-8", head=head)
@@ -755,7 +757,7 @@ class ForecastHandler(BaseHTTPRequestHandler):
                     '<meta name="viewport" content="width=device-width, initial-scale=1">'
                     '<title>销量预测</title><body style="margin:24px;font:14px system-ui;color:#34435a">'
                     f'<main role="status">{message}</main>'
-                    '<script>setTimeout(()=>location.reload(),5000)</script></body></html>'
+                    '<script>setTimeout(()=>location.reload(),1000)</script></body></html>'
                 ).encode("utf-8")
                 self._send(waiting, "text/html; charset=utf-8", status=200, head=head)
                 return

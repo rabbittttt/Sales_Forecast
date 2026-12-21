@@ -45,17 +45,13 @@ class LiveStartupCacheTests(TestCase):
         clock = FakeClock()
         scan = Mock(side_effect=lambda: self.current)
         build = Mock(return_value=b"<html><body>successful forecast</body></html>")
-        monitor = LiveMonitor(scan, build, clock=clock,
+        monitor = LiveMonitor(scan, build, clock=clock, scan_interval=60,
                               output_file=output or self.output,
                               cache_files=(self.summary,) if cache_files is None else cache_files)
         return monitor, clock, scan, build
 
     def publish(self, *, cache_files=None):
         monitor, clock, scan, build = self.monitor(cache_files=cache_files)
-        monitor.tick()
-        self.assertEqual(monitor.status()["state"], "waiting")
-        build.assert_not_called()
-        clock.advance(60)
         monitor.tick()
         self.assertEqual(monitor.status()["state"], "ready")
         self.assertEqual(build.call_count, 1)
@@ -106,10 +102,6 @@ class LiveStartupCacheTests(TestCase):
                     target.write_bytes(b"modified")
                 else:
                     target.unlink()
-                clock.advance(60)
-                monitor.tick()
-                self.assertEqual(monitor.status()["state"], "waiting")
-                self.assertEqual(build.call_count, before)
                 def recover():
                     target.write_bytes(b"recovered")
                     return b"new forecast"
@@ -122,19 +114,14 @@ class LiveStartupCacheTests(TestCase):
                 monitor.tick()
                 self.assertEqual(build.call_count, before + 1)
 
-    def test_old_page_without_checkpoint_remains_available_during_normal_first_wait(self):
+    def test_old_page_without_checkpoint_remains_available_until_rebuild(self):
         self.output.parent.mkdir(parents=True)
         old = b"<html>previous page without checkpoint</html>"
         self.output.write_bytes(old)
         monitor, clock, _, build = self.monitor()
         self.assertFalse(monitor.restore())
         self.assertEqual(monitor.page()[0], old)
-        monitor.tick()
-        clock.advance(59)
-        monitor.tick()
-        self.assertEqual(monitor.page()[0], old)
         build.assert_not_called()
-        clock.advance(1)
         monitor.tick()
         self.assertEqual(build.call_count, 1)
         self.assertEqual(monitor.status()["state"], "ready")
@@ -166,7 +153,7 @@ class LiveStartupCacheTests(TestCase):
                 render.assert_called_once_with()
                 full_build.assert_not_called()
 
-    def test_malformed_or_unsupported_checkpoint_never_skips_stability(self):
+    def test_malformed_or_unsupported_checkpoint_forces_rebuild(self):
         self.publish()
         good = json.loads(self.state_file.read_text(encoding="utf-8"))
         broken = ["not json", "[]", "{}",
@@ -179,10 +166,8 @@ class LiveStartupCacheTests(TestCase):
                 monitor, clock, _, build = self.monitor()
                 self.assertFalse(monitor.restore())
                 monitor.tick()
-                self.assertEqual(monitor.status()["state"], "waiting")
-                clock.advance(59)
-                monitor.tick()
-                build.assert_not_called()
+                self.assertEqual(monitor.status()["state"], "ready")
+                build.assert_called_once()
 
     def test_modified_html_invalidates_the_checkpoint_even_if_inputs_match(self):
         self.publish()
@@ -190,10 +175,10 @@ class LiveStartupCacheTests(TestCase):
         monitor, _, _, build = self.monitor()
         self.assertFalse(monitor.restore())
         monitor.tick()
-        self.assertEqual(monitor.status()["state"], "waiting")
-        build.assert_not_called()
+        self.assertEqual(monitor.status()["state"], "ready")
+        build.assert_called_once()
 
-    def test_input_file_changes_config_changes_and_day_rollover_require_a_new_stable_build(self):
+    def test_input_file_changes_config_changes_and_day_rollover_require_an_immediate_build(self):
         original = self.current
         cases = {
             "addition": replace(original, files=original.files + (("new.xlsx", 20, 2),)),
@@ -211,14 +196,6 @@ class LiveStartupCacheTests(TestCase):
                 restarted, clock, _, build = self.monitor()
                 build.return_value = b"<html><body>updated forecast</body></html>"
                 self.assertTrue(restarted.restore())
-                restarted.tick()
-                self.assertEqual(restarted.status()["state"], "waiting")
-                self.assertTrue(restarted.status()["previous_result"])
-                self.assertEqual(restarted.page(), previous.page())
-                clock.advance(59)
-                restarted.tick()
-                build.assert_not_called()
-                clock.advance(1)
                 restarted.tick()
                 self.assertEqual(build.call_count, 1)
                 self.assertEqual(restarted.page()[0], build.return_value)
@@ -242,10 +219,13 @@ class LiveStartupCacheTests(TestCase):
         self.summary.unlink()
         monitor, _, _, build = self.monitor()
         self.assertTrue(monitor.restore())
+        def recover():
+            self.summary.write_bytes(b"recovered")
+            return b"updated forecast"
+        build.side_effect = recover
         monitor.tick()
-        self.assertEqual(monitor.status()["state"], "waiting")
-        self.assertEqual(monitor.page(), previous.page())
-        build.assert_not_called()
+        self.assertEqual(monitor.status()["state"], "ready")
+        build.assert_called_once()
 
     def test_summary_content_change_is_seen_even_with_identical_size_and_mtime(self):
         self.publish()
@@ -256,8 +236,8 @@ class LiveStartupCacheTests(TestCase):
         monitor, _, _, build = self.monitor()
         self.assertTrue(monitor.restore())
         monitor.tick()
-        self.assertEqual(monitor.status()["state"], "waiting")
-        build.assert_not_called()
+        self.assertEqual(monitor.status()["state"], "ready")
+        build.assert_called_once()
 
     def test_different_summary_path_does_not_reuse_another_environment_publication(self):
         self.publish()
@@ -267,8 +247,8 @@ class LiveStartupCacheTests(TestCase):
         restarted, _, _, build = self.monitor(cache_files=(another,))
         self.assertTrue(restarted.restore())
         restarted.tick()
-        self.assertEqual(restarted.status()["state"], "waiting")
-        build.assert_not_called()
+        self.assertEqual(restarted.status()["state"], "ready")
+        build.assert_called_once()
 
     def test_new_runtime_directory_does_not_serve_a_page_from_a_previous_version(self):
         self.publish()
@@ -278,8 +258,8 @@ class LiveStartupCacheTests(TestCase):
         self.assertIsNone(restarted.page()[0])
         self.assertFalse(new_output.parent.exists())
         restarted.tick()
-        self.assertEqual(restarted.status()["state"], "waiting")
-        build.assert_not_called()
+        self.assertEqual(restarted.status()["state"], "ready")
+        build.assert_called_once()
 
     def test_input_change_during_build_does_not_replace_page_or_checkpoint(self):
         monitor, clock, _, build = self.publish()
@@ -287,7 +267,6 @@ class LiveStartupCacheTests(TestCase):
         old_checkpoint = self.state_file.read_bytes()
         self.current = replace(self.current, day="2026-11-14")
         clock.advance(300)
-        monitor.tick()
         def changing_build():
             self.current = replace(self.current, day="2026-11-15")
             return b"<html>not a stable publication</html>"
@@ -305,7 +284,6 @@ class LiveStartupCacheTests(TestCase):
         old_checkpoint = self.state_file.read_bytes()
         self.current = replace(self.current, day="2026-11-14")
         clock.advance(300)
-        monitor.tick()
         clock.advance(60)
         build.return_value = b"<html>new page</html>"
         with patch.object(live_server, "_write_text_atomic", side_effect=OSError("output unavailable")), \
@@ -319,7 +297,6 @@ class LiveStartupCacheTests(TestCase):
         monitor, clock, _, build = self.publish()
         self.current = replace(self.current, day="2026-11-14")
         clock.advance(300)
-        monitor.tick()
         build.return_value = b"<html>new page with unavailable checkpoint</html>"
         write_atomic = live_server._write_text_atomic
         def failing_checkpoint(path, text):
@@ -337,8 +314,8 @@ class LiveStartupCacheTests(TestCase):
         restarted, _, _, retry = self.monitor()
         self.assertFalse(restarted.restore())
         restarted.tick()
-        self.assertEqual(restarted.status()["state"], "waiting")
-        retry.assert_not_called()
+        self.assertEqual(restarted.status()["state"], "ready")
+        retry.assert_called_once()
 
     def test_optional_artifacts_default_does_not_read_any_shared_workbook(self):
         monitor, clock, scan, build = self.monitor(cache_files=())

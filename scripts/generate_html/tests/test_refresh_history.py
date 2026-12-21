@@ -31,7 +31,7 @@ class RefreshHistoryTests(TestCase):
         self.monitor.tick()
 
     def start(self, version="app1"):
-        return LiveMonitor(lambda: self.snapshot, self.build, clock=lambda: self.now,
+        return LiveMonitor(lambda: self.snapshot, self.build, clock=lambda: self.now, scan_interval=60,
                            cache_files=(self.excel, self.db), service_version=version,
                            output_file=self.root / "forecast.html", build_from_current_summary=self.reuse)
 
@@ -109,7 +109,7 @@ class RefreshHistoryTests(TestCase):
             raise RuntimeError("renderer failed")
         self.snapshot = replace(self.snapshot, day="2026-12-18")
         self.build.side_effect = failed
-        failed_lines = self.history()
+        failed_lines = self.history(1)
         self.assertIn("结果=失败", failed_lines[-1])
         self.assertIn("renderer failed", failed_lines[-1])
         self.assertIn("Excel=文件有变化 | SQLite=未更新 | HTML=未发布", failed_lines[-1])
@@ -119,20 +119,15 @@ class RefreshHistoryTests(TestCase):
         self.assertIn("结果=成功", recovered[-1])
         self.assertNotEqual(failed_lines[-1].split(" | ")[0], recovered[-1].split(" | ")[0])
 
-    def test_input_reverted_during_wait_or_changed_during_render(self):
+    def test_inputs_changing_during_render_are_never_shown(self):
         original = self.snapshot
-        self.snapshot = replace(self.snapshot, day="2026-12-18")
-        self.advance()
-        self.snapshot = original
-        self.assertIn("取消刷新", self.history(1)[-1])
-        self.build.assert_not_called()
 
         def concurrent_change():
             self.snapshot = replace(self.snapshot, day="2026-12-19")
             return b"discarded"
         self.snapshot = replace(original, day="2026-12-18")
         self.build.side_effect = concurrent_change
-        lines = self.history()
+        lines = self.history(1)
         self.assertTrue(any("放弃本次页面" in s and "HTML=已生成未发布" in s for s in lines))
         self.assertEqual(self.monitor.page()[0], b"rendered page")
         self.build.side_effect = None

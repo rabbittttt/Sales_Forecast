@@ -54,6 +54,20 @@ class ForecastSourcesTests(TestCase):
                                  "General", "n" if numeric else "s", None if numeric else value))
         self.db.commit()
 
+    def test_source_probe_sees_committed_order_batch_before_materialization(self):
+        from core.live_inputs import InputProbe
+        self.db.execute("PRAGMA journal_mode=WAL")
+        probe = InputProbe(self.orders, ())
+        initial = probe()
+        self.save(ORDER_FILES[0], [["日期", "数量"], ["2026-10-01", 10]])
+        self.db.commit()
+        saved = probe()
+        self.assertNotEqual(initial, saved)
+        self.db.execute("UPDATE run_file SET saved_at='2026-12-02 00:00:00'")
+        self.assertEqual(probe(), saved)
+        self.db.commit()
+        self.assertNotEqual(probe(), saved)
+
     def test_auto_resolves_each_filename_and_separates_sheets_and_archives(self):
         first, second, fallback = ORDER_FILES[:3]
         historical = first.replace(".xlsx", "_2021-2025.xlsx")

@@ -26,6 +26,7 @@ from core.live_server import (
     ForecastServer, LiveMonitor, normalize_prefix,
     previous_published_page, scan_inputs,
 )
+from core.live_inputs import InputProbe, check_workbooks
 from core.live_versions import pin_version, prune_published_versions
 from core.release import page_revision, runtime_revision
 from core.renderer import FORECAST_PAGE_NAME
@@ -98,11 +99,13 @@ def main() -> int:
         cleanup_stale_refreshes(forecast_summary_path(PROJECT_ROOT))
         return scan_inputs(input_dir)
 
+    artifacts = (forecast_summary_path(PROJECT_ROOT), forecast_database_path(PROJECT_ROOT))
     monitor = LiveMonitor(scan,
                           lambda: build_page(input_dir, live_dir),
                           output_file=live_dir / FORECAST_PAGE_NAME, slices_dir=live_dir.parent / "daily-slices",
                           service_version=service_version, page_version=page_version,
-                          cache_files=(forecast_summary_path(PROJECT_ROOT), forecast_database_path(PROJECT_ROOT)),
+                          cache_files=artifacts, probe=InputProbe(input_dir, artifacts), validate=check_workbooks,
+                          scan_interval=60,  # Full integrity check even with no events.
                           build_from_current_summary=lambda: build_page(input_dir, live_dir, reuse_summary_only=True))
     try:
         server = ForecastServer((args.host, args.port), monitor, live_dir / "forecast_assets", instance_id, args.public_prefix,
@@ -170,8 +173,8 @@ def main() -> int:
             daily = threading.Thread(target=server.report_job.run_daily, args=(stop, monitor),
                                      name="forecast-backtest-daily", daemon=True)
             daily.start()
-        LOGGER.info("动态销量预测：%s；每 %s 秒检查输入与计算代码，稳定 %s 秒后更新；Ctrl+C 退出",
-                    url, monitor.scan_interval, monitor.stable_seconds)
+        LOGGER.info("动态销量预测：%s；检测到输入变化立即更新，每 %s 秒完整核验一次；Ctrl+C 退出",
+                    url, monitor.scan_interval)
         if not args.no_open:
             try:
                 webbrowser.open(url)

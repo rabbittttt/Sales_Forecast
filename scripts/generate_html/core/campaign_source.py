@@ -117,9 +117,9 @@ def _database_edition(path, revision):
     return {**payload, "schemaVersion": 1, "revision": published_revision}, raw.encode("utf-8")
 
 
-def _read(path, revision=None):
+def _read(path, revision=None, *, latest=False):
     path = Path(path).resolve()
-    active = _active.get()
+    active = None if latest else _active.get()
     if active is not None and active[0] == path and (revision is None or active[1]["revision"] == revision):
         return active
     if not path.is_file():
@@ -156,6 +156,14 @@ def campaign_batch(path, revision=None):
 def edition_signature(path):
     _, payload, digest = _read(path)
     return str(Path(path).resolve()), payload["revision"], digest
+
+
+def check_current_edition(path):
+    """Check the live pointer without changing the batch pinned for calculation."""
+    if is_edition(path):
+        _, payload, digest = _read(path, latest=True)
+        if edition_signature(path)[1:] != (payload["revision"], digest):
+            raise ValueError("生成期间车型配置已重新发布，取消旧批次")
 
 
 def open_source(path, **options):

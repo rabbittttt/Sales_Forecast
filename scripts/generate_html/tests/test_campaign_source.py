@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from core.campaign_source import campaign_batch, edition_signature, open_source, preferred_source
+from core.campaign_source import campaign_batch, check_current_edition, edition_signature, open_source, preferred_source
 from core.model_identity import stage_records
 from core.data_paths import orders_input_directory
 
@@ -53,9 +53,12 @@ class CampaignSourceTests(unittest.TestCase):
             self.assertEqual(preferred_source(custom, root), custom)
             with campaign_batch(database):
                 first = edition_signature(database)
+                check_current_edition(database)
                 source["sheets"][0]["rows"][1][1] = "新版本"
                 with closing(sqlite3.connect(database)) as db:
                     publish(db, 2)
+                with self.assertRaisesRegex(ValueError, "取消旧批次"):
+                    check_current_edition(database)
                 self.assertEqual(edition_signature(database), first)
                 self.assertEqual(stage_records(database)[0]["历史传播名"], "版本二")
                 book = open_source(database)
