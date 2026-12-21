@@ -109,7 +109,7 @@
     return Math.max(0,Math.round(1000-1000*Math.abs(r.prediction-r.actual)/r.actual)/10);
   }
   const bands=[
-    ['poor','<70%'],['fair','70–84.9%'],['good','85–94.9%'],['best','≥95%']
+    ['crit','<50%'],['poor','50–69.9%'],['fair','70–84.9%'],['good','85–94.9%'],['best','≥95%']
   ];
   const milestones=[10,25,50,75,90];
   const finalDays=[7,3,1];
@@ -173,7 +173,8 @@
       '<button data-timeline="'+id+'" aria-pressed="'+(timeline===id)+'">'+label+'</button>').join('')+'</div>';
   }
   function heatCell(r,reason,progress,column){
-    if(!r)return '<td class="gap" title="'+escape(reason)+'">—</td>';
+    const colAttr=column?' data-col="'+escape(column)+'"':'';
+    if(!r)return '<td class="gap"'+colAttr+' title="'+escape(reason)+'">—</td>';
     const selected=lab.selected(r,column);
     r=lab.project(r);
     const score=accuracy(r);
@@ -185,7 +186,7 @@
         tone=error>0?'over':error<0?'under':'exact';
         value=delta(error);
       }else if(score!=null){
-        tone=bands[score>=95?3:score>=85?2:score>=70?1:0][0];
+        tone=bands[score>=95?4:score>=85?3:score>=70?2:score>=50?1:0][0];
         value=pct(score);
       }else value='实绩为零';
     }
@@ -195,7 +196,7 @@
       error==null?status:'偏差 '+delta(error)+' 台'+(score==null?'':'　准确率 '+pct(score)),
       !r.pending&&r.reason].filter(Boolean).join('\n');
     const day=progress?' data-day="D'+escape(r.day)+'"':'';
-    return '<td><button class="heat '+tone+'" aria-pressed="'+selected+'"'+day+' data-column="'+escape(column)+'" data-entry="'+escape(r.id)+'" title="'+escape(hint)+
+    return '<td'+colAttr+'><button class="heat '+tone+'" aria-pressed="'+selected+'"'+day+' data-column="'+escape(column)+'" data-entry="'+escape(r.id)+'" title="'+escape(hint)+
       '" aria-label="'+escape(hint)+'">'+value+'</button></td>';
   }
   function partial(){
@@ -253,14 +254,14 @@
         columns.map(c=>cell(g,c,m)).join('')+'</tr>').join('')+'</tbody>';
       return '<tbody><tr>'+axis+columns.map(c=>methods.map(m=>cell(g,c,m)).join('')).join('')+'</tr></tbody>';
     }).join('');
-    const legend=measure==='error'?[['under','低估'],['exact','准确'],['over','高估']]:bands;
+    const legend=measure==='error'?[['under','低估'],['exact','准确'],['over','高估']]:[...bands,['missing','未出数']];
     const tools='<div class="heat-tools">'+(steady?'':timelineButtons())+range+'<div class="legend">'+legend.map(([tone,label])=>
       '<span><i class="'+tone+'"></i>'+escape(label)+'</span>').join('')+'</div>'+
       '<div class="measure">'+[['accuracy','准确率'],['error','偏差（台）']].map(([id,label])=>
         '<button data-measure="'+id+'" aria-pressed="'+(measure===id)+'">'+label+'</button>').join('')+'</div></div>';
     const head='<thead><tr><th class="axis" rowspan="'+span+'">车型 / 活动</th>'+(stacked?'<th class="method-axis">方法</th>':'')+
-      columns.map(c=>'<th colspan="'+span+'" scope="colgroup"'+(c.before?' class="closing"':'')+'>'+escape(c.label)+'</th>').join('')+'</tr>'+
-      (span===1?'':'<tr>'+columns.map(()=>methods.map(m=>'<th scope="col">'+escape(m)+'</th>').join('')).join('')+'</tr>')+'</thead>';
+      columns.map(c=>'<th colspan="'+span+'" scope="colgroup" data-col="'+escape(c.label)+'"'+(c.before?' class="closing"':'')+'>'+escape(c.label)+'</th>').join('')+'</tr>'+
+      (span===1?'':'<tr>'+columns.map(c=>methods.map(m=>'<th scope="col" data-col="'+escape(c.label)+'">'+escape(m)+'</th>').join('')).join('')+'</tr>')+'</thead>';
     const title=stage.value==='small'?'小订预测':escape(data.stages[stage.value]+' · '+data.metrics[metric.value])+
       (stage.value==='launch'&&methods.length===1?' · '+escape(methods[0]):'');
     const info=displayed+' 个活动　'+columns.length+' 个'+(steady?'起报周':'时点')+'　有效记录 '+scored+' / '+seen.size;
@@ -355,8 +356,49 @@
     else ledger.querySelector('summary').textContent='逐活动明细 · A 原始回放与留档';
   }
   ledger.ontoggle=()=>{renderCases();saveFilters()};
+  function syncSelectionHighlight(){
+    const matrix=result.querySelector('.matrix');
+    if(!matrix)return;
+    const active=matrix.querySelector('button.heat[aria-pressed="true"]');
+    if(!active)return;
+    const row=active.closest('tr');
+    if(row)row.classList.add('is-active-row');
+    const axis=active.closest('tbody')?.querySelector('th.axis');
+    if(axis)axis.classList.add('is-active-axis');
+    const col=active.dataset.column;
+    if(!col)return;
+    for(const th of matrix.querySelectorAll('thead th[data-col]')){
+      if(th.dataset.col===col)th.classList.add('is-active-col');
+    }
+    for(const td of matrix.querySelectorAll('tbody td[data-col]')){
+      if(td.dataset.col===col)td.classList.add('is-active-col');
+    }
+    for(const btn of matrix.querySelectorAll('tbody button.heat[data-column]')){
+      if(btn.dataset.column===col)btn.closest('td')?.classList.add('is-active-col');
+    }
+  }
+  const filterToggle=el('filterToggle');
+  function updateFilterSummary(){
+    const summary=el('filterSummary');
+    if(!summary)return;
+    const textOf=node=>node?.selectedOptions?.[0]?.textContent?.trim()||'';
+    const parts=[textOf(stage),textOf(metric)];
+    if(!method.closest('label')?.hidden&&method.value)parts.push(textOf(method));
+    if(point.value)parts.push(textOf(point));
+    if(model.value)parts.push(textOf(model));
+    summary.textContent='筛选：'+parts.filter(Boolean).join(' · ');
+  }
+  if(filterToggle){
+    filterToggle.onclick=()=>{
+      const expanded=document.body.classList.toggle('filters-expanded');
+      filterToggle.setAttribute('aria-expanded',String(expanded));
+      const caret=filterToggle.querySelector('.filter-toggle-caret');
+      if(caret)caret.textContent=expanded?'收起筛选':'展开筛选';
+    };
+  }
   function render(){
     if(point.options.length)point.options[0].text=stage.value!=='steady'?'不限':'全部时点';
+    updateFilterSummary();
     renderCases();
     const contents=document.createElement('template');
     contents.innerHTML=methods();
@@ -372,6 +414,7 @@
     }
     result.replaceChildren(sections);
     lab.after();
+    syncSelectionHighlight();
     const range=el('windowStart');
     if(range)range.onchange=()=>{windowStart=range.value;render()};
     if(!restoring)saveFilters();

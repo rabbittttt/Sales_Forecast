@@ -15,7 +15,7 @@ const {chromium}=require(path.join(project,'.test_runtime/node_modules/playwrigh
   await page.goto(url.href);await page.waitForSelector('.forecast-workspace');
   await page.locator('[data-forecast-tab="evidence"]').click();
   assert.equal(await page.locator('[data-forecast-apply],[data-forecast-apply-progress]').count(),0);
-  const controls=page.locator('[data-forecast-input],[data-bridge-control],[data-small-input]');
+  const controls=page.locator('[data-forecast-input],[data-bridge-control],[data-small-input]:not([type="hidden"])');
   assert.equal(await controls.count(),await page.locator('.forecast-field-reset').count());
   assert(await controls.evaluateAll(nodes=>nodes.every(n=>n.getAttribute('aria-label')&&n.closest('label')?.htmlFor===n.id)));
   console.log('PASS uniform individual reset and accessible labels');

@@ -127,6 +127,13 @@ async function checkResearchNav({page,frame},origin) {
         await embedded.locator('#single [data-entry]').click();
         assert.match(await embedded.locator('#detail h2').textContent(),/D23 收盘/);
         await embedded.locator('#detail [data-close]').click();
+        if(width===390){
+          const toggle=embedded.locator('#filterToggle');
+          assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+          assert(!await embedded.locator('#filters').isVisible());
+          await toggle.click();
+          assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+        }
         await embedded.locator('#model').selectOption('测试车型 A');
         await mode('key').click();
         // D35 is also seven days before closing. Count the single prediction once.
@@ -160,11 +167,9 @@ async function checkResearchNav({page,frame},origin) {
         await ledger.locator('summary').click();
         assert.equal(await embedded.locator('#single').count(),1);
       }
-      const bounds=await control.boundingBox();
-      assert(bounds.x>=0 && bounds.x+bounds.width<=width && bounds.height>=36);
+      assert(!await control.isVisible());
       assert(await nav.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
       assert.equal(await tab('research').getAttribute('aria-current'),'page');
-      assert.equal(await control.getAttribute('aria-pressed'),'true');
       assert(!await frame.locator('.topbar').isVisible());
       assert(!await frame.locator('.app-shell').isVisible());
       const query=new URL(await frame.locator('#forecastStudyFrame').getAttribute('src')).searchParams;
@@ -507,21 +512,26 @@ async function checkLayout(page, frame, {singleCampaign}) {
               });
               const card = table.tHead.rows[0].cells[index + 1].querySelector('.forecast-ranking-card').getBoundingClientRect();
               const first = cells[0].getBoundingClientRect();
+              const mid = cells[1].getBoundingClientRect();
               const last = cells[2].getBoundingClientRect();
               const next = table.tHead.rows[0].cells[index + 2]?.querySelector('.forecast-ranking-card').getBoundingClientRect();
+              const groupWidth = first.width + mid.width + last.width;
               return {
                 cardAligned:card.left >= first.left - 1 && card.left - first.left <= 16 &&
                   card.right <= last.right + 1 && last.right - card.right <= 16,
                 cardGap:next ? next.left - card.right : null,
                 tableGap:labels[0].getBoundingClientRect().top - card.bottom,
-                textSpacingError:Math.abs((textCenters[1]-textCenters[0]) - (textCenters[2]-textCenters[1])),
-                spacingError:Math.abs((centers[1]-centers[0]) - (centers[2]-centers[1])),
+                refRatio:first.width / groupWidth,
+                scoreContribDiff:Math.abs(mid.width - last.width),
+                refWider:first.width > mid.width,
+                textAligned:Math.abs(textCenters[1] - mid.left - mid.width / 2) <= 4 &&
+                  Math.abs(textCenters[2] - last.left - last.width / 2) <= 4,
                 boundary:parseFloat(getComputedStyle(cells[0]).borderInlineStartWidth) + parseFloat(getComputedStyle(cells[2]).borderInlineEndWidth),
               };
             }));
             assert(groups.every(group => group.cardAligned && (group.cardGap === null || Math.abs(group.cardGap - 8) <= 0.5) && Math.abs(group.tableGap) <= 1),
               stage+' '+width+'px model cards and their three columns: '+JSON.stringify(groups));
-            assert(groups.length >= 2 && groups.every(group => group.spacingError <= 2 && group.textSpacingError <= 2 && group.boundary >= 1),
+            assert(groups.length >= 2 && groups.every(group => group.refWider && group.refRatio >= 0.36 && group.refRatio <= 0.44 && group.scoreContribDiff <= 2 && group.textAligned && group.boundary >= 1),
               stage+' '+width+'px candidate columns: '+JSON.stringify(groups));
           }
         }

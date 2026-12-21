@@ -215,6 +215,7 @@ def render_view(meta, appendix, payload):
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>预测研究 · 整体回测</title>
     <meta name="viewport" content="width=device-width,initial-scale=1"><style>{(source/'report.css').read_text(encoding='utf-8')}</style></head>
     <body class="report-page"><h1>预测研究</h1>
+    <div class="mobile-filter-bar"><button type="button" id="filterToggle" aria-expanded="false" aria-controls="filters"><span id="filterSummary"></span><em class="filter-toggle-caret">展开筛选</em></button></div>
     <section id="filters">
       <label>阶段<select id="stage"></select></label><label>目标<select id="metric"></select></label>
       <label>时点<select id="point"></select></label><label>方法<select id="method"></select></label>

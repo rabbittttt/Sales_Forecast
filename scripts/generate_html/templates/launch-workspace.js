@@ -1069,7 +1069,7 @@
           ? `已设置前 ${values.length} 天` : '第3天起默认 1';
       };
     });
-    const resetControls=[...root.querySelectorAll('[data-forecast-input],[data-bridge-control],[data-small-input]')];
+    const resetControls=[...root.querySelectorAll('[data-forecast-input],[data-bridge-control],[data-small-input]')].filter(control=>!(control.tagName==='INPUT'&&control.type==='hidden'));
     resetControls.forEach((control,index)=>{
       const label=control.closest('label'),name=[...(label?.childNodes||[])].filter(node=>node.nodeType===Node.TEXT_NODE).map(node=>node.textContent.trim()).filter(Boolean).join(' ')||control.dataset.forecastInput||control.dataset.bridgeControl;
       const wrapper=document.createElement('span');wrapper.className='forecast-field-control';control.before(wrapper);wrapper.append(control);

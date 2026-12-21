@@ -79,7 +79,20 @@
       button.textContent = '车型起售价';
       button.setAttribute('aria-haspopup', 'dialog');
       button.onclick = openPrices;
-      pane.before(button);
+      const place = () => {
+        const head = pane.querySelector('.forecast-score-section-head');
+        if (head) {
+          const tail = head.querySelector(':scope > span');
+          if (button.parentElement !== head) {
+            if (tail) head.insertBefore(button, tail);
+            else head.append(button);
+          }
+        } else if (button.previousElementSibling !== pane && button.nextElementSibling !== pane) {
+          pane.before(button);
+        }
+      };
+      place();
+      new MutationObserver(place).observe(pane, { childList: true });
     }
   }
 
@@ -176,10 +189,10 @@
     const selectedBlind=data.target?.blind_order??targetEvent?.blind_order;
     const schedule=data.target?.schedule;
     const editor='<button type="button" class="forecast-btn" data-campaign-dates="blind" hidden>盲订与延期</button>';
-    const basis=schedule?`<section class="forecast-small-settings"><div class="forecast-window-fields">
-      <h5>小订窗口</h5><span>${schedule.blind_start?'盲订 '+esc(schedule.blind_start)+' · 配置公开 '+esc(schedule.reveal||'待定'):'无盲订'}</span>
-      ${schedule.small_delay?'<span>小订延期至 '+esc(schedule.small_delay)+'</span>':''}
-      <input type="hidden" data-small-input="blind" data-published-timing value="${selectedBlind?'yes':'no'}" disabled>${editor}</div></section>`:
+    const basis=schedule?`<section class="forecast-small-settings"><h5>小订窗口</h5><div class="forecast-window-fields forecast-window-summary">
+      <span class="forecast-window-chip">${schedule.blind_start?'盲订 '+esc(schedule.blind_start)+' · 配置公开 '+esc(schedule.reveal||'待定'):'无盲订'}</span>
+      ${schedule.small_delay?'<span class="forecast-window-chip">小订延期至 '+esc(schedule.small_delay)+'</span>':''}
+      ${editor}</div><input type="hidden" data-small-input="blind" data-published-timing value="${selectedBlind?'yes':'no'}" disabled></section>`:
       `<section class="forecast-small-settings"><h5>小订窗口</h5><div class="forecast-window-fields">
       <label>是否盲订<select data-small-input="blind">${blindOptions(selectedBlind)}</select></label>
       <label>小订延期至<input type="date" data-small-input="extendedEnd"></label>${editor}</div>

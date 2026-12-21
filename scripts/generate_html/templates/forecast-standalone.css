@@ -924,11 +924,13 @@ body.forecast-app .forecast-workspace.forecast-studio .forecast-decision-grid[da
 .forecast-workspace.forecast-studio .forecast-ref-selects select {
   min-width:0; width:100%; text-overflow:ellipsis;
 }
-@media (max-width: 1000px) {
+@media (max-width: 1100px) {
   .forecast-workspace.forecast-studio .forecast-layout-toggle { display:none; }
 }
 @media (max-width: 600px) {
   body.forecast-app #forecastHeaderTools .forecast-target-tabs button { padding:0 4px; font-size:12px; }
+  body.forecast-app .module-bar #moduleNav button { padding:0 7px; font-size:13px; gap:0; }
+  body.forecast-app .module-bar #moduleNav button .module-icon { display:none; }
   .forecast-workspace.forecast-studio .forecast-metric-strip > .forecast-metric:last-child:nth-child(odd) {grid-column:1 / -1}
 }
 @media (max-width: 480px) {
@@ -1010,6 +1012,49 @@ body.forecast-app .forecast-workspace.forecast-studio .forecast-decision-grid[da
 .forecast-studio .forecast-score-detail:has(> .empty-image) .forecast-score-section-head {
   margin-bottom:4px;
 }
+/* 40% / 30% / 30% candidate column split using container length so fixed table layout honours it in Chromium */
+@container ranking (min-width: 441px) {
+  .forecast-ranking-table { --ranking-group-width: 15.5rem; }
+}
+.forecast-ranking-col-ref {
+  width: calc(max(var(--ranking-group-width), (100cqw - var(--ranking-metric-width) - var(--ranking-weight-width)) / var(--ranking-count)) * 0.4);
+}
+.forecast-ranking-col-score,
+.forecast-ranking-col-contrib {
+  width: calc(max(var(--ranking-group-width), (100cqw - var(--ranking-metric-width) - var(--ranking-weight-width)) / var(--ranking-count)) * 0.3);
+}
+.forecast-ranking-table .forecast-ranking-reference + :is(th,td) {
+  padding-inline-start: 6px;
+}
+/* Small-order 3-column proportion override */
+@container (min-width: 900px) {
+  .forecast-workspace.forecast-studio .forecast-stage-common .forecast-day-allocation[data-bridge-stage="small"] {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.35fr) minmax(0, 0.8fr);
+  }
+}
+/* Published timing summary & portal action button styling */
+.forecast-workspace.forecast-studio .forecast-stage-common .forecast-window-fields.forecast-window-summary {
+  display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px;
+}
+.forecast-window-chip {
+  display:inline-flex; align-items:center; min-height:32px; padding:4px 10px;
+  border:1px solid var(--line); border-radius:8px; background:var(--surface-muted);
+  color:var(--ink-2); font-size:13px; line-height:1.35;
+}
+.forecast-btn {
+  display:inline-flex; align-items:center; justify-content:center; min-height:32px; padding:4px 10px;
+  border:1px solid var(--control-line); border-radius:8px; background:var(--card);
+  color:var(--primary-strong); font:600 12px/1.3 var(--ui-font, sans-serif);
+  white-space:nowrap; cursor:pointer;
+}
+.forecast-btn:hover:not(:disabled) { background:var(--primary-soft); border-color:var(--control-line-hover); }
+.forecast-btn:disabled { opacity:.55; cursor:default; }
+.forecast-btn:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
+/* Merge sandbox vehicle price button cleanly into score section heading */
+.forecast-score-section-head .forecast-vehicle-prices {
+  display:inline-flex; align-items:center; margin:0 10px 0 0; padding:3px 10px; min-height:28px;
+  border-radius:6px; font-size:12px; font-weight:600; flex:none; white-space:nowrap;
+}
 
 /* Dynamic forecast and historical workspaces share one persistent navigation. */
 .forecast-main-nav {
@@ -1069,7 +1114,18 @@ body.forecast-app.forecast-study-open > :is(.topbar,.app-shell,.skip-link,.toast
   position:relative; display:flex; flex-direction:column; flex:1 1 auto; min-height:0; background:#fff;
 }
 .forecast-study-panel iframe {flex:1; width:100%; height:100%; min-width:0; border:0; display:block}
-.forecast-study-panel > [role=status] {position:absolute; inset:0; padding:28px; color:var(--muted); background:#fff}
+@keyframes forecast-study-spin { to { transform:rotate(360deg); } }
+.forecast-study-panel > [role=status] {
+  position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px;
+  padding:28px; color:var(--ink-2); font-size:14px; font-weight:500; background:#fff;
+}
+.forecast-study-panel > [role=status]::before {
+  content:""; width:26px; height:26px; border:3px solid #dbe4f3; border-top-color:var(--primary);
+  border-radius:50%; animation:forecast-study-spin .8s linear infinite;
+}
+@media (prefers-reduced-motion:reduce) {
+  .forecast-study-panel > [role=status]::before { animation:none; border-color:var(--primary); opacity:.65; }
+}
 @media (max-width:760px) {
   :root {--workspace-nav-height:45px}
   .forecast-main-nav {position:relative; gap:0; padding:0}
@@ -1120,6 +1176,13 @@ body.forecast-app.forecast-study-open > :is(.topbar,.app-shell,.skip-link,.toast
   height:calc(var(--toolbar-height) + var(--navigation-height) + 1px);
   row-gap:0; margin:0; padding-inline:var(--navigation-gutter);
 }
+.planhub-embedded .forecast-study-open > .forecast-main-nav:not(:has(.forecast-research-tabs:not([hidden]))) {
+  display:flex; align-items:stretch; height:var(--workspace-nav-height, 52px);
+  margin:0; padding-inline:var(--navigation-gutter);
+}
+.forecast-study-open > .forecast-main-nav:not(:has(.forecast-research-tabs:not([hidden]))) > .forecast-report-tools {
+  margin-left:auto; align-self:center;
+}
 .planhub-embedded .forecast-study-open .forecast-research-tabs:not([hidden]) {
   grid-column:1/-1; position:static; align-self:stretch; align-items:stretch;
   height:auto; margin:0; padding:0; border:0; border-top:1px solid var(--line);
@@ -1128,5 +1191,8 @@ body.forecast-app.forecast-study-open > :is(.topbar,.app-shell,.skip-link,.toast
 @media (max-width:760px) {
   .planhub-embedded .forecast-study-open > .forecast-main-nav:has(.forecast-research-tabs:not([hidden])) {
     grid-template-columns:1fr 1fr; padding:0;
+  }
+  .planhub-embedded .forecast-study-open > .forecast-main-nav:not(:has(.forecast-research-tabs:not([hidden]))) {
+    height:45px; margin:0; padding:0;
   }
 }

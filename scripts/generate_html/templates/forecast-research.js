@@ -44,13 +44,14 @@
       else item.removeAttribute('aria-current');
     }
     const tabs = researchNav.querySelector('.forecast-research-tabs');
-    tabs.hidden = active !== 'research';
     for (const item of tabs.querySelectorAll('[data-research-view]')) {
       item.setAttribute('aria-pressed',String(item.dataset.researchView === (view === 'weights' ? 'overview' : view)));
     }
     const editor = tabs.querySelector('[data-weight-editor]');
     editor.hidden = view!=='weights';
     editor.textContent = view === 'weights' ? '方案对比' : '权重试算';
+    const visibleTabs = [...tabs.querySelectorAll('button')].filter(button => !button.hidden);
+    tabs.hidden = active !== 'research' || visibleTabs.length <= 1;
   }
 
   function researchMessage(event) {

@@ -410,7 +410,7 @@ const ComparisonLab=(()=>{
         const left=Math.max(39,num(top).length*7+11);
         const x=n=>labels.length===1?(end+left)/2:left+n*(end-left)/(labels.length-1);
         const y=n=>bottom-(n-low)*(bottom-12)/(top-low);
-        const count=Math.max(2,Math.floor((end-left)/48));
+        const count=Math.max(2,Math.min(labels.length,Math.floor((end-left)/56)));
         let svg='';
         for(let q=low;q<=top;q+=step){
           svg+='<path d="M'+left+' '+y(q)+'H'+end+'" stroke="var(--line)" stroke-dasharray="3 3"/><text x="'+(left-7)+'" y="'+(y(q)+4)+'" text-anchor="end">'+num(q)+'</text>';
@@ -423,11 +423,20 @@ const ComparisonLab=(()=>{
           svg+='<path d="'+d+'" stroke="'+palette[i]+'" fill="none" stroke-width="'+(i?2:2.7)+'" '+(i===1?'stroke-dasharray="5 3"':'')+'/>';
           a.forEach((v,n)=>{if(number(v)&&(labels.length<=20||!number(a[n-1])||!number(a[n+1])))svg+='<circle cx="'+x(n)+'" cy="'+y(v)+'" r="2.8" fill="'+palette[i]+'"/>'});
         });
-        plot.innerHTML='<svg tabindex="0" role="img" aria-label="实绩与方案预测量，'+labels[0]+' 至 '+labels.at(-1)+'" width="100%" height="'+h+'" fill="var(--muted)" font-size="11">'+svg+'<path class="cursor" stroke="var(--muted)" opacity=".6"/></svg>';
+        plot.innerHTML='<svg tabindex="0" role="img" aria-label="实绩与方案预测量，'+labels[0]+' 至 '+labels.at(-1)+'" width="100%" height="'+h+'" fill="var(--muted)" font-size="11">'+svg+'<path class="cursor" stroke="var(--primary)" stroke-width="1.5" stroke-dasharray="4 3" opacity=".8"/><g class="hover-dots"></g></svg>';
         function show(n){
           pos=Math.max(0,Math.min(n,labels.length-1));
-          plot.querySelector('.cursor').setAttribute('d','M'+x(pos)+' 8V'+bottom);
-          readout.textContent=labels[pos]+'　'+titles.map((t,i)=>t+' '+num(values[i][pos])).join('　');
+          const cx=x(pos);
+          plot.querySelector('.cursor').setAttribute('d','M'+cx+' 8V'+bottom);
+          const dots=values.map((a,i)=>number(a[pos])?'<circle cx="'+cx+'" cy="'+y(a[pos])+'" r="4.5" fill="var(--card)" stroke="'+palette[i]+'" stroke-width="2.2"/>':'').join('');
+          plot.querySelector('.hover-dots').innerHTML=dots;
+          const actualVal=values[0][pos];
+          const parts=titles.map((t,i)=>{
+            const v=values[i][pos];
+            if(i===0||!number(actualVal)||!number(v))return t+' '+num(v);
+            return t+' '+num(v)+'（偏差 '+delta(v-actualVal)+' 台）';
+          });
+          readout.textContent=labels[pos]+'　'+parts.join('　');
         }
         plot.onpointermove=e=>show(Math.round((e.clientX-plot.getBoundingClientRect().left-left)*(labels.length-1)/Math.max(1,end-left)));
         plot.onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();show(pos+(e.key==='ArrowLeft'?-1:1))}};
@@ -554,6 +563,34 @@ const ComparisonLab=(()=>{
         '<div class="run-controls"><button type="submit" value="single">仅此单车</button><button type="submit" value="quick" class="main">快速试算</button>'+
         '<button type="submit" value="full">完整回测</button></div></div></form>';
       const form=editor.querySelector('form');
+      const updateGroupBadges=()=>{
+        for(const group of form.querySelectorAll('details[data-group]')){
+          const k=group.dataset.group,schema=replay.schemas.get(k);
+          if(!schema)continue;
+          const {defaults}=schema;
+          let changed=0;
+          for(const key of Object.keys(defaults)){
+            const input=form.elements[k+'/'+key];
+            if(!input)continue;
+            const baselineVal=Math.round(defaults[key]*100000)/1000;
+            if(Number(input.value)!==baselineVal)changed++;
+          }
+          const summary=group.querySelector('summary');
+          let badge=summary?.querySelector('.drawer-changed-badge');
+          if(changed>0){
+            group.dataset.modified='true';
+            if(!badge&&summary){
+              badge=document.createElement('span');
+              badge.className='drawer-changed-badge';
+              summary.append(badge);
+            }
+            if(badge)badge.textContent='已改 '+changed+' 项';
+          }else{
+            delete group.dataset.modified;
+            badge?.remove();
+          }
+        }
+      };
       const ratio=()=>{
         const legacy=['previousLaunch','levels','adaptive'].includes(form.elements.scoring?.value);
         const lock=form.querySelector('[data-group="launch.lock"]');
@@ -564,6 +601,7 @@ const ComparisonLab=(()=>{
         const auto=form.elements.auto.value==='auto';
         el('pair').hidden=auto;form.elements.main.disabled=auto;
         el('pair').querySelector('output').value=100-Number(form.elements.main.value);
+        updateGroupBadges();
       };
       form.oninput=ratio;ratio();
       if(blocked){

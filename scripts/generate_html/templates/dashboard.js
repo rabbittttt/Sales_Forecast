@@ -1343,7 +1343,7 @@
       }).join('');
       return `<tr><th scope="row">${esc(label)}${currentLabel}${referenceLabel}</th><td class="forecast-ranking-weight"${baseWeight?` title="配置权重 ${esc(baseWeight)}"`:''}>${esc(weight)}</td>${values}</tr>`;
     }).join('');
-    const columns=candidates.map(()=>'<colgroup class="forecast-ranking-candidate" span="3"></colgroup>').join('');
+    const columns=candidates.map(()=>'<colgroup class="forecast-ranking-candidate"><col class="forecast-ranking-col-ref"><col class="forecast-ranking-col-score"><col class="forecast-ranking-col-contrib"></colgroup>').join('');
     return `<div class="forecast-ranking-scroll" tabindex="0" role="region" aria-label="${esc(title)}候选车型对比"><table class="forecast-ranking-table" style="--ranking-count:${candidates.length}" aria-label="${esc(title)}候选车型排名"><colgroup><col class="forecast-ranking-metric"><col class="forecast-ranking-percent"></colgroup>${columns}<thead><tr><th scope="colgroup" colspan="2" class="forecast-ranking-criteria">
         <div class="forecast-ranking-card"><div class="forecast-ranking-target">${targetName?`<b>${esc(targetName)}</b>`:''}<small>当前车型</small></div></div>
       </th>${headers}</tr><tr><th scope="col" class="forecast-ranking-metric-label">评分指标</th><th scope="col">${esc(weightLabel)}</th>${fields}</tr></thead><tbody>${rows}</tbody></table></div>`;
