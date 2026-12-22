@@ -131,14 +131,17 @@ class ResearchUITests(unittest.TestCase):
         page.locator('[data-dismiss]').click()
         self.assertEqual(page.locator('[data-compare]').count(), 0)
 
-    def test_mismatch_first_and_single_car_preview_keeps_completed_plan(self):
+    def steady_page(self, *, integrated=False):
         page = self.page("""
-            <select id="stage"><option>steady</option></select><main id="results"></main>
+            <select id="stage"><option>steady</option></select><select id="metric"><option>4W</option></select>
+            <main id="results"></main>
             <dialog id="parameters"></dialog>""")
         page.add_script_tag(content=(ROOT / 'comparison.js').read_text(encoding='utf-8'))
         # Only the expensive replay engine is stubbed. Initialization requires
         # executing it even when every point has a precomputed baseline.
-        page.evaluate("""()=>{
+        page.evaluate("""integrated=>{
+          document.body.classList.toggle('section-single', integrated);
+          window.production={steady:['m']};
           const rows=[0,1,2,3].map(i=>({id:String(i),activity:'v'+i,stage:'steady',metric:'4W',
               model:'v'+i,week:1,method:'m',label:'W1',prediction:100,baseline:i?100:99,
               mismatch:i===0,actual:100,check:'异常',asOf:'2026-01-01'}));
@@ -146,7 +149,7 @@ class ResearchUITests(unittest.TestCase):
             pointKey:r=>r.id,metricKey:r=>'q',dateKey:r=>r.id,
             create:()=>({schemas:new Map(),async calculate(row,cfg){
               this.schemas.set('steady',{defaults:{tier:1},labels:{tier:'车型'}});
-              return {q:{prediction:cfg.trend??100,series:[]}};
+              return {q:{prediction:cfg.trend??100,series:[['W1',cfg.trend??100]]}};
             }})
           };
           const el=id=>document.getElementById(id);
@@ -156,10 +159,37 @@ class ResearchUITests(unittest.TestCase):
             el('results').innerHTML=lab.toolbar()+'<button class="heat" data-entry="1" data-column="W1">v1</button><div id="single"></div>';
             lab.after();
           };
-          const lab=ComparisonLab.create({data,rows,el,escape:String,num:String,pct:String,delta:String,
+          const lab=ComparisonLab.create({data,rows,el,integrated,escape:String,num:String,pct:String,delta:String,
             accuracy:()=>0,render,partial:()=>{}});
           render();
-        }""")
+        }""", integrated)
+        return page
+
+    def test_single_car_can_add_c_before_b_without_enrolling_either_in_overview(self):
+        page = self.steady_page(integrated=True)
+        page.locator('.heat').click()
+        page.add_style_tag(content=(ROOT / 'report.css').read_text(encoding='utf-8'))
+        cards = page.locator('.single-kpi-grid')
+        buttons = cards.locator('button')
+        legend = page.locator('#plan-curve .curve-head span')
+        self.assertEqual(cards.locator('.actual').count(), 1)
+        self.assertEqual(buttons.evaluate_all("nodes=>nodes.map(n=>n.dataset.plan||n.dataset.config)"), ['0','1','2'])
+        self.assertEqual(cards.locator('.add').evaluate_all("nodes=>nodes.map(n=>getComputedStyle(n).borderStyle)"),
+                         ['dashed', 'dashed'])
+        self.assertEqual(legend.all_text_contents(), ['实绩', '方案 A'])
+        for index, value in ((2, '50'), (1, '80')):
+            cards.locator(f'.add[data-config="{index}"]').click()
+            self.assertEqual(page.locator('[data-trial][aria-pressed=true]').get_attribute('data-trial'), str(index))
+            page.locator('input[name=trend]').fill(value)
+            page.locator('[value=single]').click()
+            self.assertEqual(buttons.nth(index).get_attribute('data-plan'), str(index))
+            self.assertIn(value, buttons.nth(index).locator('strong').inner_text())
+            self.assertEqual(legend.all_text_contents(), ['实绩', '方案 A'] + (['方案 B'] if index == 1 else []) + ['方案 C'])
+        self.assertEqual(cards.locator('.add').count(), 0)
+        self.assertEqual(page.locator('.plan-row [data-plan]').count(), 1)
+
+    def test_mismatch_first_and_single_car_preview_keeps_completed_plan(self):
+        page = self.steady_page()
         page.locator('.add-plan[data-config="1"]').click()
         trend = page.locator('input[name=trend]')
         trend.fill('80')

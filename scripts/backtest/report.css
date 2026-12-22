@@ -540,7 +540,7 @@ body.section-single #plan-curve {min-height:340px}
 .cutoff-pill[aria-pressed=true] span {color:rgba(255,255,255,.9)}
 
 .single-kpi-grid {
-  display:grid; grid-template-columns:repeat(auto-fit, minmax(195px, 1fr)); gap:10px; margin-bottom:4px;
+  display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin-bottom:4px;
 }
 .single-kpi-card {
   display:flex; flex-direction:column; align-items:flex-start; justify-content:space-between; gap:4px;
@@ -550,7 +550,7 @@ body.section-single #plan-curve {min-height:340px}
 .single-kpi-card.actual {background:var(--surface-muted)}
 .single-kpi-card.plan.current {border-color:var(--primary); background:#f5f8ff}
 .single-kpi-card.add {
-  align-items:center; justify-content:center; text-align:center;
+  align-items:center; justify-content:center; text-align:center; font-weight:600;
   border-style:dashed; border-color:var(--control-line); background:var(--surface-muted); color:var(--muted);
 }
 .single-kpi-card.add:enabled:hover {background:var(--primary-soft); border-color:var(--primary); color:var(--primary-strong)}
@@ -591,9 +591,10 @@ body:not(.integrated) .ledger-toolbar {display:none}
 }
 .ledger-jump-btn:enabled:hover {background:var(--primary-soft); border-color:var(--primary); color:var(--primary-strong)}
 
-@media(max-width:600px){
+@media(max-width:880px){
   .single-kpi-grid {grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px}
-  .single-kpi-grid > .single-kpi-card:last-child:nth-child(odd) {grid-column:1 / -1; min-height:60px}
+}
+@media(max-width:600px){
   .single-kpi-card strong {font-size:18px}
   .single-nav-controls select {min-width:130px; flex:1}
   body.section-ledger #case-list {margin:10px 10px 0; padding:10px}

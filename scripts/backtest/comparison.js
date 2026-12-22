@@ -533,10 +533,13 @@ const ComparisonLab=(()=>{
         '</b></div><div id="plan-table"></div><p id="plan-note" class="muted"></p></div>'+
         '<div id="plan-curve"><p class="muted">正在读取同一截点的预测曲线…</p></div></div>';
       const table=()=>{
-        if(integrated && document.body.classList.contains('section-single')){
+        // The same iframe can switch from the overview without re-rendering this panel.
+        if(integrated){
           const baseScore=accuracy({...r,prediction:amount(r,0)});
           const cards='<div class="single-kpi-card actual"><span>'+escape(data.metrics[r.metric])+' · 实绩总量</span><strong>'+(!settled?(r.pending?'待结算':'缺实绩'):num(r.actual)+' <small>台</small>')+'</strong><em>'+escape(ts)+' · '+escape(r.method)+'</em></div>'+
-            ids.map(i=>{
+            codes.map((code,i)=>{
+              if(!configs[i])return '<button type="button" class="single-kpi-card add" data-config="'+i+
+                '" data-config-scope="single">＋ 添加方案 '+code+'</button>';
               const q=!i?amount(r,0):local(i)?.[metricKey(r)]?.prediction;
               const score=accuracy({...r,prediction:q});
               const biasVal=settled&&number(q)?q-r.actual:null;
@@ -546,8 +549,7 @@ const ComparisonLab=(()=>{
                 '<em class="acc-pill '+accTone(score)+'">'+(!i||r.skip||local(i)?pct(score):'试算中')+'</em></div>'+
                 '<strong>'+(!i||r.skip||local(i)?num(q):'试算中')+' <small>台</small></strong>'+
                 '<em class="kpi-bias">偏差 '+delta(biasVal)+' 台'+(pp===null?'':' · '+(pp>=0?'+':'')+pp+'pp')+'</em></button>';
-            }).join('')+
-            (ids.length<3?'<button type="button" class="single-kpi-card add" data-config="'+(ids.length===1?1:2)+'" data-config-scope="single"><strong>＋ 添加方案 '+codes[ids.length===1?1:2]+'</strong><em>自定义参数对比此车曲线</em></button>':'');
+            }).join('');
           el('plan-table').innerHTML='<div class="single-kpi-grid">'+cards+'</div>';
           return;
         }
