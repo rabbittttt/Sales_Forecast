@@ -25,7 +25,7 @@
 | 预测模块是否运行 | `modules/registry.py` 的 `MODULES`、`modules/sales_forecast.py` 的 `SalesForecastModule` |
 | 小订、首销开始与结束边界 | Python 的 `core/forecast_calendar.py`（`_small_order_stage`、`_forecast_stage`）；浏览器的 `smallStage`、`launchStage`；双端用例 `tests/test_forecast_contract.py` |
 | 小时快照、盘中推算、逐日分配 | `templates/forecast-math.js` 的 `smallHourlyForecast`、`intradayComponents`；按阶段查看 `templates/small-order-workspace.js`、`templates/launch-workspace.js`、`templates/steady-workspace.js` |
-| 订单 SQLite、Excel 选源与更新 | `core/order_source.py` 按文件选择版本，`core/data_paths.py` 的 `forecast_source_files` 统一供汇总、车型识别、动态扫描及原表读取使用。回归运行 `tests.test_order_sources` |
+| 订单 SQLite、Excel 选源与更新 | `core/order_source.py` 按报表选源，`core/order_reports.py` 校验只读快照，`core/forecast_reports.py` 提取预测使用的业务字段。`core/data_paths.py` 的 `forecast_source_files` 供汇总、车型识别、动态扫描及原表读取使用。回归运行 `tests.test_order_sources` 和 `tests.test_published_reports` |
 | 整理表、来源优先级、共享汇总 | 整理表表头在 `core/forecast_headers.py`，汇总在 `core/forecast_summary.py`、`tools/refresh_sales_forecast_data.py` 的 `forecast_signature` 和 `summary_is_current` |
 | 动态刷新与共享导入 | `server.py`、`core/live_server.py` 的 `LiveMonitor`、`core/external_imports.py` |
 | 顶部车型控件 | `templates/forecast-navigation.js`；在 `forecast-navigation.css`、`forecast-standalone.css` 中检索 `#subjectSelect` 和 `#forecastNavParameters` |

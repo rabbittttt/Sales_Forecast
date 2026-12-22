@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from core.order_source import ORDER_FILES, resolve_files
+from core.order_source import ORDER_FILES, PublishedReport, resolve_files
 
 
 CODE_ROOT = Path(__file__).resolve().parents[2]
@@ -32,7 +32,7 @@ def orders_input_directory(project_root: Path = PROJECT_ROOT) -> Path:
     return shared_data_root(project_root) / "订单汇总"
 
 
-def forecast_source_files(directory: Path, project_root: Path = PROJECT_ROOT) -> list[Path]:
+def forecast_source_files(directory: Path, project_root: Path = PROJECT_ROOT) -> list[Path | PublishedReport]:
     """Resolve once per inventory, in filename order even across different cache directories."""
     cache = assert_output_is_private(project_output_directory(project_root) / ".order-source", project_root)
     paths = resolve_files(directory, required=FORECAST_ORDER_NAMES, cache_dir=cache)

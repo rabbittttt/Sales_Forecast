@@ -1,11 +1,10 @@
 """Read order-preprocess workbooks without changing the shared input directory.
 
 The five applications ship independently. This module has no sibling-project
-dependencies. The cell table (not the lossy block subset) is authoritative.
+dependencies. Only legacy seven-table databases use the cell table.
 """
 from __future__ import annotations
 
-from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -13,8 +12,10 @@ import math
 import os
 from pathlib import Path
 import re
-import sqlite3
 import tempfile
+
+from core.forecast_reports import PublishedReport, SourceError
+from core.order_reports import catalog, open_source
 
 APP_ID = "forecast"
 ORDER_FILES = tuple(f"鸿蒙智行{name}.xlsx" for name in (
@@ -24,10 +25,6 @@ ORDER_FILES = tuple(f"鸿蒙智行{name}.xlsx" for name in (
 _NAMES = {name.casefold(): name for name in ORDER_FILES}
 _NAMES["鸿蒙智行首销订单节奏.xlsx"] = ORDER_FILES[5]
 _NAMES.update({key.removeprefix("鸿蒙智行"): value for key, value in _NAMES.items()})
-
-
-class SourceError(RuntimeError):
-    """No usable snapshot. The caller must not replace published data."""
 
 
 def mode():
@@ -187,20 +184,31 @@ def resolve_files(directory, *, required=(), cache_dir=None, only=None):
                 if selected == "sqlite":
                     raise SourceError("缺数据：未找到 order-preprocess.sqlite3") from None
             else:
-                if cache_dir is None:
-                    base = db.parent.parent if db.parent.name == "order-preprocess" else db.parent
-                    data = os.getenv("PLANHUB_APP_DATA_DIR") or base / APP_ID
-                    cache_dir = Path(data) / ".order-source"
-                with closing(sqlite3.connect(db.as_uri()+"?mode=ro", uri=True, timeout=1)) as conn:
-                    conn.execute("PRAGMA query_only=ON")
-                    conn.execute("BEGIN")
-                    records = _latest(conn, families)
+                with open_source(db) as conn:
+                    reports = catalog(conn)
+                    if reports is None:
+                        records = _latest(conn, families)
+                        if cache_dir is None:
+                            base = db.parent.parent if db.parent.name == "order-preprocess" else db.parent
+                            data = os.getenv("PLANHUB_APP_DATA_DIR") or base / APP_ID
+                            cache_dir = Path(data) / ".order-source"
+                    else:
+                        records = {name.casefold(): r for name, r in reports.items() if family(name) in families}
                     if selected == "sqlite":
                         missing = missing_names(records, required)
                         if missing:
                             raise SourceError("缺数据：" + "、".join(missing))
-                    for key, record in records.items():
-                        files[key] = _materialize(conn, db, record, Path(cache_dir))
+                    if reports is None:
+                        for key, record in records.items():
+                            files[key] = _materialize(conn, db, record, Path(cache_dir))
+                    else:
+                        # A business report already covers its complete period range.
+                        # Do not merge an old Excel archive into the same family.
+                        covered = {family(key) for key in records}
+                        files = {k: v for k, v in files.items() if family(k) not in covered}
+                        for key, record in records.items():
+                            files[key] = PublishedReport(db, record["file_name"], record["report_id"],
+                                                         record["revision"])
         return sorted(files.values(), key=lambda p: p.name)
     except SourceError:
         raise

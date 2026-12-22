@@ -31,6 +31,11 @@ def _database(path, query):
     # only the version/catalogue and release the handle before any rebuild.
     try:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.1)) as db:
+            if query is None:
+                db.execute("BEGIN")
+                if db.execute("SELECT 1 FROM sqlite_schema WHERE name='op2_contract'").fetchone():
+                    return tuple(db.execute("SELECT file_name,report_id,revision FROM op2_current ORDER BY file_name"))
+                query = "SELECT file_name,run_id,file_id,saved_at FROM run_file"
             return stamp, tuple(db.execute(query))
     except sqlite3.Error:
         return stamp, _stat(Path(str(path) + "-wal")), "busy"
@@ -63,9 +68,7 @@ class InputProbe:
                     _database(self.campaigns, "SELECT published_revision FROM draft WHERE id=1"))
         orders = None
         if mode() != "excel":
-            orders = _stat(self.order_db)
-            if orders and Path(str(self.order_db) + "-wal").exists():
-                orders = _database(self.order_db, "SELECT file_name,run_id,file_id,saved_at FROM run_file")
+            orders = _database(self.order_db, None)
         try:
             config = (self.root / "config.json").read_bytes()
         except FileNotFoundError:

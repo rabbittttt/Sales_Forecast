@@ -20,6 +20,7 @@ import time
 from typing import Callable
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
+from core.forecast_reports import PublishedReport
 from core.release import page_revision
 from core.refresh_history import RefreshHistory, changed_files
 from core.live_versions import previous_published_page
@@ -64,6 +65,10 @@ def scan_inputs(input_dir: Path, project_root: Path = PROJECT_ROOT) -> InputSnap
     for path in paths:
         if path.name.startswith(("~$", ".")) or path.name in {FORECAST_SUMMARY_NAME, LEGACY_NAME}:
             continue
+        if isinstance(path, PublishedReport):
+            # A catalogue entry has a revision, no Excel file to stat/validate.
+            workbooks[path.database / (path.name + ".op2")] = (path.report_id, int(path.revision, 16))
+            continue
         try:
             info = path.stat()
         except FileNotFoundError:
@@ -102,6 +107,8 @@ def _input_changes(old: InputSnapshot, new: InputSnapshot) -> tuple[str, bool]:
         reasons.append("预测配置变化")
     if any(Path(name).suffix.lower() in {".sqlite3", ".sqlite", ".db", ".json"} and Path(name).name != "config.json" for name in changed):
         reasons.append("小订与首销发布数据变化")
+    if any(Path(name).suffix == ".op2" for name in changed):
+        reasons.append("订单预处理报表更新")
     workbooks = [Path(name).stem for name in changed if Path(name).suffix.lower() == ".xlsx"]
     if workbooks:
         categories = ("首销期订单节奏", "小订退订分析", "小订选配比例", "锁单选配比例", "大定选配比例",

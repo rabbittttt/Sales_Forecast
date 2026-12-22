@@ -49,6 +49,7 @@ from core.campaign_source import (campaign_sheet_names, campaign_batch, check_cu
                                   edition_signature, is_edition, open_source, published_path)
 from core.summary_temp import cleanup_stale_refreshes, publication_lock, stage_excel
 from core.discovery import subjects_from_sources
+from core.forecast_reports import PublishedReport, fill_rows
 from core.forecast_summary import visible_target_names
 from core.data_paths import (ORDER_FILE_KEYWORDS, forecast_source_files, orders_input_directory, model_information_directory,
                              forecast_summary_path, forecast_database_path, excel_cache_directory, assert_output_is_private,
@@ -71,6 +72,8 @@ REFRESH_CODE_DEPENDENCIES = (
     GENERATE_HTML_ROOT / "core" / "model_identity.py",
     GENERATE_HTML_ROOT / "core" / "data_paths.py",
     GENERATE_HTML_ROOT / "core" / "order_source.py",
+    GENERATE_HTML_ROOT / "core" / "order_reports.py",
+    GENERATE_HTML_ROOT / "core" / "forecast_reports.py",
     GENERATE_HTML_ROOT / "core" / "forecast_summary.py",
     GENERATE_HTML_ROOT / "core" / "forecast_diagnostics.py",
     GENERATE_HTML_ROOT / "core" / "excel.py",
@@ -1100,7 +1103,7 @@ def publish_summary_pair(temporary, output, staged_db, database, resources):
         raise
 
 
-def forecast_order_files(directory: Path) -> list[Path]:
+def forecast_order_files(directory: Path) -> list[Path | PublishedReport]:
     return [path for path in forecast_source_files(directory) if any(key in path.name for key in ORDER_FILE_KEYWORDS)]
 
 
@@ -1123,6 +1126,9 @@ def forecast_page_metadata(workbook, directory, inventory):
     for path in paths:
         if path in inventory:
             names, values = inventory[path]
+        elif isinstance(path, PublishedReport):
+            names, _ = path.read(subjects_only=True)
+            values = []
         else:
             try:
                 with path.open("rb") as stream:
@@ -1146,6 +1152,9 @@ def forecast_page_metadata(workbook, directory, inventory):
 def forecast_database_signature(source, mapping, directory, as_of_date):
     facts = [forecast_signature(source, mapping, directory, as_of_date), str(directory.resolve())]
     for path in subject_files(directory):
+        if isinstance(path, PublishedReport):
+            facts.append(path.identity)
+            continue
         stat = path.stat()
         facts.append((str(path.resolve()), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
     for module in ("discovery.py", "summary_sqlite.py", "models.py"):
@@ -1172,7 +1181,8 @@ def forecast_signature(source, mapping, directory, as_of_date, *, legacy=False):
     inputs = [source, mapping, *forecast_order_files(directory)]
     if legacy:
         inputs.extend(REFRESH_CODE_DEPENDENCIES)
-    facts = [edition_signature(path) if is_edition(path) else
+    facts = [path.identity if isinstance(path, PublishedReport) else
+             edition_signature(path) if is_edition(path) else
              (str(path.resolve()), path.stat().st_size, path.stat().st_mtime_ns) for path in inputs]
     if not legacy:
         # Identical calculation code can be installed in a new release directory
@@ -1263,6 +1273,20 @@ def append_forecast_inputs(workbook, source, mapping_path, orders_dir, as_of_dat
 
     for path, kind in [(source, "历史"), (mapping_path, "映射"), *[(path, "订单") for path in forecast_order_files(orders_dir)]]:
         file_started = perf_counter()
+        if isinstance(path, PublishedReport):
+            names, tables = path.read()
+            if inventory is not None:
+                inventory[path] = names, []
+            group = source_group(kind, path.name)
+            for label, rows in tables.items():
+                source_counters[group] += 1
+                name = f"源_{group}_{source_counters[group]:03d}"
+                target = workbook.create_sheet(name)
+                fill_rows(target, rows)
+                directory.append([kind, path.name, label, target.title, target.max_row, target.max_column])
+            LOGGER.debug("[销量汇总来源耗时] 订单报表=%s | SQL 读取与整理 %.2fs",
+                         path.name, perf_counter() - file_started)
+            continue
         book = (open_source(path, read_only=False, data_only=True) if preserve_layout or is_edition(path)
                 else load_data_workbook(path, assert_output_is_private(
                     cache_dir if cache_dir is not None else excel_cache_directory())))

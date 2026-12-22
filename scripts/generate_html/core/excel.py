@@ -23,6 +23,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles.numbers import is_date_format
 from openpyxl.utils.cell import get_column_letter, coordinate_to_tuple
 
+from core.forecast_reports import PublishedReport, SourceError
 from core.data_paths import assert_output_is_private, excel_cache_directory, forecast_source_files
 from core.model_identity import aggregate_generation_name
 
@@ -1451,7 +1452,7 @@ class WorkbookView:
 
 @dataclass
 class WorkbookItem:
-    path: Path
+    path: Path | PublishedReport
     workbook: Any
 
 
@@ -1484,10 +1485,13 @@ class WorkbookStore:
             LOGGER.warning("输入目录中没有找到 .xlsx 文件: %s", self.input_dir)
         for path in paths:
             try:
-                workbook = (load_data_workbook(path, self.cache_dir)
+                workbook = (path.workbook_view() if isinstance(path, PublishedReport) else
+                            load_data_workbook(path, self.cache_dir)
                             if data_only_view else load_workbook(path, data_only=True, read_only=False))
                 self.items.append(WorkbookItem(path=path, workbook=workbook))
                 LOGGER.debug("已读取 Excel: %s（%d 个 Sheet）", path.name, len(workbook.sheetnames))
+            except SourceError:
+                raise
             except Exception as exc:
                 message = f"Excel读取失败: {path.name}: {exc}"
                 self.load_errors.append(message)
