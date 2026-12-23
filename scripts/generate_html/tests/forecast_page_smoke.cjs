@@ -41,9 +41,11 @@ function reportFixture() {
   point(1,'择优规则',100,90);
   point(1,'典型进度',100,100);
   point(2,'进度法',0,5);
+  point(3,'进度法',null,10);
   point(3,'参数法',null,10);
   point(7,'进度法',100,null);
   point(10,'进度法',null,15,true);
+  point(11,'进度法',100,250);
   point(11,'参数法',100,250);
   for(const day of [5,14,21,28,32,35,38,39,41])point(day,'进度法',100,100+day);
   for(const day of [3,6,12,23,34,41,42,44])point(day,'进度法',100,100-day,false,'B',45);
@@ -74,26 +76,22 @@ async function checkResearchNav({page,frame},origin) {
   const tab = mode => frame.locator('[data-workspace-view="' + mode + '"]');
   const embedded = frame.frameLocator('#forecastStudyFrame');
   const before = await frame.locator('#subjectSelect').inputValue();
-  const section = view => frame.locator('[data-research-view="'+view+'"]');
+  const view = id => embedded.locator('[data-view="'+id+'"]:visible').first();
   assert.deepEqual(await frame.locator('.forecast-main-nav > button').allTextContents(),['销量预测','预测研究']);
-  assert.deepEqual(await frame.locator('[data-research-view]').allTextContents(),['单车方案对比','整体回测','逐活动明细']);
+  assert.equal(await frame.locator('.forecast-research-tabs,[data-research-view]').count(),0);
   assert.equal(await frame.locator('#forecastSandboxActions a').count(),0);
   for (const width of [390,1440]) {
     await page.setViewportSize({width,height:900});
     const nav = frame.locator('.forecast-main-nav');
-    assert(!await section('single').isVisible());
-    assert(!await section('overview').isVisible());
-    assert(!await section('ledger').isVisible());
     await tab('research').click();
     assert.equal(await nav.locator('.brand-mark').count(),0);
-    if (width === 1440 && await frame.evaluate(() => document.documentElement.classList.contains('planhub-embedded'))) {
-      const navBox = await nav.boundingBox();
-      assert(navBox && Math.abs(navBox.height - 121) <= 1, 'embedded research nav must stay at 121px, got ' + navBox?.height);
-    }
+    const navBox = await nav.boundingBox();
+    assert(navBox && navBox.height >= 44 && navBox.height <= 64, 'expected one workspace navigation row');
     {
-      const control=section('single');
-      await embedded.locator('#single').filter({hasText:'单车方案对比'}).waitFor();
-      assert.equal(await section('single').getAttribute('aria-pressed'),'true');
+      await embedded.locator('body.section-overview').waitFor();
+      await view('matrix').waitFor();
+      assert.equal(await frame.locator('#forecastStudyFrame').count(),1);
+      assert.equal(await embedded.locator('#stage').inputValue(),'launch');
       assert(!await embedded.locator('.heat-wrap').isVisible());
       const tools=frame.locator('.forecast-report-tools');
       await tools.getByText('数据截止 2026-11-13').waitFor();
@@ -106,12 +104,12 @@ async function checkResearchNav({page,frame},origin) {
         building=false;
         await embedded.locator('.report-meta').filter({hasText:'updated'}).waitFor();
       }
-      await section('overview').click();
-      await frame.locator('[data-research-view="overview"][aria-pressed="true"]').waitFor();
+      await view('matrix').click();
       await embedded.locator('.heat-wrap').waitFor({state:'visible'});
       {
         const cells=embedded.locator('.matrix .heat');
-        assert.deepEqual(await embedded.locator('#method option').allTextContents(),['全部方法','进度法','参数法']);
+        assert.deepEqual(await embedded.locator('#method option').allTextContents(),['进度法','参数法']);
+        assert.equal(await embedded.locator('#method').inputValue(),'进度法');
         const axis=embedded.locator('.matrix thead');
         const mode=id=>embedded.locator('[data-timeline="'+id+'"]');
         assert.equal(await mode('key').getAttribute('aria-pressed'),'true');
@@ -132,21 +130,18 @@ async function checkResearchNav({page,frame},origin) {
         assert.deepEqual(await days('A'),['D5','D11','D21','D32','D38']);
         assert.deepEqual(await days('B'),['D12','D23','D34','D41']);
         assert.deepEqual(await days('C'),['D1','D4','D6']);
-        assert.equal(await embedded.locator('.matrix [title="收官日不参与预测"]').count(),2);
-        await embedded.locator('.matrix tbody').filter({hasText:'测试车型 B'}).locator('[data-day="D23"]').click();
-        assert.match(await embedded.locator('#selected-car-bar').textContent(),/D23 收盘/);
+        assert.equal(await embedded.locator('.matrix [title="收官日不参与预测"]').count(),1);
         await frame.locator('#forecastStudyFrame').evaluate(el => { el.__sameFrameCheck = true; });
-        await embedded.locator('#selected-car-bar [data-open-section="single"]').click();
-        await frame.locator('[data-research-view="single"][aria-pressed="true"]').waitFor();
+        await embedded.locator('.matrix tbody').filter({hasText:'测试车型 B'}).locator('[data-day="D23"]').click();
+        await embedded.locator('body.section-single').waitFor();
         assert(await embedded.locator('#single').isVisible());
         assert(!await embedded.locator('.heat-wrap').isVisible());
         assert.equal(await frame.locator('#forecastStudyFrame').evaluate(el => !!el.__sameFrameCheck),true);
-        assert.match(await embedded.locator('#single h2').textContent(),/D23 收盘/);
+        assert.match(await embedded.locator('#single').innerText(),/D23 收盘/);
         await embedded.locator('#single [data-entry]').click();
         assert.match(await embedded.locator('#detail h2').textContent(),/D23 收盘/);
         await embedded.locator('#detail [data-close]').click();
-        await section('overview').click();
-        await frame.locator('[data-research-view="overview"][aria-pressed="true"]').waitFor();
+        await view('back').click();
         assert(await embedded.locator('.heat-wrap').isVisible());
         if(width===390){
           const toggle=embedded.locator('#filterToggle');
@@ -159,7 +154,7 @@ async function checkResearchNav({page,frame},origin) {
         await mode('key').click();
         // D35 is also seven days before closing. Count the single prediction once.
         assert.equal(await embedded.locator('.matrix .heat[title*="D35 收盘"]').count(),2);
-        assert.match(await embedded.locator('.heat-title').first().innerText(),/有效记录 8 \/ 11/);
+        assert.match(await embedded.locator('.heat-title').first().innerText(),/有效记录 7 \/ 10/);
         await mode('daily').click();
         assert.match(await axis.innerText(),/D10 收盘/);
         for(const state of ['实绩为零','未出数','待结算','缺实绩','0%'])assert((await cells.allTextContents()).includes(state));
@@ -168,47 +163,42 @@ async function checkResearchNav({page,frame},origin) {
         await mode('key').click();
         assert.equal(await embedded.locator('#point').inputValue(),'');
         await embedded.locator('#point').selectOption('D1 收盘');
-        assert.deepEqual(await cells.allTextContents(),['80%','90%']);
+        assert.deepEqual(await cells.allTextContents(),['80%']);
+        await embedded.locator('#method').selectOption('参数法');
+        assert.deepEqual(await cells.allTextContents(),['90%']);
         assert(await embedded.locator('body').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
         await embedded.locator('[data-measure=error]').click();
-        assert.deepEqual(await cells.allTextContents(),['+20','-10']);
+        assert.deepEqual(await cells.allTextContents(),['-10']);
+        await embedded.locator('#method').selectOption('进度法');
+        assert.deepEqual(await cells.allTextContents(),['+20']);
         await embedded.locator('#point').selectOption('D2 收盘');
         assert.deepEqual(await cells.allTextContents(),['+5']);
         await embedded.locator('#point').selectOption('D1 收盘');
         await cells.first().click();
-        await section('single').click();
         await embedded.locator('#single').filter({hasText:'80%'}).waitFor();
         await embedded.locator('#single [data-entry]').click();
         await embedded.locator('#detail').filter({hasText:'准确率 80%'}).waitFor();
         await embedded.locator('#detail [data-close]').click();
-        await embedded.locator('#single [data-open-section="overview"]').count();
-        await section('overview').click();
-        await frame.locator('[data-research-view="overview"][aria-pressed="true"]').waitFor();
-        await section('ledger').click();
-        await frame.locator('[data-research-view="ledger"][aria-pressed="true"]').waitFor();
+        await view('back').click();
+        await view('ledger').click();
         const ledger=embedded.locator('#case-list');
         assert.equal(await ledger.evaluate(d=>d.open),true);
         assert(await ledger.isVisible());
         await ledger.locator('[data-entry]').first().click();
         await embedded.locator('#detail [data-close]').click();
-        await section('single').click();
-        await frame.locator('[data-research-view="single"][aria-pressed="true"]').waitFor();
-        assert.equal(await embedded.locator('#single').count(),1);
+        await tab('research').click();
+        assert(await ledger.isVisible(), 'Repeated navigation must not reset the active report view');
+        assert.equal(await frame.locator('#forecastStudyFrame').evaluate(el => !!el.__sameFrameCheck),true);
       }
-      const bounds=await control.boundingBox();
+      const bounds=await tab('research').boundingBox();
       assert(bounds.x>=0 && bounds.x+bounds.width<=width && bounds.height>=36);
-      const overviewBounds=await section('overview').boundingBox();
-      assert(overviewBounds && overviewBounds.x>=0 && overviewBounds.x+overviewBounds.width<=width && overviewBounds.height>=36);
-      const ledgerBounds=await section('ledger').boundingBox();
-      assert(ledgerBounds && ledgerBounds.x>=0 && ledgerBounds.x+ledgerBounds.width<=width && ledgerBounds.height>=36);
       assert(await nav.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
       assert.equal(await tab('research').getAttribute('aria-current'),'page');
-      assert.equal(await control.getAttribute('aria-pressed'),'true');
       assert(!await frame.locator('.topbar').isVisible());
       assert(!await frame.locator('.app-shell').isVisible());
       const query=new URL(await frame.locator('#forecastStudyFrame').getAttribute('src')).searchParams;
       assert.equal(query.has('study'),false);
-      assert.equal(query.get('section'),'single');
+      assert.equal(query.get('section'),'overview');
     }
     assert.equal(await frame.locator('[data-weight-editor]:visible').count(),0);
     if (width === 390) {
@@ -216,7 +206,7 @@ async function checkResearchNav({page,frame},origin) {
       await frame.evaluate(() => history.back());
       await frame.locator('.topbar').waitFor();
       await tab('research').click();
-      await embedded.locator('#single').waitFor();
+      await embedded.locator('body.section-overview').waitFor();
     }
     // PlanHub retains the forecast iframe while visiting another application.
     const workspace = await frame.locator('.forecast-workspace').elementHandle();

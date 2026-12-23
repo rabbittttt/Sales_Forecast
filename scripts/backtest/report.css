@@ -237,29 +237,6 @@ dialog details {margin-top:14px}
 }
 .comparison-tools,.curve-head,.drawer-title {justify-content:space-between}
 .comparison-tools button,.drawer-title button,.drawer-end button {font-size:13px}
-.run-controls [data-common][aria-pressed=true] {background:var(--primary-soft);color:var(--primary-strong);border-color:var(--primary)}
-.plan-row {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:6px 0 10px}
-.plan-row button {
-  display:flex; align-items:center; align-content:center; flex-wrap:wrap; gap:3px 10px; min-height:48px; padding:7px 12px;
-  white-space:normal; text-align:left; font-size:13px;
-}
-.plan-row b {font-size:18px; letter-spacing:-.3px}
-.plan-row small {font-weight:400; color:var(--ink-2); font-size:11.5px; line-height:1.3}
-.plan-delta {font-size:12px; font-weight:500}
-.plan-row small span {display:inline-block;white-space:nowrap}
-.plan-counts {display:inline-flex; gap:2px 10px; flex-wrap:wrap}
-.stability {margin:-4px 0 10px; font-size:12px; color:var(--ink-2)}
-.stability summary {cursor:pointer; color:var(--primary-strong)}
-.stability p {margin:6px 0}
-.stability span {font-weight:600}
-.plan-row [aria-pressed=true] {border-color:var(--primary); background:var(--primary-soft); color:var(--primary-strong)}
-.plan-row .add-plan {
-  border-style:dashed; border-color:var(--control-line); background:var(--surface-muted);
-  color:var(--muted); font-weight:500; align-items:center; align-content:center; justify-content:center;
-}
-.plan-row .add-plan:enabled:hover {background:var(--primary-soft); border-color:var(--primary); color:var(--primary-strong)}
-.plan-row.two-plans {grid-template-columns:repeat(2,minmax(0,1fr))}
-.plan-row.two-plans .add-plan {order:3; grid-column:1 / -1; align-items:center; min-height:36px; padding:5px}
 .plan-dot,.curve-head i {display:inline-block; background:var(--ink-plan); width:9px; height:9px; border-radius:50%; margin-right:6px}
 .job {margin:6px 0 12px; color:var(--ink-2); font-size:12px}
 .job button {min-height:28px; font-size:12px}
@@ -282,20 +259,7 @@ dialog details {margin-top:14px}
 }
 .single-actions button[data-entry].main:enabled:hover {background:var(--primary-strong); border-color:var(--primary-strong); text-decoration:none}
 .single .heat-title .single-actions button {margin-left:0}
-body:not(.integrated) :is(.selected-car-bar, [data-open-section]) {display:none}
-.selected-car-bar {
-  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px;
-  margin-top:10px; padding:8px 12px; border:1px solid var(--line); border-radius:10px;
-  background:var(--surface-muted); font-size:12.5px; color:var(--ink-2);
-}
-.selected-car-bar button {min-height:30px; padding:4px 12px; font-size:12px}
-body.section-overview #single {display:none}
-body.section-overview .heat-wrap {max-height:clamp(380px, calc(100dvh - 300px), 780px)}
-body.section-single :is(.heat-tools, .heat-wrap, .heat-foot, .selected-car-bar, .stability) {display:none}
-body.section-single #single {margin:8px -12px -12px; padding:14px 16px 18px}
-body.section-single #plan-curve {min-height:300px}
 @media(max-width:600px){
-  body.section-overview .heat-wrap {max-height:clamp(340px, 60dvh, 560px)}
   .single-actions {margin-left:0; width:100%; justify-content:space-between}
 }
 .single-grid {display:grid; grid-template-columns:minmax(320px,1fr) minmax(0,2fr); gap:24px}
@@ -339,21 +303,10 @@ body.section-single #plan-curve {min-height:300px}
 .drawer-end .run-controls button {padding:0 6px}
 @media(max-width:880px){
   .single-grid {grid-template-columns:100%;gap:14px}
-  .plan-row button {padding:7px 10px}
-  .plan-row b {font-size:17px}
 }
 @media(max-width:600px){
-  .plan-row {gap:6px}
-  .plan-row button {min-height:42px; padding:6px 6px; gap:2px 4px; font-size:12px; flex-direction:column; align-items:start; align-content:center}
-  .plan-row b {font-size:15px}
   .plan-delta {font-size:11px}
   .plan-counts {gap:1px 8px}
-  .plan-row button[data-plan] {align-content:flex-start}
-  .plan-row button[data-plan]>span:first-child {line-height:1.25}
-  .plan-row small .same-base {display:block}
-  .plan-row small span {max-width:100%; white-space:normal}
-  .plan-row .add-plan {align-items:center; justify-content:center; text-align:center}
-  .plan-row small {font-size:10.5px;flex-basis:auto;overflow-wrap:anywhere;max-width:100%}
   .single-grid td,.single-grid th {padding:8px 4px}
   .run-controls {width:100%; gap:6px}
   .run-controls button {padding-inline:7px; flex:auto}
@@ -366,8 +319,6 @@ body.section-single #plan-curve {min-height:300px}
   .drawer-end .run-controls button {flex-basis:0; min-width:82px}
 }
 
-/* The fleet slice belongs to the overview only. Keep the single-car workbench full width. */
-body.section-single .fleet {display:none}
 .fleet {border-block:1px solid var(--line); margin:10px 0 12px; padding:8px 0}
 .fleet-head,.fleet-legend {display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px}
 .fleet-head>button {border:0; color:var(--primary-strong); font-size:12px; min-height:30px; padding:0 6px}
@@ -426,7 +377,6 @@ body.section-single .fleet {display:none}
   .fleet-legend {gap:0 8px}
 }
 
-/* --- 3-Tab Research Redesign: single-line filters, full-width single-car workbench, full-screen ledger --- */
 .basis-trigger {
   min-height:26px; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:500;
   color:var(--ink-2); background:var(--surface-muted); border:1px solid var(--control-line);
@@ -480,31 +430,10 @@ body.section-single .fleet {display:none}
   body.integrated.report-page .report-status .basis-trigger {margin-left:auto; min-height:24px; padding:1px 8px; font-size:11px}
 }
 
-/* Hide legacy bottom appendix/CSV links in integrated mode (relocated into modal & Tab 3) */
+/* The ledger and the scope dialog own the source links. */
 body.integrated > details:not(#case-list),
 body.integrated > p {display:none}
 
-/* Tab 1: Overview — maximized heatmap + sticky selected-car footer bar */
-body.section-overview #case-list {display:none}
-body.section-overview .panel > .heat-title {display:none}
-body.section-overview .heat-wrap {max-height:clamp(400px, calc(100dvh - 280px), 780px)}
-body.section-overview .selected-car-bar {
-  position:sticky; bottom:0; z-index:6; margin:10px -12px -12px; padding:9px 14px;
-  border:0; border-top:1px solid var(--control-line); border-radius:0 0 18px 18px;
-  background:rgba(255,255,255,.97); backdrop-filter:blur(6px);
-  box-shadow:0 -4px 14px rgba(15,23,42,.05);
-}
-
-/* Tab 2: Dedicated Single-Car Workbench (NO cohort accuracy bar!) */
-body.section-single #case-list,
-body.section-single .panel > .heat-title,
-body.section-single .comparison-tools,
-body.section-single .plan-row,
-body.section-single .stability,
-body.section-single .heat-tools,
-body.section-single .heat-wrap,
-body.section-single .heat-foot,
-body.section-single .selected-car-bar {display:none}
 body.section-single .panel {padding:0; overflow:hidden}
 body.section-single #single {margin:0; padding:14px 16px 18px; border-top:0}
 body.section-single #single > .heat-title {display:none}
@@ -559,8 +488,6 @@ body.section-single #plan-curve {min-height:340px}
 .single-kpi-card strong small {font-size:12px; font-weight:400; color:var(--muted)}
 .single-kpi-card em {font-style:normal; font-size:12px; color:var(--ink-2)}
 
-/* Tab 3: Full-Screen Anomaly & Audit Ledger */
-body.section-ledger main#results {display:none}
 body.section-ledger #case-list {
   display:block; margin:var(--dashboard-gap) var(--navigation-gutter) 0; padding:14px;
 }
@@ -598,4 +525,147 @@ body:not(.integrated) .ledger-toolbar {display:none}
   .single-kpi-card strong {font-size:18px}
   .single-nav-controls select {min-width:130px; flex:1}
   body.section-ledger #case-list {margin:10px 10px 0; padding:10px}
+}
+/* One scope for the portfolio, time matrix and car drill-down. */
+#stage-tabs,.views,.impact-tools,.time-tools,.more-stats,.search-scope {
+  display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px;
+}
+#stage-tabs {background:var(--card); padding:0 var(--navigation-gutter); border-bottom:1px solid var(--line)}
+#stage-tabs button,.views button {
+  min-height:44px; padding:0 12px; color:var(--ink-2); border:none; border-radius:0;
+}
+#stage-tabs button[aria-pressed=true],.views button[aria-pressed=true] {
+  color:var(--primary-strong); box-shadow:inset 0 -3px var(--primary);
+}
+body:not(.section-ledger) #case-list {display:none}
+body #filters select {max-width:195px}
+body .summary-panel {
+  padding:12px 16px; border:1px solid var(--line); background:var(--card);
+  border-radius:14px; margin-bottom:12px;
+}
+.summary-panel .comparison-tools {margin:0 0 12px}
+.summary-panel .comparison-tools button,.more-stats button,.single-actions button {min-height:32px;border-radius:8px}
+.scope-label {font-size:14px; font-weight:650; color:var(--ink)}
+.overview-grid {display:grid; grid-template-columns:minmax(320px,36%) minmax(0,1fr); gap:20px}
+.overview-grid .fleet {border:0; margin:0; padding:0}
+.plan-list {min-width:0; padding-right:18px; border-right:1px solid var(--line)}
+.plan-list .fleet-head {justify-content:space-between; margin-bottom:8px}
+.plan-list .measure {margin-left:0}
+.plan-list .fleet-head strong {color:var(--primary-strong)}
+.overview-plot {display:flex; flex-direction:column; min-width:0}
+.overview-plot .fleet-legend {justify-content:flex-end}
+.fleet-legend strong {margin-right:auto;font-size:14px}
+.overview-plot .fleet-trend {min-height:138px}
+.overview-plot small {font-size:11px}
+.plan-row {display:grid;gap:6px}
+.plan-row button {
+  display:flex; align-items:center; gap:10px; padding:8px 10px; min-height:58px;
+  border:1px solid var(--line); border-radius:9px; text-align:left; font-size:13px;
+}
+.plan-row [aria-pressed=true] {background:var(--primary-soft);border-color:var(--primary)}
+.plan-code {color:var(--plan); background:color-mix(in srgb,var(--plan) 10%,white); padding:3px 7px;border-radius:5px}
+.plan-score {margin-left:auto;text-align:right}
+.plan-score b {font-size:22px; color:var(--plan);letter-spacing:-.4px}
+.plan-row small {font-size:12px; display:block;font-weight:400}
+.plan-row .plan-id,.plan-row small {white-space:normal;overflow-wrap:anywhere}
+.more-stats {margin-top:6px; font-size:12px; color:var(--muted)}
+.more-stats button {font-size:12px;padding:4px 8px;min-height:26px}
+.more-stats [aria-pressed=true],button[data-validation][aria-pressed=true] {background:var(--primary-soft); color:var(--primary-strong); border-color:var(--primary)}
+.stability {flex:1;min-width:110px}
+.stability div {margin:6px 0}
+.stability[open] {flex-basis:100%}
+.views {border-bottom:1px solid var(--line); margin:-12px -12px 0; padding:0 14px;gap:8px}
+.views button {font-size:14px; font-weight:600; padding:0 8px}
+.views small {margin-left:auto}
+.impact-tools,.time-tools {margin-block:9px; font-size:13px}
+.impact-tools strong {font-weight:650;font-size:14px}
+.time-tools:empty {display:none}
+.time-tools .timeline {margin:0}
+.time-tools label {display:flex;align-items:center;gap:6px;white-space:nowrap}
+.time-tools select {min-height:30px;width:auto;max-width:205px;font-size:12px}
+.time-tools button {font-size:12px;min-height:26px;padding:0 10px}
+.time-tools {gap:4px 12px;margin:0 0 0 auto}
+.more-stats .time-tools button {border-color:transparent}
+.more-stats .time-tools button[aria-pressed=true] {background:var(--card)}
+.impact-tools .measure button {min-height:27px;font-size:12px;padding-inline:10px}
+.impacts {max-height:60vh}
+.impacts :is(th,td) {text-align:right;white-space:nowrap; padding:7px 12px}
+.impacts :is(th,td):first-child {text-align:left;position:sticky;left:0;z-index:1;background:var(--card)}
+.impacts thead th:first-child {background:var(--surface-muted);z-index:3}
+.impacts td button {border:0;padding:0;min-height:26px;color:var(--primary-strong);font-size:13px}
+.impacts tbody tr:hover :is(td,button) {background:var(--surface-muted)}
+.impacts .chosen {color:var(--primary-strong);font-weight:650}
+.change {display:inline-flex;align-items:center;gap:8px}
+.change i {display:inline-block;position:relative;width:105px;height:14px;
+  background:linear-gradient(to right,transparent 49%,var(--line) 49%,var(--line) 51%,transparent 51%)}
+.change em {position:absolute;top:3px;height:8px;background:currentColor;border-radius:2px}
+.change b {min-width:50px}
+.improved {color:var(--positive)}
+.worse {color:var(--negative)}
+.empty-impact {padding:18px;text-align:center}
+.annual .fleet-head {margin:10px 0}
+.annual .fleet-table {max-height:52vh}
+.annual .fleet-table button {min-height:44px}
+body.section-single .single-grid {grid-template-columns:minmax(310px,36%) minmax(0,1fr);gap:20px}
+body.section-single .single-kpi-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.single-kpi-card {min-width:0}
+.single-kpi-card strong {font-size:20px}
+.single-actions {flex-wrap:wrap}
+#parameters.seeking {width:min(610px,100vw)}
+.search-panel {display:flex; height:100%; flex-direction:column}
+.search-scope {padding:14px 0;justify-content:space-between}
+.search-scope span {color:var(--muted)}
+#parameters .drawer-content .measure {display:flex; margin:0 0 14px}
+#parameters .drawer-content button[aria-pressed=true] {background:var(--card);color:var(--primary-strong)}
+#search-weights table {font-size:12px;white-space:normal}
+#search-weights :is(td,th){padding:8px 5px;text-align:right}
+#search-weights :is(td,th):first-child {text-align:left;white-space:normal}
+#search-weights :is(td,th):nth-child(3){width:26%;text-align:left}
+#search-weights i {display:block;height:6px;background:#94a3b8;border-radius:2px}
+#search-weights i.candidate {background:var(--primary);margin-top:3px}
+#search-progress {margin-bottom:8px;color:var(--ink-2)}
+.search-check {display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.search-check div {display:grid;gap:6px;border-radius:10px;padding:10px;background:var(--surface-muted)}
+.search-check div:last-child {background:var(--primary-soft)}
+.search-check b {font-size:16px}
+@media(max-width:980px){
+  .overview-grid {grid-template-columns:minmax(285px,40%) minmax(0,1fr);gap:12px}
+  .plan-list {padding-right:12px}
+  .plan-list .fleet-head .measure {margin:0;order:0;width:auto}
+  .impacts :is(th,td) {padding:7px}
+  .change i {display:none}
+  .single-nav-controls select {min-width:120px}
+  body.section-single .single-grid {grid-template-columns:100%}
+  body.section-single .single-kpi-grid {grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(max-width:720px){
+  .report-status strong {display:none}
+  .report-status .report-meta {flex:1;min-width:0}
+  .time-tools {margin-left:0;width:100%}
+  #stage-tabs {justify-content:space-around;gap:0}
+  #stage-tabs button {flex:1}
+  body .summary-panel {padding:10px}
+  .overview-grid {grid-template-columns:100%;gap:9px}
+  .plan-list {border:0;padding:0}
+  .plan-list .fleet-head .measure {flex-wrap:wrap}
+  .summary-panel .comparison-tools button,.single-actions button {padding:0 8px;font-size:12px}
+  .plan-row button {padding:6px 8px;min-height:48px}
+  .plan-score b {font-size:18px}
+  .plan-row small {font-size:11.5px}
+  .views {gap:0 4px;padding:0 8px;justify-content:space-between}
+  .views button {padding:0 2px;font-size:12px}
+  .views small {padding-bottom:4px}
+  .impact-tools {gap:7px}
+  .impact-tools .measure {flex:1;justify-content:space-between}
+  .impact-tools .measure button {padding:0 6px}
+  .impacts td button {max-width:118px;white-space:normal;text-align:left}
+  .single-nav-controls {width:100%;gap:5px}
+  .single-nav-controls select {min-width:105px;flex:1;max-width:100%}
+  .single-nav-controls button {padding:0 6px}
+  body.section-single .single-kpi-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  body.section-single #single {padding:12px}
+  .single-kpi-card {padding:8px}
+  .single-kpi-card .kpi-top {flex-wrap:wrap}
+  .search-check {grid-template-columns:100%}
+  .time-tools button {padding-inline:6px}
 }

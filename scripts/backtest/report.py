@@ -166,7 +166,8 @@ def publish(out, rows, edition, days):
 
 BASIS = """<p>活动日程按当前配置重建，历史补录、人工改参和延期版本不可恢复。开订前和首销前截至前一日收盘。开始时刻缺失时，分时从首笔正数所在小时起算。未收官的活动不计入已结算样本。</p>
     <p>单次准确率为 1 减去绝对偏差与实绩之比，最低为 0%。实绩为零时只计台数偏差。净偏差为预测减实绩之和，正数为高估，负数为低估。WAPE 为绝对偏差总和除以实绩总和，实绩合计为零时留空。</p>
-    <p>平销从开始日到首个周日为 W1，之后每周一递增。起报当周含开周短周。销量加权准确率为 1 减 WAPE，总量准确率为 1 减去净偏差绝对值与实绩合计之比。两项均以 0% 为下限。实绩合计为零时两项准确率均留空。多方案默认取所有启用方案均出数的已结算活动。关闭同样本后，B、C 各自与 A 配对。单车曲线固定同一起报时点。改善按各活动的绝对偏差比较，近期取结算日期最近的 5 个共同活动。稳定性逐个剔除活动后比较 WAPE。</p>\n    <p>出数覆盖按有实绩的记录计算。共同样本要求同一时点各方法同时有数。留档按发布时的默认状态复现，可能早于收盘，仅列入逐活动明细。</p>
+    <p>平销从开始日到首个周日为 W1，之后每周一递增。起报当周含开周短周。销量加权准确率为 1 减 WAPE，总量准确率为 1 减去净偏差绝对值与实绩合计之比。两项均以 0% 为下限。实绩合计为零时两项准确率均留空。多方案默认取所有启用方案均出数的已结算活动。关闭同样本后，B、C 各自与 A 配对。日、周销量曲线固定同一起报时点，终局预测变化按各次起报比较。改善按各活动的绝对偏差比较，近期取结算日期最近的 5 个共同活动。稳定性逐个剔除活动后比较 WAPE。</p>\n    <p>出数覆盖按有实绩的记录计算。共同样本要求同一时点各方法同时有数。留档按发布时的默认状态复现，可能早于收盘，仅列入逐活动明细。</p>
+    <p>权重寻优仅搜索当前任务的有限候选。每个活动只计一次，按起报时间分组，训练实绩必须在最早验证起报日前结算。候选只按训练集绝对偏差选择。只验证一次训练最佳候选，剔除任一验证活动后仍有改善才可加入对比。反复尝试过的同一批活动不再是独立的新样本。</p>
     <p>年度按小订或首销活动开始日划分，平销按目标周首日划分，四周合计归入窗口开始年。每个时点单独统计，按同一目标和方法每活动计一次。各时点的可比活动可能不同。品牌缺失单独列出并计入全系。较 A 变化按同批销量加权准确率计算，单位为百分点。</p>"""
 
 
@@ -215,12 +216,14 @@ def render_view(meta, appendix, payload, legacy_brands=None):
     source = Path(__file__).parent
     brand_map = study.json_text(legacy_brands or {}).replace('<', r'\u003c')
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>预测研究 · 整体回测</title>
-    <meta name="viewport" content="width=device-width,initial-scale=1"><style>{(source/'report.css').read_text(encoding='utf-8')}</style></head>
+    <meta name="viewport" content="width=device-width,initial-scale=1"><style>{(source/'report.css').read_text(encoding='utf-8')}{(source/'car_insights.css').read_text(encoding='utf-8')}</style></head>
     <body class="report-page"><h1>预测研究</h1>
+    <nav id="stage-tabs" aria-label="预测阶段"></nav>
     <div class="mobile-filter-bar"><button type="button" id="filterToggle" aria-expanded="false" aria-controls="filters"><span id="filterSummary"></span><em class="filter-toggle-caret">展开筛选</em></button></div>
     <section id="filters">
-      <label>阶段<select id="stage"></select></label><label>目标<select id="metric"></select></label>
-      <label>时点<select id="point"></select></label><label>方法<select id="method"></select></label>
+      <label hidden>阶段<select id="stage"></select></label><label>目标<select id="metric"></select></label>
+      <label>方法<select id="method"></select></label><label>时点范围<select id="point"></select></label>
+      <label>年度<select id="year"></select></label><label>品牌<select id="brand"></select></label>
       <label>车型或活动<select id="model"></select></label>
     </section>
     <div class="report-status"><strong>预测准确率</strong><p class="report-meta">{meta}</p><button type="button" id="basisToggle" class="basis-trigger" hidden>ⓘ 口径说明</button></div>
@@ -237,6 +240,8 @@ def render_view(meta, appendix, payload, legacy_brands=None):
     {appendix}
     {DATA_TAG}{payload}</script>
     <script>{bundle()}</script>
+    <script>{(source/'car_insights.js').read_text(encoding='utf-8')}</script>
+    <script>{(source/'weight_search.js').read_text(encoding='utf-8')}</script>
     <script>{(source/'comparison.js').read_text(encoding='utf-8')}</script>
     <script>{(source/'portfolio.js').read_text(encoding='utf-8')}</script>
     <script>const engineVersion={json.dumps(study.version())};\n    const production={json.dumps(ORIGINAL, ensure_ascii=False)};

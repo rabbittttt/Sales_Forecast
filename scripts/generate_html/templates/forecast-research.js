@@ -1,7 +1,7 @@
   // Keep the formal forecast mounted while the report is open.
   const localReport = location.protocol === 'file:' && /\/output_file\/static\/[^/]+$/i.test(location.pathname);
   const baseWorkspace = sandboxMode ? 'weights' : 'forecast';
-  const researchLabels = {single:'单车方案对比',overview:'整体回测',ledger:'逐活动明细',weights:'权重试算'};
+  const researchLabels = {single:'单车分析',overview:'方案对比',ledger:'逐活动明细',weights:'权重试算'};
   const reportViews = new Set(['single','overview','ledger']);
   const reportFilters = new Map();
   let researchNav, researchPanel, sandboxLink, researchView = baseWorkspace;
@@ -44,14 +44,6 @@
       if (item.dataset.workspaceView === active) item.setAttribute('aria-current','page');
       else item.removeAttribute('aria-current');
     }
-    const tabs = researchNav.querySelector('.forecast-research-tabs');
-    tabs.hidden = active !== 'research';
-    for (const item of tabs.querySelectorAll('[data-research-view]')) {
-      item.setAttribute('aria-pressed',String(item.dataset.researchView === (view === 'weights' ? 'overview' : view)));
-    }
-    const editor = tabs.querySelector('[data-weight-editor]');
-    editor.hidden = view!=='weights';
-    editor.textContent = view === 'weights' ? '方案对比' : '权重试算';
   }
 
   function researchMessage(event) {
@@ -63,24 +55,11 @@
       navigateResearch(values.section);
       return;
     }
-    if (type === 'forecast:ledger-count' && typeof values.count === 'string') {
-      const tab = researchNav.querySelector('[data-research-view="ledger"]');
-      if (tab) {
-        let badge = tab.querySelector('.research-tab-badge');
-        if (!badge) {
-          badge = document.createElement('span');
-          badge.className = 'research-tab-badge';
-          tab.append(badge);
-        }
-        badge.textContent = values.count;
-      }
-      return;
-    }
     // Only filter identifiers travel between views, never outcomes or drafts.
     const pick = keys => Object.fromEntries(keys.filter(k=>typeof values[k]==='string').map(k=>[k,values[k]]));
     if (type === 'forecast:filters') {
       reportFilters.set(reportViews.has(researchView)?'overview':researchView,pick(['panel','stage','metric','point','method','model','segment',
-        'direction','minimum','measure','timeline','windowStart','source','page','scroll']));
+        'brand','year','lens','issue','direction','minimum','measure','timeline','windowStart','source','page','scroll']));
     }
   }
 
@@ -95,8 +74,7 @@
       '<span role="status"></span><button type="button">更新报告</button>';
     const button = tools.querySelector('button');
     const message = tools.querySelector('[role=status]');
-    const embedded = document.documentElement.classList.contains('planhub-embedded');
-    const wide = matchMedia(embedded ? '(min-width: 960px)' : '(min-width: 1300px)');
+    const wide = matchMedia('(min-width: 960px)');
     const place = () => {
       if (wide.matches) researchNav.append(tools);
       else researchPanel.prepend(tools);
@@ -127,7 +105,7 @@
         if (revision && result.revision && revision !== result.revision) {
           removeReportTools();
           // Refresh the current history entry, so Back still returns to the forecast.
-          frame.contentWindow.location.replace(researchTarget(view).href);
+          frame.contentWindow.location.replace(researchTarget(researchView).href);
           return;
         }
         revision = result.revision || revision;
@@ -174,7 +152,7 @@
   function syncResearchView(requestedView) {
     if (!researchNav) return false;
     const key = requestedView || new URLSearchParams(location.search).get('workspace');
-    const aliases = {tuning:'overview',backtest:'overview',research:'single',trial:'overview',blind:'overview',review:'overview',sandbox:'overview'};
+    const aliases = {tuning:'overview',backtest:'overview',research:'overview',trial:'overview',blind:'overview',review:'overview',sandbox:'overview'};
     const view = Object.hasOwn(aliases,key) ? aliases[key] : Object.hasOwn(researchLabels,key) ? key : baseWorkspace;
     if (view === researchView) return view !== baseWorkspace;
     const previousView = researchView;
@@ -219,12 +197,13 @@
         const value=theme.getPropertyValue('--'+name);
         if (value) doc.documentElement.style.setProperty('--'+name,value);
       }
-      frame.contentWindow?.postMessage({type:'forecast:section',section:reportViews.has(researchView)?researchView:'single'},localReport?'*':location.origin);
       removeReportTools?.();
       mountReportTools(frame,view);
       const back = doc.querySelector('a[href="../"]');
       if (back) back.onclick = event => {event.preventDefault();navigateResearch('forecast')};
     };
+    // The initial section travels in the URL. Replaying it on load would
+    // reset the report's own selection, scroll and single-vehicle analysis.
     frame.src = researchTarget(view).href;
     researchPanel.append(loading,frame);
     return true;
@@ -232,8 +211,8 @@
 
   function navigateResearch(view) {
     if (view === 'research') {
-      if (researchView !== 'forecast') return;
-      view = 'single';
+      if (reportViews.has(researchView)) return;
+      view = 'overview';
       reportFilters.clear();
     }
     if (view === researchView) return;
@@ -276,26 +255,12 @@
       item.onclick = () => navigateResearch(view);
       researchNav.append(item);
     }
-    const tabs = document.createElement('div');
-    tabs.className = 'forecast-research-tabs';
-    tabs.setAttribute('role','group');
-    tabs.setAttribute('aria-label','预测研究');
-    for (const [view,label] of Object.entries(researchLabels)) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = label;
-      if (view === 'weights') button.dataset.weightEditor = '';
-      else button.dataset.researchView = view;
-      button.onclick = () => navigateResearch(view==='weights' ? 'overview' : view);
-      tabs.append(button);
-    }
-    researchNav.append(tabs);
     researchPanel = document.createElement('section');
     researchPanel.className = 'forecast-study-panel';
     researchPanel.hidden = true;
     document.querySelector('.topbar').before(researchNav,researchPanel);
     markWorkspace(baseWorkspace);
     window.addEventListener('message',researchMessage);
-    if (!localReport && sandboxQuery.has('workspace')) requestAnimationFrame(() => syncResearchView());
+    if (sandboxQuery.has('workspace')) requestAnimationFrame(() => syncResearchView());
     return true;
   }

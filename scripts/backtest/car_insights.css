@@ -1,0 +1,23 @@
+.car-chart {min-width:0}
+.car-chart .measure {width:fit-content; max-width:100%; margin:0 0 10px}
+.car-chart .measure button {padding:0 12px}
+.car-chart [hidden] {display:none}
+body .car-chart #plan-curve {min-height:0}
+.car-chart .curve-head {flex-wrap:wrap; gap:6px}
+.car-chart .curve-head>div {flex-wrap:wrap; gap:10px}
+.car-chart .readout {font-variant-numeric:tabular-nums; overflow-wrap:anywhere}
+.car-chart .plot svg:focus-visible {outline:2px solid var(--primary); outline-offset:1px}
+.car-diagnosis {margin-top:14px; border-top:1px solid var(--line); padding-top:14px; min-width:0}
+.car-diagnosis .curve-head {gap:4px 10px; flex-wrap:wrap}
+.car-diagnosis .scroll {margin:10px 0 4px}
+.car-diagnosis :is(th,td) {padding:8px 10px; text-align:right}
+.car-diagnosis :is(th,td):first-child {text-align:left}
+.car-reconcile,.car-refs {display:flex; flex-wrap:wrap; gap:6px 18px; margin:8px 0 3px; color:var(--ink-2)}
+.car-refs {margin-top:10px; font-size:var(--type-note); overflow-wrap:anywhere}
+@media(max-width:600px){
+  .car-chart .measure {width:100%}
+  .car-chart .measure button {padding:0 5px; flex:1; min-height:36px}
+  .car-diagnosis :is(th,td) {padding:7px 4px; font-size:12px; white-space:normal}
+  .car-diagnosis :is(th,td):not(:first-child) {white-space:nowrap}
+  .car-reconcile {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); font-size:12px; gap:4px 6px}
+}

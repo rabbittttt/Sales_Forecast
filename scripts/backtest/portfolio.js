@@ -32,7 +32,7 @@ const Portfolio=(()=>{
     return 'close';
   }
   function create({escape,num,pct,delta,paired}){
-    let selectedBrand='',selectedYear='',mode='weighted',folded=false;
+    let selectedBrand='',selectedYear='',mode='weighted';
     let groups=[],column='',picks=[];
     const filtered=()=>!!(selectedBrand||selectedYear);
     const visible=r=>matches(r,selectedBrand,selectedYear);
@@ -46,7 +46,7 @@ const Portfolio=(()=>{
     }
     function handle(btn){
       const d=btn.dataset;
-      if('fleetFold' in d)folded=!folded;
+
       if('fleetMode' in d)mode=d.fleetMode;
       if('fleetReset' in d)clear();
       const pick=picks[d.fleetPick];
@@ -54,10 +54,10 @@ const Portfolio=(()=>{
       if(pick.scope)[selectedBrand,selectedYear]=pick.scope;
       return pick;
     }
-    function html({plans,active,amount,model,codes,inks,waiting}){
+    function html({plans,active,amount,model,codes,inks,waiting,focus}){
       const source=groups.find(g=>g.label===column)?.rows||[];
       picks=[];
-      if(!source.length)return '';
+      if(!source.length)return {chart:'',annual:'',switcher:''};
       const index=plans.indexOf(active);
       const current=!active&&mode==='gain'?'weighted':mode;
       const gain=current==='gain';
@@ -65,14 +65,10 @@ const Portfolio=(()=>{
       const calc=rs=>paired(rs,plans,amount);
       const options=[['weighted','加权准确率'],['volume','总量准确率']];
       if(active)options.push(['gain','较 A 提升（百分点）']);
-      const toggle='<button type="button" data-fleet-fold aria-expanded="'+!folded+'">'+(folded?'展开':'收起')+'</button>';
-      const header='<div class="fleet-head"><strong>年度 × 品牌</strong><span class="muted">方案 '+codes[active]+' · '+
-        escape(column)+'</span>'+(filtered()?'<button type="button" data-fleet-reset>清除筛选</button>':'')+
-        '<div class="measure" role="group" aria-label="全系指标">'+options.map(([id,label])=>
-          '<button type="button" data-fleet-mode="'+id+'" aria-pressed="'+(id===current)+'">'+label+'</button>').join('')+'</div>'+toggle+'</div>';
-      if(folded)return '<div class="fleet">'+header+'</div>';
+      const switcher='<div class="measure" role="group" aria-label="全系指标">'+options.map(([id,label])=>
+        '<button type="button" data-fleet-mode="'+id+'" aria-pressed="'+(id===current)+'">'+label+'</button>').join('')+'</div>';
       function target(rows,label,scope){
-        const row=rows.find(r=>!r.pending&&!r.skip&&!r.mismatch&&plans.every(i=>Number.isFinite(amount(r,i)))&&Number.isFinite(r.actual))||rows[0];
+        const row=!scope&&focus?rows.find(r=>r.activity===focus.activity):rows.find(r=>!r.pending&&!r.skip&&!r.mismatch&&plans.every(i=>Number.isFinite(amount(r,i)))&&Number.isFinite(r.actual))||rows[0];
         if(!row)return ' disabled';
         return ' data-fleet-pick="'+(picks.push({id:row.id,column:label,scope})-1)+'"';
       }
@@ -117,16 +113,20 @@ const Portfolio=(()=>{
       const plot=trend(points,lines.map(i=>({id:codes[i],index:plans.indexOf(i),ink:inks[i]})),gain,column,target,valueText,escape);
       const note=(source[0].stage==='steady'?'目标窗口开始年':'活动开始年')+' · 可比 / 记录'+
         ((points.some(p=>p.partial)||source.some(r=>plans.some(i=>waiting(r,i))))?' · * 未算完':'');
-      return '<div class="fleet">'+header+'<div class="fleet-body"><div>'+table+'<small>'+note+'</small></div>'+
-        '<div>'+title+plot+'<small>可比活动数 · 各时点独立取样</small></div></div></div>';
+      const annual='<div class="fleet annual"><div class="fleet-head"><b>'+escape(column)+' · 方案 '+codes[active]+
+        '</b><small>'+note+'</small>'+(filtered()?'<button type="button" data-fleet-reset>清除筛选</button>':'')+'</div>'+table+'</div>';
+      const chart='<div class="fleet overview-plot">'+title+plot+'<small>可比活动数 · 各时点独立取样'+(points.some(p=>p.partial)?' · * 未算完':'')+'</small></div>';
+      return {annual,chart,switcher};
     }
-    return {select,visible,filtered,clear,caption,html,handle};
+    return {select,visible,filtered,clear,caption,html,handle,
+      scope:()=>[selectedBrand,selectedYear],setScope:(b,y)=>{selectedBrand=b;selectedYear=y},
+      mode:()=>mode,atColumn:()=>groups.find(g=>g.label===column)?.rows||[]};
   }
   function trend(points,lines,gain,column,target,format,escape){
     const values=points.flatMap(p=>p.values).filter(Number.isFinite);
-    if(!values.length)return '<div class="fleet-empty muted">暂无可比准确率</div>';
+    // Keep every time selectable when the first plan has no comparable samples yet.
     const radius=Math.max(1,Math.ceil(Math.max(...values.map(Math.abs))));
-    const top=gain?radius:100,bottom=gain?-radius:Math.min(80,Math.floor(Math.min(...values)/20)*20);
+    const top=gain?radius:100,bottom=gain?-radius:Math.min(80,Math.floor(Math.min(...values)/10)*10);
     const y=value=>(top-value)*100/(top-bottom);
     const axis=[top,(top+bottom)/2,bottom].map(v=>'<span>'+format(v)+'</span>').join('');
     const paths=lines.map(({index,ink})=>{
@@ -138,7 +138,7 @@ const Portfolio=(()=>{
         const prev=points[i-1],join=prev?.values[index]!=null&&family(prev.label)===family(p.label);
         path+=(join?'L':'M')+((i+.5)*100/points.length)+' '+y(value);
       });
-      return '<path d="'+path+'" stroke="'+ink+'" fill="none" stroke-width="2" vector-effect="non-scaling-stroke"/>';
+      return '<path d="'+path+'" stroke="'+ink+'" fill="none" stroke-width="2.3" '+(index===0&&lines.length>1?'stroke-dasharray="5 3"':'')+' vector-effect="non-scaling-stroke"/>';
     }).join('');
     const cols=points.map(p=>{
       const hint=[p.label,...lines.map(l=>l.id+' '+format(p.values[l.index])),'可比 '+p.n+' 个活动'+(p.partial?' · 未算完':'')].join('\n');

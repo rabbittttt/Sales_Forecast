@@ -5,28 +5,22 @@
   const section=window.self!==window.top?query.get('section'):null;
   const integrated=['single','overview','ledger','review','tuning'].includes(section);
   const live=integrated && location.protocol!=='file:';
-  let activeSection=section==='single'?'single':section==='ledger'?'ledger':'overview';
+  let activeSection=section==='single'?'single':section==='ledger'||query.get('panel')==='cases'?'ledger':['matrix','annual'].includes(query.get('lens'))?query.get('lens'):'overview';
+  let previousView='overview';
   function send(type,values){
     if(integrated)parent.postMessage({type,values},location.protocol==='file:'?'*':location.origin);
   }
   function applySection(next){
-    activeSection=next==='single'?'single':next==='ledger'?'ledger':'overview';
-    document.body.classList.toggle('section-single',integrated && activeSection==='single');
-    document.body.classList.toggle('section-overview',integrated && activeSection==='overview');
-    document.body.classList.toggle('section-ledger',integrated && activeSection==='ledger');
-    if(integrated && activeSection==='ledger'){
-      ledger.open=true;
-      renderCases();
-    }
-    if(integrated && activeSection==='single')requestAnimationFrame(()=>{
-      lab.revealCutoff();
-      window.dispatchEvent(new Event('resize'));
-    });
-    window.scrollTo(0,0);
+    if(next==='back')next=previousView;
+    if(next==='single'&&activeSection!=='single')previousView=activeSection;
+    activeSection=['matrix','annual','ledger','single'].includes(next)?next:'overview';
+    for(const k of ['overview','matrix','annual','single','ledger'])document.body.classList.toggle('section-'+k,k===activeSection);
+    ledger.open=activeSection==='ledger';
   }
   function openSection(next){
-    if(integrated)send('forecast:open-section',{section:next});
-    else applySection(next);
+    applySection(next);
+    render();
+    if(activeSection==='single')requestAnimationFrame(()=>lab.revealCutoff());
   }
   const data=JSON.parse(document.querySelector('#study-data').textContent);
   // The offline HTML carries its own pool blocks. HTTP requests stay
@@ -70,7 +64,10 @@
   // A view-only refresh can carry a frozen report from a previous version.
   const current=r=>production[r.stage]?.includes(r.method);
   const rows=data.rows.filter(current);
-  if(rows.some(r=>r.params!==engineVersion))data.inputs=null;
+  if(rows.some(r=>r.params!==engineVersion)){
+    data.inputs=null;
+    data.inputIssue='回放与当前算法或权重版本不一致，请更新报告后再试算。';
+  }
   for(const r of rows){
     if(!Object.hasOwn(r,'brand'))r.brand=Object.hasOwn(legacyBrands,r.model)?legacyBrands[r.model]:'';
     if(r.stage==='steady'&&r.start&&r.asOf){
@@ -79,7 +76,7 @@
     }
   }
   const fleet=Portfolio.create({escape,num,pct,delta,paired:ComparisonLab.paired});
-  const lab=ComparisonLab.create({data,rows,el,fleet,escape,num,pct,delta,accuracy,render,partial,openSection,integrated,focusModel:query.get('focusModel')||''});
+  const lab=ComparisonLab.create({data,rows,el,fleet,escape,num,pct,delta,accuracy,render,partial,openSection,integrated:true,section:()=>activeSection,fullRow:r=>fullRow(r),orderLabels:(a,b)=>orderLabels(a,b),focusModel:query.get('focusModel')||''});
   data.detail=rows.concat((data.archived||[]).filter(current));
   let measure=query.get('measure')==='error'?'error':'accuracy';
   let windowStart=query.get('windowStart')||'';
@@ -95,7 +92,15 @@
   choices(stage,['small','launch','steady'].filter(k=>rows.some(r=>r.stage===k)),null,data.stages,query.get('stage')||'launch');
   function sync(change){
     pageIndex=0;
-    if(['stage','model'].includes(change))fleet.clear();
+    if(change!=='record'&&change!=='restore'){
+      lab.clearSelection(!['stage','point'].includes(change));
+      if(activeSection==='single')applySection('overview');
+    }
+    if(change==='stage')fleet.clear();
+    if(['year','brand'].includes(change)){
+      fleet.setScope(el('brand').value,el('year').value);
+      model.value='';
+    }
     if(change==='stage'){
       choices(metric,byStage().map(r=>r.metric),null,data.metrics,businessLabel[stage.value]);
       point.value=method.value=model.value='';
@@ -104,22 +109,23 @@
     choices(point,unique(list.map(r=>r.label)).sort(orderLabels),'全部时点');
     if(stage.value!=='steady'&&point.value)timeline='daily';
     const names=(production[stage.value]||[]).filter(m=>list.some(r=>r.method===m&&atPoint(r)));
-    choices(method,names,'全部方法');
+    choices(method,names,null);
     method.closest('label').hidden=names.length<2;
     if(change!=='restore')windowStart='';
-    choices(model,list.map(r=>r.model),'全部活动');
+    choices(model,list.filter(fleet.visible).map(r=>r.model),'全部活动');
+    el('stage-tabs').innerHTML=[...stage.options].map(o=>'<button data-stage="'+o.value+'" aria-pressed="'+o.selected+'">'+escape(o.textContent)+'</button>').join('');
     if(!restoring&&change!=='record')render();
   }
   const ledger=el('case-list');
   ledger.open=query.get('panel')==='cases';
   const controls='#filters select,#filters input,#case-filters select,#case-filters input';
   let pageIndex=0;
-  if(integrated){
+  {
     document.body.classList.add('integrated','overview');
     applySection(activeSection);
     window.addEventListener('message',event=>{
       if(event.source===window.parent && (location.protocol==='file:'||event.origin===location.origin) && event.data?.type==='forecast:section'){
-        applySection(event.data.section);
+        openSection(event.data.section);
       }
     });
     const basisBtn=el('basisToggle'),basisDialog=el('basisDialog');
@@ -153,7 +159,7 @@
   }
   function saveFilters(){
     const values=Object.fromEntries([...document.querySelectorAll(controls)].map(c=>[c.id,c.value]));
-    send('forecast:filters',{...values,panel:ledger.open?'cases':'methods',measure,timeline,windowStart,page:String(pageIndex),scroll:String(window.scrollY)});
+    send('forecast:filters',{...values,lens:activeSection,issue:lab.column(),panel:ledger.open?'cases':'methods',measure,timeline,windowStart,page:String(pageIndex),scroll:String(window.scrollY)});
   }
   function rankStatus(r){
     if(r.mismatch)return '核对异常';
@@ -283,9 +289,9 @@
     if(label)label.textContent=label.textContent.replace(/有效记录 \d+ /,'有效记录 '+valid.size+' ');
   }
   function methods(target){
-    const list=byMetric().filter(r=>atPoint(r)&&byModel(r)&&withMethod(r));
+    const list=byMetric().filter(r=>atPoint(r)&&byModel(r)&&withMethod(r)&&lab.inValidation(r));
     const steady=stage.value==='steady';
-    if(!list.length)return '<h2>车型预测表现</h2>'+(steady?'':timelineButtons())+'<p class="muted">当前筛选无回测记录</p>';
+    if(!list.length)return unavailable();
     const methods=production[stage.value].filter(m=>list.some(r=>r.method===m));
     const {columns,range,progress}=timeColumns(list,steady,target);
     const activities=new Map();
@@ -299,58 +305,74 @@
       b.start.localeCompare(a.start)||a.model.localeCompare(b.model,'zh-CN',{numeric:true}));
     // Keep the launch method rows in the same order across all date windows.
     lab.choose(list,columns,lookup,groups.filter(g=>!windowStart||columns.some(c=>!c.before&&methods.some(m=>lookup(g,c,m).row))),methods);
-    const stacked=methods.length===2&&!progress&&!point.value;
-    const span=stacked?1:methods.length;
-    const seen=new Set();
-    let scored=0,displayed=0;
-    function cell(g,c,m){
-      const {row,reason}=lookup(g,c,m);
-      if(row&&!fleet.visible(row))return heatCell(null,'不在所选年度或品牌范围内',progress,c.label);
-      if(row&&!seen.has(row)){
-        // A weekly close can also be a closing milestone. Never count that forecast twice.
-        seen.add(row);
-        const shown=lab.project(row);
-        if(measure==='error'?!shown.pending&&diff(shown.prediction,shown.actual)!=null:accuracy(shown)!=null)scored++;
+    if(!lab.focus())return unavailable();
+    let matrix='';
+    if(activeSection==='matrix'){
+      const stacked=methods.length===2&&!progress&&!point.value;
+      const span=stacked?1:methods.length;
+      const seen=new Set();
+      let scored=0,displayed=0;
+      function cell(g,c,m){
+        const {row,reason}=lookup(g,c,m);
+        if(row&&!fleet.visible(row))return heatCell(null,'不在所选年度或品牌范围内',progress,c.label);
+        if(row&&!seen.has(row)){
+          // A weekly close can also be a closing milestone. Never count that forecast twice.
+          seen.add(row);
+          const shown=lab.project(row);
+          if(measure==='error'?!shown.pending&&diff(shown.prediction,shown.actual)!=null:accuracy(shown)!=null)scored++;
+        }
+        return heatCell(row,reason,progress,c.label);
       }
-      return heatCell(row,reason,progress,c.label);
+      const body=groups.map(g=>{
+        if(windowStart&&!columns.some(c=>!c.before&&methods.some(m=>lookup(g,c,m).row)))return '';
+        if(fleet.filtered()&&!columns.some(c=>methods.some(m=>{const r=lookup(g,c,m).row;return r&&fleet.visible(r)})))return '';
+        displayed++;
+        const axis='<th scope="'+(stacked?'rowgroup':'row')+'" class="axis" rowspan="'+(stacked?2:1)+'">'+escape(g.model)+
+          (!steady&&g.days?'<small>'+g.days+' 天</small>':'')+'</th>';
+        if(stacked)return '<tbody>'+methods.map((m,i)=>'<tr>'+(i?'':axis)+'<th class="method-axis" scope="row">'+escape(m)+'</th>'+
+          columns.map(c=>cell(g,c,m)).join('')+'</tr>').join('')+'</tbody>';
+        return '<tbody><tr>'+axis+columns.map(c=>methods.map(m=>cell(g,c,m)).join('')).join('')+'</tr></tbody>';
+      }).join('');
+      const legend=measure==='error'?[['under','低估'],['exact','准确'],['over','高估']]:[...bands,['missing','未出数']];
+      const tools='<div class="heat-tools"><div class="legend">'+legend.map(([tone,label])=>
+        '<span><i class="'+tone+'"></i>'+escape(label)+'</span>').join('')+'</div>'+
+        '<div class="measure">'+[['accuracy','准确率'],['error','偏差（台）']].map(([id,label])=>
+          '<button data-measure="'+id+'" aria-pressed="'+(measure===id)+'">'+label+'</button>').join('')+'</div></div>';
+      const head='<thead><tr><th class="axis" rowspan="'+span+'">车型 / 活动</th>'+(stacked?'<th class="method-axis">方法</th>':'')+
+        columns.map(c=>'<th colspan="'+span+'" scope="colgroup" data-col="'+escape(c.label)+'"'+(c.before?' class="closing"':'')+'>'+escape(c.label)+'</th>').join('')+'</tr>'+
+        (span===1?'':'<tr>'+columns.map(c=>methods.map(m=>'<th scope="col" data-col="'+escape(c.label)+'">'+escape(m)+'</th>').join('')).join('')+'</tr>')+'</thead>';
+      const title=stage.value==='small'?'小订预测':escape(data.stages[stage.value]+' · '+data.metrics[metric.value])+
+        (stage.value==='launch'&&methods.length===1?' · '+escape(methods[0]):'');
+      const info=displayed+' 个活动　'+columns.length+' 个'+(steady?'起报周':'时点')+'　有效记录 '+scored+' / '+seen.size;
+      const foot=measure==='error'?'偏差 = 预测量 − 实绩量':'准确率 = 1 − 绝对偏差 ÷ 实绩，最低 0%';
+      const basis=progress?'周期按自然日计算，取首次达到对应比例的收盘日　·　':
+        columns.some(c=>c.before)?'同一收盘日的重复记录只计一次　·　':'';
+      const style=stacked?'stacked':span===2?'paired':'';
+      matrix='<h2 class="heat-title">'+title+'<small>'+info+'</small></h2>'+tools+
+        '<div class="scroll heat-wrap"><table class="matrix '+style+(columns.length>10?' compact':'')+'" aria-label="'+title+' · '+(measure==='error'?'偏差台数':'预测准确率')+'">'+
+        head+body+'</table></div><p class="muted heat-foot">'+basis+foot+'　·　— 无记录</p>';
     }
-    const body=groups.map(g=>{
-      if(windowStart&&!columns.some(c=>!c.before&&methods.some(m=>lookup(g,c,m).row)))return '';
-      if(fleet.filtered()&&!columns.some(c=>methods.some(m=>{const r=lookup(g,c,m).row;return r&&fleet.visible(r)})))return '';
-      displayed++;
-      const axis='<th scope="'+(stacked?'rowgroup':'row')+'" class="axis" rowspan="'+(stacked?2:1)+'">'+escape(g.model)+
-        (!steady&&g.days?'<small>'+g.days+' 天</small>':'')+'</th>';
-      if(stacked)return '<tbody>'+methods.map((m,i)=>'<tr>'+(i?'':axis)+'<th class="method-axis" scope="row">'+escape(m)+'</th>'+
-        columns.map(c=>cell(g,c,m)).join('')+'</tr>').join('')+'</tbody>';
-      return '<tbody><tr>'+axis+columns.map(c=>methods.map(m=>cell(g,c,m)).join('')).join('')+'</tr></tbody>';
-    }).join('');
-    const legend=measure==='error'?[['under','低估'],['exact','准确'],['over','高估']]:[...bands,['missing','未出数']];
-    const tools='<div class="heat-tools">'+(steady?'':timelineButtons())+range+'<div class="legend">'+legend.map(([tone,label])=>
-      '<span><i class="'+tone+'"></i>'+escape(label)+'</span>').join('')+'</div>'+
-      '<div class="measure">'+[['accuracy','准确率'],['error','偏差（台）']].map(([id,label])=>
-        '<button data-measure="'+id+'" aria-pressed="'+(measure===id)+'">'+label+'</button>').join('')+'</div></div>';
-    const head='<thead><tr><th class="axis" rowspan="'+span+'">车型 / 活动</th>'+(stacked?'<th class="method-axis">方法</th>':'')+
-      columns.map(c=>'<th colspan="'+span+'" scope="colgroup" data-col="'+escape(c.label)+'"'+(c.before?' class="closing"':'')+'>'+escape(c.label)+'</th>').join('')+'</tr>'+
-      (span===1?'':'<tr>'+columns.map(c=>methods.map(m=>'<th scope="col" data-col="'+escape(c.label)+'">'+escape(m)+'</th>').join('')).join('')+'</tr>')+'</thead>';
-    const title=stage.value==='small'?'小订预测':escape(data.stages[stage.value]+' · '+data.metrics[metric.value])+
-      (stage.value==='launch'&&methods.length===1?' · '+escape(methods[0]):'');
-    const info=displayed+' 个活动　'+columns.length+' 个'+(steady?'起报周':'时点')+'　有效记录 '+scored+' / '+seen.size;
-    const foot=measure==='error'?'偏差 = 预测量 − 实绩量':'准确率 = 1 − 绝对偏差 ÷ 实绩，最低 0%';
-    const basis=progress?'周期按自然日计算，取首次达到对应比例的收盘日　·　':
-      columns.some(c=>c.before)?'同一收盘日的重复记录只计一次　·　':'';
-    const style=stacked?'stacked':span===2?'paired':'';
-    return '<h2 class="heat-title">'+title+'<small>'+info+'</small></h2>'+lab.toolbar()+tools+
-      '<div class="scroll heat-wrap"><table class="matrix '+style+(columns.length>10?' compact':'')+'" aria-label="'+title+' · '+(measure==='error'?'偏差台数':'预测准确率')+'">'+
-      head+body+'</table></div><p class="muted heat-foot">'+basis+foot+'　·　— 无记录</p>'+
-      '<div id="selected-car-bar" class="selected-car-bar"></div>'+
-      '<div id="single" class="single"></div>';
+    const strip='<div class="time-tools">'+(steady?'':timelineButtons())+range+'</div>';
+    const summary=lab.toolbar(activeSection==='single'?'':strip);
+    if(activeSection==='single')return summary+'<div class="panel"><div id="single" class="single"></div></div>';
+    const content=activeSection==='matrix'?matrix:activeSection==='annual'?'<div id="annual">'+lab.annual()+'</div>':
+      activeSection==='ledger'?'':'<div id="impact">'+lab.impact()+'</div>';
+    return summary+'<section class="panel breakdown">'+viewTabs()+content+'</section>';
+  }
+  function viewTabs(){
+    return '<nav class="views" aria-label="分析维度">'+[['overview','车型影响'],['matrix','车型 × 时点'],['annual','品牌 × 年度'],['ledger','回放明细']].map(([id,label])=>
+      '<button data-view="'+id+'" aria-pressed="'+(activeSection===id)+'">'+label+'</button>').join('')+
+      '<small>'+(activeSection==='ledger'?'A 原始回放与当日留档':lab.activeCode()+' · '+escape(lab.column())+' · '+escape(data.metrics[metric.value]))+'</small></nav>';
+  }
+  function unavailable(){
+    return '<section class="panel">'+viewTabs()+'<p class="empty-impact">当前范围没有可用回测记录</p><button data-reset-range>查看全部活动</button></section>';
   }
   function detailButton(r){
     return '<button data-entry="'+escape(r.id)+'">'+escape(r.model)+'</button>';
   }
   function filteredCases(){
     const direction=el('direction').value,min=el('minimum').valueAsNumber||0,src=el('source').value;
-    return data.detail.filter(r=>r.stage===stage.value&&r.metric===metric.value&&byModel(r)&&withMethod(r)&&atPoint(r))
+    return data.detail.filter(r=>r.stage===stage.value&&r.metric===metric.value&&byModel(r)&&withMethod(r)&&atPoint(r)&&fleet.visible(r)&&lab.inValidation(r))
       .filter(r=>!src||src===r.source)
       .filter(r=>!min||(r.error!=null&&Math.abs(r.error)>=min))
       .filter(r=>{
@@ -384,7 +406,7 @@
     return (list.length<=pageSize?'':'<p class="pagination"><button data-move="-1" '+(start?'':'disabled')+'>上一页</button>　'+(start+1)+'–'+Math.min(start+pageSize,list.length)+'　<button data-move="1" '+(start+pageSize>=list.length?'disabled':'')+'>下一页</button></p>')+
       table(['车型或活动','来源','截止日 / 留档时间','时点','方法','预测','实绩','净偏差','准确率','方向','未解释','原因'],
         list.slice(start,start+pageSize).map(r=>{
-          const jump=integrated&&lab.hasRecord(r.id)?' <button type="button" class="ledger-jump-btn" data-jump-single="'+escape(r.id)+'">单车</button>':'';
+          const jump=lab.hasRecord(r.id)?' <button type="button" class="ledger-jump-btn" data-jump-single="'+escape(r.id)+'">单车</button>':'';
           return [detailButton(r)+jump,escape(r.source),escape(r.stamp?.replace('T',' ')||r.cutoff),escape(r.label),escape(r.method),
             num(r.prediction),num(r.actual),signed(r.error),accBadge(r),rankStatus(r),signed(r.unexplained),escape(r.mismatch?r.check:r.reason||'')];
         }));
@@ -427,6 +449,12 @@
     if(!dialog.open)dialog.showModal();dialog.scrollTop=0;
   }
   document.addEventListener('click',event=>{
+    const d=event.target.closest?.('button')?.dataset;
+    if(d?.view){openSection(d.view);return}
+    if(d?.stage){stage.value=d.stage;sync('stage');return}
+    if(d&&'resetRange' in d){
+      fleet.clear();point.value=model.value='';windowStart='';timeline='key';lab.clearValidation();sync('model');return;
+    }
     const sectionBtn=event.target.closest?.('[data-open-section]');
     if(sectionBtn){
       openSection(sectionBtn.dataset.openSection);
@@ -458,24 +486,18 @@
     }
     const jumpSingle=event.target.closest?.('[data-jump-single]');
     if(jumpSingle){
+      applySection('single');
       lab.selectRecord(jumpSingle.dataset.jumpSingle);
-      openSection('single');
       return;
     }
     if(event.target.dataset.move){pageIndex+=Number(event.target.dataset.move);renderCases();saveFilters();return}
     if(event.target.hasAttribute('data-close'))el('detail').close();
     if(event.target.dataset.entry&&!event.target.classList.contains('heat'))drill(recordIndex.get(event.target.dataset.entry));
   });
-  document.addEventListener('dblclick',event=>{
-    if(integrated && activeSection==='overview' && event.target.closest?.('.matrix button.heat')){
-      openSection('single');
-    }
-  });
   function renderCases(){
     if(ledger.open)el('case-table').innerHTML=cases();
     else{
       ledger.querySelector('summary').textContent='逐活动明细 · A 原始回放与留档';
-      if(integrated)send('forecast:ledger-count',{count:String(filteredCases().length)});
     }
   }
   ledger.ontoggle=()=>{renderCases();saveFilters()};
@@ -520,34 +542,29 @@
     };
   }
   function render(record){
+    const [brand,year]=fleet.scope();
+    const source=byMetric();
+    choices(el('year'),unique(source.map(Portfolio.year)).sort().reverse(),'全部年度',{},year);
+    choices(el('brand'),unique(source.map(Portfolio.brand)).sort(),'鸿蒙智行全系',{},brand);
+    fleet.setScope(el('brand').value,el('year').value);
+    if(!record)choices(model,source.filter(fleet.visible).map(r=>r.model),'全部活动');
     if(record&&(!atPoint(record)||!byModel(record)||!withMethod(record))){
       if(!atPoint(record))point.value=record.label;
       if(!byModel(record))model.value=record.model;
       if(!withMethod(record))method.value=record.method;
       sync('record');
     }
-    if(point.options.length)point.options[0].text=stage.value!=='steady'?'不限':'全部时点';
+    if(point.options.length)point.options[0].text='全部时点';
     updateFilterSummary();
     renderCases();
-    const contents=document.createElement('template');
-    contents.innerHTML=methods(record?.label);
-    const sections=document.createDocumentFragment();
-    let section;
-    for (const item of Array.from(contents.content.children)) {
-      if (!section || item.tagName==='H2') {
-        section=document.createElement('section');
-        section.className=item.tagName==='H2'?'panel':'report-note';
-        sections.append(section);
-      }
-      section.append(item);
-    }
-    result.replaceChildren(sections);
+    result.innerHTML=methods(record?.label);
     lab.after();
     syncSelectionHighlight();
-    const range=el('windowStart');
-    if(range)range.onchange=()=>{windowStart=range.value;render()};
     if(!restoring)saveFilters();
   }
+  result.addEventListener('change',event=>{
+    if(event.target.id==='windowStart'){windowStart=event.target.value;render()}
+  });
   for(const filter of document.querySelectorAll(controls))filter.onchange=()=>{
     if(filter.closest('#case-filters')){pageIndex=0;renderCases();saveFilters()}
     else sync(filter.id);
@@ -561,7 +578,9 @@
     if(!control.options||[...control.options].some(o=>o.value===value))control.value=value;
   }
   if(stage.value!=='steady'&&point.value){timeline='daily';sync('restore')}
+  fleet.setScope(query.get('brand')||'',query.get('year')||'');
   pageIndex=Math.max(0,parseInt(query.get('page'),10)||0);
+  if(query.has('issue'))lab.restoreIssue(query.get('issue'));
   render();
   const scroll=Number(query.get('scroll'));
   if(scroll>0)window.scrollTo(0,scroll);

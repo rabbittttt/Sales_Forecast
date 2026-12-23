@@ -25,6 +25,7 @@ class ResearchUITests(unittest.TestCase):
 
     def page(self, html):
         page = self.browser.new_page()
+        page.set_default_timeout(4500)
         self.addCleanup(page.context.close)
         page.route('**/*', lambda route: route.fulfill(content_type='text/html; charset=utf-8', body=html))
         page.goto('http://report.invalid/')
@@ -58,19 +59,27 @@ class ResearchUITests(unittest.TestCase):
                                      actual=actual, prediction=q, error=q-actual))
         data = dict(stages=report.STAGE, metrics=report.METRIC, rows=rows, archived=[], summary=[])
         page = self.page(report.render_view('测试', '', json.dumps(data)))
+        self.assertTrue(page.locator('#impact').is_visible())
+        self.assertIn('D3 收盘', page.locator('.scope-label').inner_text())
+        page.locator('[data-view=annual]').click()
         annual = page.locator('.fleet-table tbody tr').first.locator('button').last
         self.assertIn('87.5%', annual.inner_text())
         annual.click()
         card = page.locator('.plan-row [data-plan="0"]')
         self.assertIn('净偏差 -10 台', card.inner_text())
-        self.assertIn('总量准确率 97.5%', card.inner_text())
+        self.assertIn('总量准确率 97.5%', page.locator('.stability').text_content())
+        page.locator('[data-view=matrix]').click()
         self.assertEqual(page.locator('.matrix tbody').count(), 2)
         page.locator('[data-fleet-mode="volume"]').click()
+        self.assertIn('97.5%', card.inner_text())
+        page.locator('[data-view=annual]').click()
         self.assertIn('97.5%', annual.inner_text())
         page.locator('.fleet-plot button').filter(has_text='D1').click()
         self.assertIn('100%', annual.inner_text())
         page.locator('[data-fleet-reset]').click()
+        page.locator('[data-view=matrix]').click()
         self.assertEqual(page.locator('.matrix tbody').count(), 3)
+        page.locator('[data-view=annual]').click()
         page.select_option('#method', '参数法')
         page.select_option('#point', 'D3 收盘')
         self.assertIn('100%', annual.inner_text())
@@ -90,6 +99,7 @@ class ResearchUITests(unittest.TestCase):
         data = dict(stages=report.STAGE, metrics=report.METRIC, rows=rows, archived=[], summary=[])
         html = report.render_view('测试', '', json.dumps(data))
         page = self.browser.new_page()
+        page.set_default_timeout(4500)
         self.addCleanup(page.context.close)
         shell = """<style>body{margin:0}iframe{border:0;width:100%;height:100vh}</style>
         <iframe src="/report?section=single"></iframe><script>
@@ -117,9 +127,54 @@ class ResearchUITests(unittest.TestCase):
               return box.left>=strip.left-1 && box.right<=strip.right+1 && box.right<=innerWidth+1;
             }"""))
 
+    def test_search_adds_only_verified_plan_and_keeps_training_out_of_results(self):
+        import json
+        import report
+        import study
+
+        version = study.version()
+        rows = []
+        for month in range(1, 13):
+            start = f'2025-{month:02d}'
+            rows.append(dict(id=str(month), stage='launch', model=f'车{month}', activity=f'活动{month}',
+                             start=start+'-01', end=start+'-20', cutoff=start+'-03', asOf=start+'-04',
+                             settled=start+'-20', day=3, label='D3 收盘', method='进度法', metric='gross',
+                             actual=100, prediction=120, baseline=120, error=20, params=version))
+        data = dict(stages=report.STAGE, metrics=report.METRIC, rows=rows, archived=[], summary=[],
+                    inputs=dict(key='test', points={r['cutoff']: 1 for r in rows}))
+        # Isolate the calculator. The actual report drives the search, holdout and plan controls.
+        mock = """<script>
+        ComparisonReplay.create=()=>({
+          schemas:new Map([['launch.small_progress',{defaults:{tier:.5,price:.5},labels:{tier:'档位',price:'价格'}}]]),
+          async calculate(r,cfg){
+            const tier=cfg.scores?.['launch.small_progress']?.tier;
+            return {'进度法/gross':{prediction:tier>50?100:120}};
+          }
+        });
+        </script>"""
+        marker = '<script>const engineVersion='
+        page = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
+        page.locator('[data-config="1"]').click()
+        page.locator('[data-search]').click()
+        self.assertIn('训练 8 场 · 独立验证 4 场', page.locator('#search-summary').inner_text())
+        page.locator('#search-run').click()
+        page.locator('#search-use').click()
+        page.wait_for_function("()=>document.querySelector('[data-job]')?.innerText.includes('完成')")
+        self.assertIn('可比 4/4', page.locator('[data-plan="0"]').inner_text())
+        self.assertIn('100%', page.locator('[data-plan="1"]').inner_text())
+        self.assertEqual(page.locator('.impacts tbody tr').count(), 4)
+        page.locator('[data-validation]').click()
+        self.assertIn('可比 12/12', page.locator('[data-plan="1"]').inner_text())
+        page.locator('[data-view=matrix]').click()
+        self.assertEqual(page.locator('.matrix tbody').count(), 12)
+        page.locator('[data-validation]').click()
+        self.assertEqual(page.locator('.matrix tbody').count(), 4)
+
     def test_rules_compare_same_launch_samples_and_show_terminal_locks(self):
         page = self.page("""<select id="stage"><option>launch</option></select>
             <main id="results"></main><dialog id="parameters"></dialog>""")
+        page.add_script_tag(content=(ROOT / 'car_insights.js').read_text(encoding='utf-8'))
+        page.add_script_tag(content=(ROOT / 'weight_search.js').read_text(encoding='utf-8'))
         page.add_script_tag(content=(ROOT / 'comparison.js').read_text(encoding='utf-8'))
         page.add_script_tag(content=(ROOT / 'portfolio.js').read_text(encoding='utf-8'))
         page.evaluate("""()=>{
@@ -141,7 +196,7 @@ class ResearchUITests(unittest.TestCase):
           const data={inputs:{key:'abc',points:{3:1,4:1}},stages:{launch:'首销'},metrics:{lock:'首销期锁单'}};
           const render=()=>{
             lab.choose(rows,[{label:'D4 收盘'}],r=>({row:r}),[rows[1]],['参数法']);
-            el('results').innerHTML=lab.toolbar()+'<div id="single"></div>';
+            el('results').innerHTML=lab.toolbar()+lab.annual()+'<div id="single"></div>';
             lab.after();
           };
           const fleet=Portfolio.create({escape:String,num:String,pct:n=>n+'%',delta:String,paired:ComparisonLab.paired});
@@ -153,14 +208,14 @@ class ResearchUITests(unittest.TestCase):
         page.wait_for_function("""()=>document.querySelectorAll('.job').length===2&&
           [...document.querySelectorAll('.job')].every(n=>n.innerText.includes('完成'))""")
         self.assertEqual(page.locator('[data-common]').get_attribute('aria-pressed'), 'true')
-        self.assertIn('WAPE 10%', page.locator('[data-plan="1"]').inner_text())
+        self.assertIn('WAPE 10%', page.locator('.stability div').nth(1).text_content())
         self.assertIn('100%', page.locator('.fleet-table button').first.inner_text())
         page.locator('[data-fleet-mode=gain]').click()
         self.assertEqual(page.locator('.fleet-legend span').all_inner_texts(), ['B 10', 'C 20'])
-        self.assertIn('较前日换车 100%', page.locator('[data-plan="1"]').inner_text())
-        self.assertIn('较前日换车 0%', page.locator('[data-plan="2"]').inner_text())
+        self.assertIn('较前日换车 100%', page.locator('.stability div').nth(1).text_content())
+        self.assertIn('较前日换车 0%', page.locator('.stability div').nth(2).text_content())
         self.assertEqual(page.locator('.terminal-lock b').all_text_contents(), ['100','120','110','100'])
-        page.locator('.comparison-tools [data-config]').click()
+        page.locator('.comparison-tools [data-config]').first.click()
         self.assertEqual(page.locator('[name=scoring]').input_value(), 'fixedEarly')
         self.assertEqual(page.locator('[data-group="launch.lock"]').count(), 1)
         page.select_option('[name=scoring]', 'previousLaunch')
@@ -177,6 +232,8 @@ class ResearchUITests(unittest.TestCase):
             <select id="stage"><option>steady</option></select><select id="metric"><option>4W</option></select>
             <main id="results"></main>
             <dialog id="parameters"></dialog>""")
+        page.add_script_tag(content=(ROOT / 'car_insights.js').read_text(encoding='utf-8'))
+        page.add_script_tag(content=(ROOT / 'weight_search.js').read_text(encoding='utf-8'))
         page.add_script_tag(content=(ROOT / 'comparison.js').read_text(encoding='utf-8'))
         # Only the expensive replay engine is stubbed. Initialization requires
         # executing it even when every point has a precomputed baseline.
@@ -265,7 +322,7 @@ class ResearchUITests(unittest.TestCase):
         self.assertIn('70', trial.inner_text())
         self.assertEqual(global_card.inner_text(), before)
         self.assertIn('完成', page.locator('[data-job]').inner_text())
-        page.locator('.comparison-tools [data-config]').click()
+        page.locator('.comparison-tools [data-config]').first.click()
         self.assertEqual(page.locator('[name=trend]').input_value(), '85')
 
     def test_mismatch_first_and_single_car_preview_keeps_completed_plan(self):
@@ -279,13 +336,13 @@ class ResearchUITests(unittest.TestCase):
         card = page.locator('[data-plan="1"]')
         before = card.inner_text()
         self.assertIn('可比 3/4', before)
-        page.locator('.comparison-tools [data-config]').click()
+        page.locator('.comparison-tools [data-config]').first.click()
         trend.fill('65')
         page.locator('[data-trial="2"]').click()
         trend.fill('50')
         page.locator('[value=single]').click()
         page.wait_for_function("()=>document.querySelector('#plan-table')?.innerText.includes('50')")
         self.assertEqual(card.inner_text(), before)
-        self.assertEqual(page.locator('[data-plan="2"]').count(), 0)
-        page.locator('.comparison-tools [data-config]').click()
+        self.assertEqual(page.locator('.plan-row [data-plan="2"]').count(), 0)
+        page.locator('.comparison-tools [data-config]').first.click()
         self.assertEqual(trend.input_value(), '65')
