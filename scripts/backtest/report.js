@@ -6,21 +6,44 @@
   const integrated=['single','overview','ledger','review','tuning'].includes(section);
   const live=integrated && location.protocol!=='file:';
   let activeSection=section==='single'?'single':section==='ledger'||query.get('panel')==='cases'?'ledger':['matrix','annual'].includes(query.get('lens'))?query.get('lens'):'overview';
-  let previousView='overview';
+  let previousView='overview',returnTo=null,shownColumn='';
+  let ledgerAll=activeSection==='ledger';
   function send(type,values){
     if(integrated)parent.postMessage({type,values},location.protocol==='file:'?'*':location.origin);
   }
   function applySection(next){
     if(next==='back')next=previousView;
-    if(next==='single'&&activeSection!=='single')previousView=activeSection;
+    if(next==='single'&&activeSection!=='single'){
+      previousView=activeSection;
+      returnTo={timeline,windowStart,column:shownColumn,point:point.value,method:method.value,model:model.value,
+        page:pageIndex,y:window.scrollY,scrolls:['.fleet-strip','.heat-wrap','.impacts','#case-table .scroll'].map(selector=>{
+          const node=document.querySelector(selector);
+          return [selector,node?.scrollLeft||0,node?.scrollTop||0];
+        })};
+    }
     activeSection=['matrix','annual','ledger','single'].includes(next)?next:'overview';
     for(const k of ['overview','matrix','annual','single','ledger'])document.body.classList.toggle('section-'+k,k===activeSection);
     ledger.open=activeSection==='ledger';
   }
   function openSection(next){
+    const back=next==='back'&&returnTo;
+    if(next==='ledger')ledgerAll=false;
     applySection(next);
+    if(back){
+      timeline=back.timeline;windowStart=back.windowStart;point.value=back.point;
+      method.value=back.method;model.value=back.model;pageIndex=back.page;
+      lab.restoreLocation(back.column);
+    }
     render();
-    if(activeSection==='single')requestAnimationFrame(()=>lab.revealCutoff());
+    if(back){
+      for(const [sel,x,y] of back.scrolls)document.querySelector(sel)?.scrollTo(x,y);
+      window.scrollTo(0,back.y);
+      returnTo=null;
+    }else if(activeSection==='single')requestAnimationFrame(()=>{
+      lab.revealCutoff();
+      const panel=el('single');
+      if(panel&&panel.getBoundingClientRect().top>innerHeight*.65)panel.scrollIntoView({block:'start'});
+    });
   }
   const data=JSON.parse(document.querySelector('#study-data').textContent);
   // The offline HTML carries its own pool blocks. HTTP requests stay
@@ -96,7 +119,7 @@
       lab.clearSelection(!['stage','point'].includes(change));
       if(activeSection==='single')applySection('overview');
     }
-    if(change==='stage')fleet.clear();
+    // A representative's brand and year also apply to other lifecycle stages.
     if(['year','brand'].includes(change)){
       fleet.setScope(el('brand').value,el('year').value);
       model.value='';
@@ -111,7 +134,7 @@
     const names=(production[stage.value]||[]).filter(m=>list.some(r=>r.method===m&&atPoint(r)));
     choices(method,names,null);
     method.closest('label').hidden=names.length<2;
-    if(change!=='restore')windowStart='';
+    if(['stage','metric','point'].includes(change))windowStart='';
     choices(model,list.filter(fleet.visible).map(r=>r.model),'全部活动');
     el('stage-tabs').innerHTML=[...stage.options].map(o=>'<button data-stage="'+o.value+'" aria-pressed="'+o.selected+'">'+escape(o.textContent)+'</button>').join('');
     if(!restoring&&change!=='record')render();
@@ -119,11 +142,13 @@
   function setTarget(plan,record){
     restoring=true;
     try{
+      const {brand='',year='',model:car=''}=plan.scope||{};
+      fleet.setScope(brand,year);
       stage.value=plan.stage;sync('stage');
       metric.value=plan.metric;sync('metric');
       timeline='key';
       method.value=plan.method;
-      fleet.clear();model.value='';
+      model.value=car;
       lab.restoreIssue(plan.label);
       applySection('overview');
     }finally{restoring=false}
@@ -138,7 +163,9 @@
     applySection(activeSection);
     window.addEventListener('message',event=>{
       if(event.source===window.parent && (location.protocol==='file:'||event.origin===location.origin) && event.data?.type==='forecast:section'){
-        openSection(event.data.section);
+        // An explicit deep link to the raw ledger covers its entire selected range.
+        if(event.data.section==='ledger'){ledgerAll=true;applySection('ledger');render()}
+        else openSection(event.data.section);
       }
     });
     const basisBtn=el('basisToggle'),basisDialog=el('basisDialog');
@@ -164,9 +191,11 @@
     exports.className='ledger-export-links';
     const csvLinks=[...document.querySelectorAll('body > p a[href$=".csv"]')];
     if(csvLinks.length){
-      exports.innerHTML='<span>导出 CSV：</span>'+csvLinks.map(a=>'<a href="'+escape(a.getAttribute('href'))+'">'+escape(a.textContent)+'</a>').join('');
+      exports.innerHTML='<span>全批次 CSV</span>'+csvLinks.map(a=>'<a href="'+escape(a.getAttribute('href'))+'">'+escape(a.textContent)+'</a>').join('');
     }
-    toolbar.append(pills);
+    const periods=document.createElement('div');
+    periods.className='measure ledger-interval';periods.id='ledger-interval';
+    toolbar.append(periods,pills);
     if(csvLinks.length)toolbar.append(exports);
     el('case-filters')?.before(toolbar);
   }
@@ -197,6 +226,7 @@
     const days=(Date.parse(row.end)-Date.parse(row.start))/86400000+1;
     return Number.isInteger(days)&&days>0?days:null;
   }
+  const comparableA=r=>!r.skip&&!r.pending&&!r.mismatch&&Number.isFinite(r.prediction)&&Number.isFinite(r.actual);
   function timeColumns(list,steady,target){
     // A direct jump must put the requested row in the visible matrix before choose().
     const absolute=unique(list.map(r=>r.label)).sort(orderLabels);
@@ -227,12 +257,21 @@
     const size=steady?8:key?9:12;
     const windows=[];
     for(let i=0;i<regular.length;i+=size)windows.push(regular.slice(i,i+size));
-    const selected=windows.find(w=>target?w.includes(target):w[0]===windowStart)||windows[0]||[];
+    // A narrower model range can move the same issue into a different window.
+    const selected=windows.find(w=>target?w.includes(target):w[0]===windowStart)
+      ||(windowStart&&windows.find(w=>w.includes(lab.column())))||windows[0]||[];
     windowStart=windows.length>1?selected[0]:'';
     const caption=w=>steady?w[0]+' 至 '+w.at(-1):
       (w.length===1?w[0]:w[0]+' – '+w.at(-1)).replaceAll(' 收盘','');
+    const counts=new Map();
+    if(steady)for(const r of list){
+      if(!fleet.visible(r)||!comparableA(r))continue;
+      if(!counts.has(r.label))counts.set(r.label,new Set());
+      counts.get(r.label).add(r.activity||r.model);
+    }
+    const detail=w=>steady?' · A 可比 '+new Set(w.flatMap(k=>[...(counts.get(k)||[])])).size+' 场':'';
     const range=!windowStart?'':'<label class="range">'+(steady?'起报周':'时段')+'<select id="windowStart">'+
-      windows.map(w=>'<option value="'+escape(w[0])+'" '+(w===selected?'selected':'')+'>'+escape(caption(w))+'</option>').join('')+'</select></label>';
+      windows.map(w=>'<option value="'+escape(w[0])+'" '+(w===selected?'selected':'')+'>'+escape(caption(w)+detail(w))+'</option>').join('')+'</select></label>';
     const labels=windowStart&&selected!==windows[0]?selected:[...elapsed,...selected];
     const columns=labels.map(label=>({label}));
     if(key&&list.some(r=>r.end&&r.start)){
@@ -304,7 +343,7 @@
   function methods(target){
     const list=byMetric().filter(r=>atPoint(r)&&byModel(r)&&withMethod(r)&&lab.inValidation(r));
     const steady=stage.value==='steady';
-    if(!list.length)return unavailable();
+    if(!list.length)return unavailable('');
     const methods=production[stage.value].filter(m=>list.some(r=>r.method===m));
     const {columns,range,progress}=timeColumns(list,steady,target);
     const activities=new Map();
@@ -318,7 +357,12 @@
       b.start.localeCompare(a.start)||a.model.localeCompare(b.model,'zh-CN',{numeric:true}));
     // Keep the launch method rows in the same order across all date windows.
     lab.choose(list,columns,lookup,groups.filter(g=>!windowStart||columns.some(c=>!c.before&&methods.some(m=>lookup(g,c,m).row))),methods);
-    if(!lab.focus())return unavailable();
+    const strip='<div class="time-tools">'+(steady?'':timelineButtons())+range+'</div>';
+    const next=steady&&!lab.records().some(comparableA)?
+      byMetric().filter(r=>byModel(r)&&withMethod(r)&&fleet.visible(r)&&lab.inValidation(r)&&comparableA(r))
+        .sort((a,b)=>orderLabels(a.label,b.label))[0]:null;
+    const jump=next?'<button class="jump-comparable" data-comparable="'+escape(next.id)+'">首个可比起报周 '+escape(next.label)+' ›</button>':'';
+    if(!lab.focus())return unavailable(strip+jump);
     let matrix='';
     if(activeSection==='matrix'){
       const stacked=methods.length===2&&!progress&&!point.value;
@@ -365,8 +409,7 @@
         '<div class="scroll heat-wrap"><table class="matrix '+style+(columns.length>10?' compact':'')+'" aria-label="'+title+' · '+(measure==='error'?'偏差台数':'预测准确率')+'">'+
         head+body+'</table></div><p class="muted heat-foot">'+basis+foot+'　·　— 无记录</p>';
     }
-    const strip='<div class="time-tools">'+(steady?'':timelineButtons())+range+'</div>';
-    const summary=lab.toolbar(activeSection==='single'?'':strip);
+    const summary=lab.toolbar(activeSection==='single'?'':jump+strip);
     if(activeSection==='single')return summary+'<div class="panel"><div id="single" class="single"></div></div>';
     const content=activeSection==='matrix'?matrix:activeSection==='annual'?'<div id="annual">'+lab.annual()+'</div>':
       activeSection==='ledger'?'':'<div id="impact">'+lab.impact()+'</div>';
@@ -377,15 +420,24 @@
       '<button data-view="'+id+'" aria-pressed="'+(activeSection===id)+'">'+label+'</button>').join('')+
       '<small>'+(activeSection==='ledger'?'A 原始回放与当日留档':lab.activeCode()+' · '+escape(lab.column())+' · '+escape(data.metrics[metric.value]))+'</small></nav>';
   }
-  function unavailable(){
-    return '<section class="panel">'+viewTabs()+lab.savedButton()+'<p class="empty-impact">当前范围没有可用回测记录</p><button data-reset-range>查看全部活动</button></section>';
+  function unavailable(tools){
+    lab.resetFocus();
+    const anyHoldout=lab.hasValidation()&&byMetric().some(r=>withMethod(r)&&atPoint(r)&&lab.inValidation(r));
+    const reason=lab.hasValidation()?'所选范围没有共同的留出验证活动':'所选范围没有对应的回测记录';
+    return '<section class="panel">'+viewTabs()+'<p class="empty-impact">'+escape(fleet.caption(model.value))+' · '+reason+
+      '</p><div class="run-controls">'+(lab.hasValidation()?'<button data-validation>查看当前范围全部历史</button>':'')+
+      (anyHoldout&&(fleet.filtered()||model.value)?'<button data-holdout>查看全部留出活动</button>':'')+
+      (el('year').value?'<button data-all-years>全部年度</button>':'')+
+      '<button data-reset-range>查看全系全部活动</button>'+lab.savedButton()+tools+'</div><div id="job-status" role="status"></div></section>';
   }
   function detailButton(r){
     return '<button data-entry="'+escape(r.id)+'">'+escape(r.model)+'</button>';
   }
   function filteredCases(){
     const direction=el('direction').value,min=el('minimum').valueAsNumber||0,src=el('source').value;
+    const selected=new Map(lab.records().map(r=>[r.activity||r.model,r.label]));
     return data.detail.filter(r=>r.stage===stage.value&&r.metric===metric.value&&byModel(r)&&withMethod(r)&&atPoint(r)&&fleet.visible(r)&&lab.inValidation(r))
+      .filter(r=>ledgerAll||selected.get(r.activity||r.model)===r.label)
       .filter(r=>!src||src===r.source)
       .filter(r=>!min||(r.error!=null&&Math.abs(r.error)>=min))
       .filter(r=>{
@@ -411,6 +463,9 @@
   function cases(){
     const list=filteredCases();
     syncAnomPills();
+    const label=lab.column();
+    el('ledger-interval').innerHTML=point.value||!label?'':'<button data-period="selected" aria-pressed="'+!ledgerAll+'">当前列 · '+escape(label)+'</button>'+
+      '<button data-period="all" aria-pressed="'+ledgerAll+'">全部时点</button>';
     send('forecast:ledger-count',{count:String(list.length)});
     const pageSize=100;
     pageIndex=Math.min(pageIndex,Math.max(0,Math.ceil(list.length/pageSize)-1));
@@ -464,7 +519,17 @@
   document.addEventListener('click',event=>{
     const d=event.target.closest?.('button')?.dataset;
     if(d?.view){openSection(d.view);return}
+    if(d?.period){ledgerAll=d.period==='all';pageIndex=0;renderCases();return}
+    if(d?.comparable){
+      const r=recordIndex.get(d.comparable);
+      point.value='';windowStart='';lab.selectRecord(r.id);return;
+    }
+    if(d&&'allYears' in d){el('year').value='';sync('year');return}
+    if(d?.compareMethod){method.value=d.compareMethod;sync('method');return}
     if(d?.stage){stage.value=d.stage;sync('stage');return}
+    if(d&&'holdout' in d){
+      fleet.clear();model.value='';windowStart='';sync('model');return;
+    }
     if(d&&'resetRange' in d){
       fleet.clear();point.value=model.value='';windowStart='';timeline='key';lab.clearValidation();sync('model');return;
     }
@@ -477,7 +542,7 @@
       timeline=event.target.dataset.timeline;
       windowStart=point.value='';
       render();
-      result.querySelector('[data-timeline][aria-pressed=true]').focus({preventScroll:true});
+      result.querySelector('[data-timeline][aria-pressed=true]')?.focus({preventScroll:true});
       return;
     }
     if(event.target.dataset.measure){
@@ -540,11 +605,11 @@
     const summary=el('filterSummary');
     if(!summary)return;
     const textOf=node=>node?.selectedOptions?.[0]?.textContent?.trim()||'';
-    const parts=[textOf(stage),textOf(metric)];
+    const parts=[el('brand').value,el('year').value,textOf(stage),textOf(metric)];
     if(!method.closest('label')?.hidden&&method.value)parts.push(textOf(method));
     if(point.value)parts.push(textOf(point));
     if(model.value)parts.push(textOf(model));
-    summary.textContent='筛选：'+parts.filter(Boolean).join(' · ');
+    summary.textContent=parts.filter(Boolean).join(' · ');
   }
   if(filterToggle){
     filterToggle.onclick=()=>{
@@ -557,8 +622,8 @@
   function render(record){
     const [brand,year]=fleet.scope();
     const source=byMetric();
-    choices(el('year'),unique(source.map(Portfolio.year)).sort().reverse(),'全部年度',{},year);
-    choices(el('brand'),unique(source.map(Portfolio.brand)).sort(),'鸿蒙智行全系',{},brand);
+    choices(el('year'),unique([year,...source.map(Portfolio.year)]).sort().reverse(),'全部年度',{},year);
+    choices(el('brand'),unique([brand,...source.map(Portfolio.brand)]).sort(),'鸿蒙智行全系',{},brand);
     fleet.setScope(el('brand').value,el('year').value);
     if(!record)choices(model,source.filter(fleet.visible).map(r=>r.model),'全部活动');
     if(record&&(!atPoint(record)||!byModel(record)||!withMethod(record))){
@@ -569,8 +634,9 @@
     }
     if(point.options.length)point.options[0].text='全部时点';
     updateFilterSummary();
-    renderCases();
     result.innerHTML=methods(record?.label);
+    shownColumn=lab.column();
+    renderCases();
     lab.after();
     syncSelectionHighlight();
     if(!restoring)saveFilters();

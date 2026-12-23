@@ -80,9 +80,21 @@ class PlanTests(unittest.TestCase):
         with self.store.connect() as db:
             self.assertEqual(db.execute('SELECT count(*) FROM validations').fetchone()[0], 0)
 
+    def test_persist_plan_filters_independently_from_account_scope(self):
+        filters = dict(brand='问界', year='2026', model='问界 A')
+        self.request('save', scope='user1', planScope=filters, **self.trial)
+        self.finish()
+        self.assertEqual(self.evaluate.call_args.args[1]['scope'], filters)
+        self.assertEqual(self.request(scope='user1')[0]['scope'], filters)
+        self.assertEqual(self.request(scope='user2'), [])
+        other = self.request('save', scope='user2', **self.trial)
+        self.assertEqual(other[0]['scope'], dict(brand='', year='', model=''))
+
     def test_stale_and_invalid_plans_do_not_enter_queue(self):
         for updates in ({'config': {'scores': {'unknown': {'a': 1}}}}, {'config': {'main': 111}},
                         {'name': ' '}, {'revision': 'other'}, {'method': '滚动平销'},
+                        {'planScope': '问界'}, {'planScope': {'brand': None}}, {'planScope': {'year': 2026}},
+                        {'planScope': {'year': '2024-25'}}, {'planScope': {'other': ''}},
                         {'config': {'scores': {'launch.small_progress': {'tier': float('nan')}}}}):
             with self.assertRaises(ValueError):
                 self.request('save', **{**self.trial, **updates})

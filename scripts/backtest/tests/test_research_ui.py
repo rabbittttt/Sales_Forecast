@@ -52,6 +52,8 @@ class ResearchUITests(unittest.TestCase):
         ):
             for day in (1, 3):
                 for method in ('进度法', '参数法'):
+                    if day == 1 and method == '参数法' and key == 'c':
+                        continue
                     q = prediction if method == '进度法' and day == 3 else actual
                     rows.append(dict(id=str(len(rows)), stage='launch', model=key, activity=key, brand=brand,
                                      start=f'{year}-01-01', end=f'{year}-01-20', cutoff=f'{year}-01-0{day}',
@@ -60,6 +62,22 @@ class ResearchUITests(unittest.TestCase):
         data = dict(stages=report.STAGE, metrics=report.METRIC, rows=rows, archived=[], summary=[])
         page = self.page(report.render_view('测试', '', json.dumps(data)))
         self.assertTrue(page.locator('#impact').is_visible())
+        self.assertIn('D3 收盘', page.locator('.scope-label').inner_text())
+        self.assertIn('同批 3 场', page.locator('.launch-pair').inner_text())
+        self.assertIn('90%', page.locator('[data-compare-method="进度法"]').inner_text())
+        page.locator('[data-compare-method="参数法"]').click()
+        self.assertIn('100%', page.locator('.plan-row').inner_text())
+        page.locator('[data-compare-method="进度法"]').click()
+        page.locator('[data-view=ledger]').click()
+        self.assertEqual(page.locator('#case-table tbody tr').count(), 3)
+        self.assertNotIn('D1 收盘', page.locator('#case-table').inner_text())
+        page.locator('[data-period=all]').click()
+        self.assertEqual(page.locator('#case-table tbody tr').count(), 6)
+        page.locator('[data-view=overview]').click()
+        page.locator('[data-impact-car]').first.click()
+        page.locator('.cutoff-pill').first.click()
+        self.assertIn('D1 收盘', page.locator('.single-kpi-card.actual').text_content())
+        page.locator('[data-view=back]').click()
         self.assertIn('D3 收盘', page.locator('.scope-label').inner_text())
         page.locator('[data-view=annual]').click()
         annual = page.locator('.fleet-table tbody tr').first.locator('button').last
@@ -77,6 +95,7 @@ class ResearchUITests(unittest.TestCase):
         page.locator('.fleet-plot button').filter(has_text='D1').click()
         self.assertIn('100%', annual.inner_text())
         page.locator('[data-fleet-reset]').click()
+        self.assertIn('同批 2 场', page.locator('.launch-pair').inner_text())
         page.locator('[data-view=matrix]').click()
         self.assertEqual(page.locator('.matrix tbody').count(), 3)
         page.locator('[data-view=annual]').click()
@@ -84,6 +103,45 @@ class ResearchUITests(unittest.TestCase):
         page.select_option('#point', 'D3 收盘')
         self.assertIn('100%', annual.inner_text())
         self.assertIn('可比 3/3', card.inner_text())
+
+    def test_brand_scope_and_first_comparable_week_on_narrow_screen(self):
+        import json
+        from datetime import date, timedelta
+        import report
+
+        start = date(2026, 1, 5)
+        rows = [dict(id=brand, stage='launch', model=brand, activity=brand, brand=brand,
+                     start=str(start), cutoff='2026-01-07', day=3, label='D3 收盘',
+                     method='进度法', metric='gross', actual=100, prediction=120, error=20)
+                for brand in ('智界', '问界')]
+        for week in range(1, 17):
+            issued = str(start + timedelta(weeks=week-1))
+            rows.append(dict(id=str(week), stage='steady', model='智界', activity='智界', brand='智界',
+                             periodStart=issued, asOf=issued, week=week, label=f'W{week}',
+                             method='滚动平销', metric='4W', actual=100 if week >= 14 else None,
+                             prediction=120, error=20 if week >= 14 else None))
+        data = dict(stages=report.STAGE, metrics=report.METRIC, rows=rows, archived=[], summary=[])
+        page = self.page(report.render_view('测试', '', json.dumps(data)))
+        page.select_option('#brand', '问界')
+        page.select_option('#year', '2026')
+        page.locator('[data-stage=steady]').click()
+        self.assertEqual(page.locator('#brand').input_value(), '问界')
+        self.assertEqual(page.locator('.plan-row').count(), 0)
+        page.select_option('#brand', '智界')
+        page.set_viewport_size({'width':390, 'height':850})
+        self.assertIn('智界 · 2026', page.locator('#filterSummary').inner_text())
+        self.assertIn('W1 至 W8 · A 可比 0 场', page.locator('#windowStart').text_content())
+        self.assertIn('W9 至 W16 · A 可比 1 场', page.locator('#windowStart').text_content())
+        page.locator('[data-comparable]').click()
+        self.assertIn('W14', page.locator('.scope-label').inner_text())
+        self.assertIn('可比 1/1', page.locator('.plan-row').inner_text())
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+        page.set_viewport_size({'width':1280, 'height':850})
+        page.select_option('#year', '')
+        self.assertIn('W14', page.locator('.scope-label').inner_text())
+        page.select_option('#year', '2026')
+        page.locator('[data-stage=launch]').click()
+        self.assertIn('智界 · 2026', page.locator('.scope-label').inner_text())
 
     def test_integrated_cutoffs_follow_explicit_jumps_across_windows(self):
         import json
@@ -137,6 +195,7 @@ class ResearchUITests(unittest.TestCase):
         for month in range(1, 13):
             start = f'2025-{month:02d}'
             rows.append(dict(id=str(month), stage='launch', model=f'车{month}', activity=f'活动{month}',
+                             brand='智界' if month <= 8 else '问界',
                              start=start+'-01', end=start+'-20', cutoff=start+'-03', asOf=start+'-04',
                              settled=start+'-20', day=3, label='D3 收盘', method='进度法', metric='gross',
                              actual=100, prediction=120, baseline=120, error=20, params=version))
@@ -154,12 +213,19 @@ class ResearchUITests(unittest.TestCase):
         </script>"""
         marker = '<script>const engineVersion='
         page = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
+        page.select_option('#brand', '智界')
         page.locator('[data-config="1"]').click()
         page.locator('[data-search]').click()
+        self.assertEqual(page.locator('#search-brand').input_value(), '智界')
+        self.assertIn('训练 5 场 · 独立验证 3 场', page.locator('#search-summary').inner_text())
+        page.select_option('#search-brand', '')
         self.assertIn('训练 8 场 · 独立验证 4 场', page.locator('#search-summary').inner_text())
         page.locator('#search-run').click()
         page.locator('#search-use').click()
         page.wait_for_function("()=>document.querySelector('[data-job]')?.innerText.includes('完成')")
+        self.assertEqual(page.locator('#brand').input_value(), '智界')
+        self.assertIn('没有共同的留出验证活动', page.locator('#results').inner_text())
+        page.locator('[data-holdout]').click()
         self.assertIn('可比 4/4', page.locator('[data-plan="0"]').inner_text())
         self.assertIn('100%', page.locator('[data-plan="1"]').inner_text())
         self.assertEqual(page.locator('.impacts tbody tr').count(), 4)
@@ -179,6 +245,7 @@ class ResearchUITests(unittest.TestCase):
         page.add_script_tag(content=(ROOT / 'portfolio.js').read_text(encoding='utf-8'))
         page.evaluate("""()=>{
           // Force partial updates, including the first result after the empty trend.
+          window.calculated=[];
           let clock=0;
           performance.now=()=>clock+=3100;
           const rows=[3,4].map(day=>({id:String(day),activity:'v',stage:'launch',metric:'lock',
@@ -187,6 +254,7 @@ class ResearchUITests(unittest.TestCase):
           window.ComparisonReplay={
             pointKey:r=>r.id,metricKey:r=>'q',dateKey:r=>r.id,
             create:()=>({schemas:new Map(),async calculate(row,cfg){
+              if(cfg.scoring)window.calculated.push([cfg.scoring,row.id]);
               this.schemas.set('launch.lock',{defaults:{tier:1},labels:{tier:'车型'}});
               return {q:{prediction:cfg.scoring==='previousLaunch'?110:cfg.scoring==='fixedEarly'?100:120,
                 referenceKey:cfg.scoring==='previousLaunch'?row.id:'A',series:[]}};
@@ -208,6 +276,10 @@ class ResearchUITests(unittest.TestCase):
         page.wait_for_function("""()=>document.querySelectorAll('.job').length===2&&
           [...document.querySelectorAll('.job')].every(n=>n.innerText.includes('完成'))""")
         self.assertEqual(page.locator('[data-common]').get_attribute('aria-pressed'), 'true')
+        # Source order is D3, D4. Both trials should start with the visible D4.
+        for scoring in ('previousLaunch', 'fixedEarly'):
+            self.assertEqual(page.evaluate("s=>calculated.find(([key])=>key===s)?.[1]", scoring), '4')
+        self.assertIn('当前列已算 1/1', page.locator('.job').first.inner_text())
         self.assertIn('WAPE 10%', page.locator('.stability div').nth(1).text_content())
         self.assertIn('100%', page.locator('.fleet-table button').first.inner_text())
         page.locator('[data-fleet-mode=gain]').click()

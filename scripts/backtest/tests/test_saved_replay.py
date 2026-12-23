@@ -64,6 +64,57 @@ class SavedReplayTest(unittest.TestCase):
         self.assertIsNone(stats['future']['accuracy'])
         self.assertIsNone(stats['future']['base'])
 
+    def test_saved_brand_year_and_model_do_not_hide_new_same_brand_models(self):
+        self.plan.update(scope=dict(brand='智界', year='2025', model='A'))
+        first = self.row('A', brand=' 智界 ', start='2025-10-01')
+        self.publish(first, self.row('B', brand='智界'), self.row('C', brand='问界', label='D1 收盘'))
+        self.plan['knownActivities'] = sr.known_activities(self.directory, 'launch', self.plan)
+        self.assertEqual(self.plan['knownActivities'], ['A', 'B', 'C'])
+        self.publish(first, self.row('B', brand='智界'), self.row('C', brand='智界'),
+                     self.row('D', brand='智界', actual=50), self.row('E', brand='问界'),
+                     self.row('F', brand='智界', pending=True))
+        with patch.object(sr, '_predict', return_value=[99, 52]) as predict:
+            stats = sr.evaluate(self.directory, self.plan)
+        self.assertEqual([r['model'] for r in predict.call_args.args[2]], ['A', 'D'])
+        self.assertEqual(stats['all']['count'], 1)
+        self.assertEqual(stats['all']['bias'], -1)
+        self.assertEqual(stats['all']['pending'], 0)
+        self.assertEqual(stats['future']['count'], 1)
+        self.assertEqual(stats['future']['pending'], 1)
+        self.assertEqual(stats['future']['bias'], 2)
+
+    def test_scope_uses_steady_target_year_and_unknown_buckets(self):
+        self.plan.update(stage='steady', metric='4W', method='滚动平销', label='W1')
+        def steady(model, **kw):
+            return self.row(model, stage='steady', metric='4W', method='滚动平销', label='W1', **kw)
+        self.publish(steady('问界 A', periodStart='2025-12-30', periodEnd='2026-01-25', start='2025-11-01'),
+                     steady('B', brand='问界', periodStart='2026-01-01', start='2025-12-31'),
+                     steady('问界 C', brand=' ', periodStart='', start='2025-12-31'))
+        for brand, year, model in [('问界', '2025', '问界 A'), ('问界', '2026', 'B'), ('未知品牌', '未知年度', '问界 C')]:
+            with self.subTest(brand=brand, year=year):
+                self.plan.update(scope=dict(brand=brand, year=year))
+                with patch.object(sr, '_predict', return_value=[100]) as predict:
+                    stats = sr.evaluate(self.directory, self.plan)
+                self.assertEqual([r['model'] for r in predict.call_args.args[2]], [model])
+                self.assertEqual(stats['all']['count'], 1)
+                self.assertEqual(stats['future']['count'], 0)
+
+    def test_validate_filters_at_save_but_allow_empty_later_batches(self):
+        self.plan.update(scope=dict(brand='问界', year='2025'))
+        self.publish(self.row('非目标', brand='智界', start='2025-01-01'), self.row('错年', brand='问界'))
+        with self.assertRaisesRegex(ValueError, '所选范围'):
+            sr.known_activities(self.directory, 'launch', self.plan)
+        with patch.object(sr, '_predict', return_value=[120]):
+            stats = sr.evaluate(self.directory, self.plan)
+        self.assertEqual(stats['all']['count'], 0)
+        self.assertEqual(stats['future']['count'], 1)
+        self.publish(self.row('其他时点', label='D4 收盘'))
+        with patch.object(sr, '_predict') as predict:
+            stats = sr.evaluate(self.directory, self.plan)
+        predict.assert_not_called()
+        self.assertIsNone(stats['all']['accuracy'])
+        self.assertEqual(stats['future']['count'], 0)
+
     def test_only_selected_masked_inputs_cross_browser_boundary(self):
         self.publish(self.row('测试', hourEnd=0, preOpen=False))
         with (patch.object(sr, 'browser_runtime', return_value=('node', {})),

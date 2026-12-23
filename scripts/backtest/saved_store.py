@@ -76,7 +76,16 @@ def definition(body):
     validate_config(stage, body.get('config'))
     if metric == 'lock' and body['config'].get('scoring') in ('previousLaunch', 'levels', 'adaptive'):
         raise ValueError('旧版锁单评分依赖当批历史配比，无法固定保存')
-    return dict(name=name.strip(), stage=stage, metric=metric, method=method, label=label,
+    # The wire field "scope" is already used by the browser credential.
+    filters = body.get('planScope', {})
+    fields = ('brand', 'year', 'model')
+    if (not isinstance(filters, dict) or filters.keys() - set(fields)
+            or not all(isinstance(value, str) for value in filters.values())):
+        raise ValueError('方案筛选范围不正确')
+    scope = {key: filters.get(key, '') for key in fields}
+    if scope['year'] and not re.fullmatch(r'[0-9]{4}|未知年度', scope['year']):
+        raise ValueError('方案年度不正确')
+    return dict(name=name.strip(), stage=stage, metric=metric, method=method, label=label, scope=scope,
                 config=body['config'], target=' · '.join((STAGE[stage], METRIC[metric], method, label)))
 
 

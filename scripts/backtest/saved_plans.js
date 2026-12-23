@@ -6,9 +6,23 @@ const SavedPlans=(()=>{
   const pending=p=>p.status==='waiting'||p.status==='running';
   const savable=c=>c?.config!=null&&['B','C'].includes(c.slot);
   const stamp=value=>String(value||'').replace('T',' ').slice(0,16);
-  function scope(p){
+  function target(p){
     const stage=stages[p.stage]||'',label=p.target||[p.method,p.label].filter(Boolean).join(' · ');
     return stage&&!label.startsWith(stage)?stage+' · '+label:label;
+  }
+  function scopeLabels(p){
+    const {brand,year,model}=p.scope||{};
+    return {
+      history:[brand&&model?.startsWith(brand)?'':brand||'全品牌',model,year||'全部年度'].filter(Boolean).join(' · '),
+      future:(brand||'全品牌')+' · 不限年度和车型'
+    };
+  }
+  function defaultName(c){
+    const {brand,year,model}=c.scope||{};
+    const suffix=' · '+c.slot+' · '+target(c);
+    let key=[model||brand||'全品牌',year].filter(Boolean).join(' ');
+    if(key.length+suffix.length>40)key=key.slice(0,Math.max(1,39-suffix.length))+'…';
+    return (key+suffix).slice(0,40);
   }
   function renderSample(title,s,{num,pct,delta}){
     if(!s)return '';
@@ -18,7 +32,8 @@ const SavedPlans=(()=>{
     const note=[];
     if(count){
       note.push('实绩 '+num(s.total)+' 台','A 偏差 '+delta(s.baseBias)+' 台',
-        '改善 '+num(s.wins)+' / 持平 '+num(s.ties)+' / 恶化 '+num(s.losses)+' 场');
+        [s.wins,s.ties,s.losses].every(Number.isFinite)
+          ?'改善 '+num(s.wins)+' / 持平 '+num(s.ties)+' / 恶化 '+num(s.losses)+' 场':'该批次未留存分场对比');
       if(s.total===0)note.push('实绩合计为零');
     }else if(!s.pending&&!s.missing)note.push('暂无可比活动');
     if(s.pending)note.push('待结算 '+num(s.pending)+' 场');
@@ -54,11 +69,17 @@ const SavedPlans=(()=>{
     function card(p,i){
       return '<article data-index="'+i+'"><div class="saved-row"><h3>'+escape(p.name)+'</h3>'+
         '<span class="'+(p.status==='error'?'worse':pending(p)?'saved-active':'muted')+'">'+escape(statuses[p.status]||p.status)+'</span></div>'+
-        '<div class="saved-row"><span>'+escape(scope(p))+'</span><small>保存于 '+escape(stamp(p.createdAt))+'</small></div>'+
+        '<div class="saved-row"><span>'+escape(target(p))+'</span><small>保存于 '+escape(stamp(p.createdAt))+'</small></div>'+
+        sampleScope(p)+
         (p.message?'<p class="'+(p.status==='error'?'worse':'muted')+'">'+escape(p.message)+'</p>':'')+
         '<div class="saved-results">'+history(p)+'</div><div class="saved-actions">'+
         '<button data-saved-delete>删除</button>'+(p.status==='error'?'<button data-saved-retry>重试验证</button>':'')+
         '<button data-saved-load="B">载入 B</button><button data-saved-load="C">载入 C</button></div></article>';
+    }
+    function sampleScope(p){
+      const {history,future}=scopeLabels(p);
+      return '<div class="saved-scope"><strong>'+escape(history)+'</strong><span>全部历史 · 仅与 A 配对</span>'+
+        '<span>保存后新开 · '+escape(future)+'</span></div>';
     }
     function schedule(){
       clearTimeout(timer);
@@ -104,8 +125,9 @@ const SavedPlans=(()=>{
       const c=context();
       form.hidden=!(save&&savable(c));
       if(!form.hidden){
-        form.querySelector('strong').textContent='保存方案 '+c.slot+' · '+scope(c);
-        form.elements.name.value=(c.slot+' · '+scope(c)).slice(0,40);
+        form.querySelector('strong').textContent='保存方案 '+c.slot+' · '+target(c);
+        form.querySelector('.saved-preview').innerHTML=sampleScope(c);
+        form.elements.name.value=defaultName(c);
       }
       plans=[];
       selections.clear();
@@ -125,7 +147,7 @@ const SavedPlans=(()=>{
       dialog.setAttribute('aria-labelledby','saved-title');
       dialog.innerHTML='<div class="drawer-title"><h2 id="saved-title">我的方案</h2><small></small>'+
         '<button data-saved-close>关闭</button></div>'+
-        '<form hidden><strong></strong><input name="name" required maxlength="40" placeholder="方案名称" aria-label="方案名称">'+
+        '<form hidden><strong></strong><div class="saved-preview"></div><input name="name" required maxlength="40" placeholder="方案名称" aria-label="方案名称">'+
         '<button class="main">保存</button></form><p role="status"></p><div class="saved-list"></div>';
       document.body.append(dialog);
       form=dialog.querySelector('form');
@@ -182,6 +204,6 @@ const SavedPlans=(()=>{
     }
     return {button,mount,open,close};
   }
-  return {create,renderSample};
+  return {create,renderSample,scopeLabels};
 })();
 if(typeof module==='object')module.exports=SavedPlans;

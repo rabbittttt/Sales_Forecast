@@ -30,7 +30,7 @@ const PlanStorage=(()=>{
       if(!localStorage.getItem(key))localStorage.setItem(key,random());
       const response=await fetch(new URL('../api/backtest',location.href),{
         method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','X-Forecast-Report':'plans'},
-        body:JSON.stringify({...payload,action,scope,revision,token:localStorage.getItem(key)})
+        body:JSON.stringify({...payload,planScope:payload.scope,action,scope,revision,token:localStorage.getItem(key)})
       });
       const result=await response.json();
       if(!response.ok||result.error)throw Error(result.error||'方案请求失败');
@@ -45,10 +45,16 @@ const PlanStorage=(()=>{
       if(!localStorage.getItem(prefix+plan.id)){active.delete(plan.id);return}
       try{
         if(!data.inputs)throw Error(data.inputIssue||'当前报告没有试算输入');
-        const source=rows.filter(r=>r.stage===plan.stage&&r.method===plan.method&&r.metric===plan.metric&&r.label===plan.label);
-        if(!source.length)throw Error('本批没有对应时点');
+        const {brand='',year='',model=''}=plan.scope||{};
+        const source=rows.filter(r=>r.stage===plan.stage&&r.method===plan.method&&r.metric===plan.metric&&r.label===plan.label
+          &&Portfolio.matches(r,brand,''));
+        // The historical slice is fixed. Future launches can cross years and models within the same brand.
+        const history=source.filter(r=>(!year||Portfolio.year(r)===year)&&(!model||r.model===model));
+        const known=new Set(plan.knownActivities||[]);
+        const future=source.filter(r=>/^\d{4}-\d\d-\d\d$/.test(r.start)&&r.start>plan.createdAt.slice(0,10)
+          &&!known.has(r.model)&&!known.has(r.activity));
         const forecasts=new Map();
-        for(const r of source){
+        for(const r of new Set([...history,...future])){
           if(!r.pending&&!r.mismatch&&!r.skip&&Number.isFinite(r.actual)&&Number.isFinite(r.prediction)){
             forecasts.set(r,await predict(r,plan.config));
             await new Promise(resolve=>setTimeout(resolve,0));
@@ -57,13 +63,13 @@ const PlanStorage=(()=>{
         function stats(items){
           const sample=paired(items,[0,1],(r,i)=>i?forecasts.get(r):r.prediction);
           const [base,trial]=sample.values;
+          const {win,tie,loss}=sample.checks[1];
           const pending=items.filter(r=>r.pending).length;
           return {count:sample.count,total:sample.total,base:base.accuracy,accuracy:trial.accuracy,
-            baseBias:base.bias,bias:trial.bias,wins:trial.win,ties:trial.tie,losses:trial.loss,
+            baseBias:base.bias,bias:trial.bias,wins:win,ties:tie,losses:loss,
             pending,missing:items.length-sample.count-pending};
         }
-        const future=source.filter(r=>r.start>plan.createdAt.slice(0,10)&&!plan.knownActivities.includes(r.model));
-        plan.history.unshift({revision,validatedAt:today(),cutoff,all:stats(source),future:stats(future)});
+        plan.history.unshift({revision,validatedAt:today(),cutoff,all:stats(history),future:stats(future)});
         plan.status='done';plan.message='';
       }catch(error){plan.status='error';plan.message=error.message}
       finally{active.delete(plan.id)}

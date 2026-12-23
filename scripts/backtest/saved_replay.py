@@ -65,9 +65,28 @@ def _read(directory, stage, plan):
             names.add(row['model'])
             if plan and all(row[key] == plan[key] for key in ('metric', 'method', 'label')):
                 records[row['activity']] = row
-    if plan and not records:
-        raise ValueError('本批次缺少所选阶段、目标、方法及起报时点的回放')
     return sorted(names), list(records.values()), header, version
+
+
+def _matches(row, scope, *, future=False):
+    """Mirror portfolio.js. Only the brand carries over to newly opened activities."""
+    if scope.get('brand'):
+        if 'brand' in row:
+            brand = (row['brand'] or '').strip()
+        else:
+            # Older reports use the same model-name fallback as report.refresh_view.
+            from modules.sales_forecast import _brand
+            brand = _brand(row['model'])
+        if (brand or '未知品牌') != scope['brand']:
+            return False
+    if future:
+        return True
+    if scope.get('year'):
+        stamp = row.get('periodStart' if row['stage'] == 'steady' else 'start') or ''
+        year = stamp[:4] if re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', stamp) else '未知年度'
+        if year != scope['year']:
+            return False
+    return not scope.get('model') or scope['model'] == row['model']
 
 
 def known_activities(directory: Path, stage: str, plan=None) -> list[str]:
@@ -75,7 +94,10 @@ def known_activities(directory: Path, stage: str, plan=None) -> list[str]:
     # a model already observed at save time into a new out-of-sample activity.
     if plan is not None and plan.get('stage') != stage:
         raise ValueError('保存的方案阶段不一致')
-    return _read(directory, stage, plan)[0]
+    names, rows, _, _ = _read(directory, stage, plan)
+    if plan and not any(_matches(row, plan.get('scope', {})) for row in rows):
+        raise ValueError('本批次缺少所选范围、目标、方法及起报时点的回放')
+    return names
 
 
 def _predict(directory, header, rows, plan):
@@ -150,11 +172,24 @@ def evaluate(directory: Path, plan: dict) -> dict:
     saved_on = datetime.fromisoformat(plan['createdAt']).date()
     known = set(plan.get('knownActivities', ()))
     _, rows, header, version = _read(directory, plan['stage'], plan)
-    future = [r for r in rows if r['model'] not in known and r['activity'] not in known
-              and r.get('start') and date.fromisoformat(r['start']) > saved_on]
-    sample = [r for r in rows if _eligible(r)]
+    scope = plan.get('scope', {})
+    historical = [r for r in rows if _matches(r, scope)]
+    future = []
+    for row in rows:
+        if row['model'] in known or row['activity'] in known or not _matches(row, scope, future=True):
+            continue
+        try:
+            opened = date.fromisoformat(row.get('start') or '')
+        except ValueError:
+            continue
+        if opened > saved_on:
+            future.append(row)
+    # Filter forecast targets only. Leave the frozen reference pool intact and
+    # replay each activity just once even if both summaries include it.
+    selected = {r['activity'] for r in historical + future}
+    sample = [r for r in rows if r['activity'] in selected and _eligible(r)]
     values = _predict(directory, header, sample, plan) if sample else []
     if study.version() != version:
         raise ValueError('已保存方案回放期间算法或权重发生变化，请更新报告')
     predictions = {r['activity']: value for r, value in zip(sample, values, strict=True)}
-    return dict(all=_stats(rows, predictions), future=_stats(future, predictions))
+    return dict(all=_stats(historical, predictions), future=_stats(future, predictions))
