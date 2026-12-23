@@ -140,7 +140,7 @@ def main() -> int:
     if (backtest / "report_job.py").is_file():
         sys.path.insert(0, str(backtest))
         from report_job import ReportJob
-        server.report_job = ReportJob()
+        server.report_job = ReportJob(plans_path=weights_path().with_name("research-plans.sqlite3"))
         LOGGER.info("预测回测报告=%s，存在=%s", server.report_job.report, server.report_job.report.is_file())
         from records import preserve
         def keep_inputs(day, content):

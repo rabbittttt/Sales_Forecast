@@ -61,6 +61,33 @@ class ReportRouteTests(unittest.TestCase):
                     self.assertEqual(int(headers["Content-Length"]), len(data))
                     self.assertEqual(body, data if method == "GET" else b"")
 
+    def test_private_plan_scope_and_post_only(self):
+        self.report.mkdir(parents=True)
+        index = self.report / '回测报告.html'
+        original = b'<html><head></head><body>shared</body></html>'
+        index.write_bytes(original)
+        job = self.server.report_job = ReportJob(index, plans_path=self.project / 'plans.sqlite3')
+        scope = 'a' * 64
+        headers = {'X-PlanHub-Forecast-Storage': scope, 'Content-Type': 'application/json',
+                   'X-Forecast-Report': 'plans'}
+        for base in ('/', '/forecast/'):
+            status, _, body = self.request(base + 'backtest/', headers=headers)
+            self.assertEqual(status, 200)
+            self.assertIn(scope.encode(), body)
+            self.assertEqual(self.request(base + 'backtest/')[2], original)
+            self.assertEqual(index.read_bytes(), original)
+            for expected, other in ((403, 'b' * 64), (200, scope)):
+                data = dict(action='list', token='f' * 64, scope=other)
+                client = HTTPConnection(*self.address, timeout=4)
+                try:
+                    client.request('POST', base+'api/backtest', body=json.dumps(data), headers=headers)
+                    response = client.getresponse()
+                    self.assertEqual(response.status, expected)
+                    self.assertNotIn(data['token'].encode(), response.read())
+                finally:
+                    client.close()
+        self.assertFalse(job.plans.path.exists())
+
     def test_missing_report_does_not_create_files(self):
         status, headers, body = self.request("/forecast/backtest/")
         self.assertEqual(status, 404)

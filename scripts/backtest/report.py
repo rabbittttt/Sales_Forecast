@@ -216,7 +216,7 @@ def render_view(meta, appendix, payload, legacy_brands=None):
     source = Path(__file__).parent
     brand_map = study.json_text(legacy_brands or {}).replace('<', r'\u003c')
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>预测研究 · 整体回测</title>
-    <meta name="viewport" content="width=device-width,initial-scale=1"><style>{(source/'report.css').read_text(encoding='utf-8')}{(source/'car_insights.css').read_text(encoding='utf-8')}</style></head>
+    <meta name="viewport" content="width=device-width,initial-scale=1"><style>{(source/'report.css').read_text(encoding='utf-8')}{(source/'car_insights.css').read_text(encoding='utf-8')}{(source/'saved_plans.css').read_text(encoding='utf-8')}</style></head>
     <body class="report-page"><h1>预测研究</h1>
     <nav id="stage-tabs" aria-label="预测阶段"></nav>
     <div class="mobile-filter-bar"><button type="button" id="filterToggle" aria-expanded="false" aria-controls="filters"><span id="filterSummary"></span><em class="filter-toggle-caret">展开筛选</em></button></div>
@@ -242,6 +242,8 @@ def render_view(meta, appendix, payload, legacy_brands=None):
     <script>{bundle()}</script>
     <script>{(source/'car_insights.js').read_text(encoding='utf-8')}</script>
     <script>{(source/'weight_search.js').read_text(encoding='utf-8')}</script>
+    <script>{(source/'saved_plans.js').read_text(encoding='utf-8')}</script>
+    <script>{(source/'plan_storage.js').read_text(encoding='utf-8')}</script>
     <script>{(source/'comparison.js').read_text(encoding='utf-8')}</script>
     <script>{(source/'portfolio.js').read_text(encoding='utf-8')}</script>
     <script>const engineVersion={json.dumps(study.version())};\n    const production={json.dumps(ORIGINAL, ensure_ascii=False)};

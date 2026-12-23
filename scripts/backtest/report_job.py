@@ -50,8 +50,12 @@ class ReportJob:
 
     waiting_page = (HERE / 'pending.html').read_bytes()
 
-    def __init__(self, report=REPORT):
+    def __init__(self, report=REPORT, *, plans_path=None):
         self.report = report
+        self.plans = None
+        if plans_path is not None:
+            from saved_store import SavedPlans
+            self.plans = SavedPlans(plans_path, report)
         self.lock = threading.Lock()
         self.process = None
         self.closed = False
@@ -138,11 +142,22 @@ class ReportJob:
         if marker.resolve() == marker:
             marker.write_text(day, encoding='utf-8')
 
+    def plan_request(self, data, scope):
+        with self.lock:
+            info = self._publication()
+        if not self.plans or not info or self.closed:
+            raise ValueError('当前报告暂不支持保存方案')
+        return self.plans.request(data, scope, info)
+
     def run_daily(self, stop, monitor):
         while not stop.is_set():
             try:
                 if monitor.status()['state'] == 'ready':
                     self.check_daily(datetime.now())
+                    if self.plans:
+                        with self.lock:
+                            info = self._publication()
+                        self.plans.schedule(info)
             except Exception:
                 LOGGER.exception('预测回测每日检查失败，稍后重试')
             stop.wait(60)
@@ -177,6 +192,8 @@ class ReportJob:
                 self.process = None
                 if process.returncode == 0 and self.report.is_file():
                     LOGGER.info('预测回测报告已就绪：%s', self.report)
+                    if self.plans:
+                        self.plans.schedule(self._publication())
                 elif not self.closed:
                     self.error = message
                     LOGGER.error('预测回测失败，保留上次成功报告，退出码=%s，路径=%s', process.returncode, self.report)
@@ -184,5 +201,7 @@ class ReportJob:
     def close(self):
         with self.lock:
             self.closed = True
+            if self.plans:
+                self.plans.close()
             if self.process is not None and self.process.poll() is None:
                 self.process.terminate()

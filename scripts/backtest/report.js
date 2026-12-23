@@ -76,7 +76,7 @@
     }
   }
   const fleet=Portfolio.create({escape,num,pct,delta,paired:ComparisonLab.paired});
-  const lab=ComparisonLab.create({data,rows,el,fleet,escape,num,pct,delta,accuracy,render,partial,openSection,integrated:true,section:()=>activeSection,fullRow:r=>fullRow(r),orderLabels:(a,b)=>orderLabels(a,b),focusModel:query.get('focusModel')||''});
+  const lab=ComparisonLab.create({data,rows,el,fleet,escape,num,pct,delta,accuracy,render,partial,openSection,setTarget,integrated:true,section:()=>activeSection,fullRow:r=>fullRow(r),orderLabels:(a,b)=>orderLabels(a,b),focusModel:query.get('focusModel')||''});
   data.detail=rows.concat((data.archived||[]).filter(current));
   let measure=query.get('measure')==='error'?'error':'accuracy';
   let windowStart=query.get('windowStart')||'';
@@ -115,6 +115,19 @@
     choices(model,list.filter(fleet.visible).map(r=>r.model),'全部活动');
     el('stage-tabs').innerHTML=[...stage.options].map(o=>'<button data-stage="'+o.value+'" aria-pressed="'+o.selected+'">'+escape(o.textContent)+'</button>').join('');
     if(!restoring&&change!=='record')render();
+  }
+  function setTarget(plan,record){
+    restoring=true;
+    try{
+      stage.value=plan.stage;sync('stage');
+      metric.value=plan.metric;sync('metric');
+      timeline='key';
+      method.value=plan.method;
+      fleet.clear();model.value='';
+      lab.restoreIssue(plan.label);
+      applySection('overview');
+    }finally{restoring=false}
+    render(record);
   }
   const ledger=el('case-list');
   ledger.open=query.get('panel')==='cases';
@@ -365,7 +378,7 @@
       '<small>'+(activeSection==='ledger'?'A 原始回放与当日留档':lab.activeCode()+' · '+escape(lab.column())+' · '+escape(data.metrics[metric.value]))+'</small></nav>';
   }
   function unavailable(){
-    return '<section class="panel">'+viewTabs()+'<p class="empty-impact">当前范围没有可用回测记录</p><button data-reset-range>查看全部活动</button></section>';
+    return '<section class="panel">'+viewTabs()+lab.savedButton()+'<p class="empty-impact">当前范围没有可用回测记录</p><button data-reset-range>查看全部活动</button></section>';
   }
   function detailButton(r){
     return '<button data-entry="'+escape(r.id)+'">'+escape(r.model)+'</button>';

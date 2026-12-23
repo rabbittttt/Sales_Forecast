@@ -576,6 +576,9 @@ class ForecastHandler(BaseHTTPRequestHandler):
             self._import_api()
         elif self.server.report_job and path in ("/api/backtest", self.server.public_prefix + "api/backtest"):
             action = self.headers.get("X-Forecast-Report")
+            if action == "plans":
+                self._research_plans()
+                return
             if action not in ("start", "retry", "refresh"):
                 self.send_error(403)
                 return
@@ -595,17 +598,43 @@ class ForecastHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(download))
         self.end_headers()
 
+    def _storage_meta(self):
+        # Namespace only. A plan also requires a separate browser credential.
+        scopes = self.headers.get_all("X-PlanHub-Forecast-Storage", [])
+        if len(scopes) == 1 and re.fullmatch(r"[0-9a-f]{64}", scopes[0]):
+            return f'<meta name="forecast-storage-scope" content="{scopes[0]}">'.encode("ascii")
+        return b""
+
     def _send(self, content: bytes, content_type: str, status=200, head=False):
-        # Scope the live and replay pages per request, never the cached report.
-        # This opaque value selects browser storage only, never permissions.
-        if content_type.startswith("text/html"):
-            scopes = self.headers.get_all("X-PlanHub-Forecast-Storage", [])
-            if len(scopes) == 1 and re.fullmatch(r"[0-9a-f]{64}", scopes[0]):
-                meta = f'<meta name="forecast-storage-scope" content="{scopes[0]}">'
-                content = content.replace(b"</head>", meta.encode("ascii") + b"</head>", 1)
+        if content_type.startswith("text/html") and (meta := self._storage_meta()):
+            content = content.replace(b"</head>", meta + b"</head>", 1)
         self._headers(len(content), content_type, status)
         if not head:
             self.wfile.write(content)
+
+    def _research_plans(self):
+        status = 200
+        try:
+            scopes = self.headers.get_all("X-PlanHub-Forecast-Storage", [])
+            if scopes and (len(scopes) != 1 or not re.fullmatch(r"[0-9a-f]{64}", scopes[0])):
+                raise PermissionError
+            if self.headers.get_content_type() != "application/json":
+                raise ValueError("方案请求格式无效")
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 32768:
+                raise ValueError("方案请求长度无效")
+            data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict):
+                raise ValueError("方案请求格式无效")
+            result = self.server.report_job.plan_request(data, scopes[0] if scopes else "")
+        except PermissionError:
+            status, result = 403, {"error": "账号状态已变化，请重新打开预测研究"}
+        except ValueError as exc:
+            status, result = 400, {"error": str(exc)}
+        except Exception:
+            LOGGER.exception("预测研究方案请求失败")
+            status, result = 500, {"error": "读取或保存方案失败，请稍后重试"}
+        self._send(json.dumps(result).encode(), "application/json; charset=utf-8", status)
 
     def _report_status(self, action=None, head=False):
         try:
@@ -664,9 +693,16 @@ class ForecastHandler(BaseHTTPRequestHandler):
         # so a concurrent report publication cannot change it during transfer.
         with stream:
             mime = "application/json" if chunk else "text/csv" if relative else "text/html"
-            self._headers(os.fstat(stream.fileno()).st_size, mime + "; charset=utf-8",
+            # Inject only into the response. The batch on disk stays shared and immutable.
+            prefix = b""
+            if not relative and (meta := self._storage_meta()):
+                prefix = stream.read(1024).replace(b"<head>", b"<head>" + meta, 1)
+            length = os.fstat(stream.fileno()).st_size - stream.tell() + len(prefix)
+            self._headers(length, mime + "; charset=utf-8",
                           download=path.name if relative and not chunk else None)
             if not head:
+                if prefix:
+                    self.wfile.write(prefix)
                 copyfileobj(stream, self.wfile, length=128 * 1024)
 
     def _respond(self, head=False):

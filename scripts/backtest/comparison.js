@@ -78,13 +78,14 @@ const ComparisonLab=(()=>{
     }
     return {count:sample.length,total,values,checks,recentN:recent.length};
   }
-  function create({data,rows,el,escape,num,pct,delta,accuracy,render,partial,openSection,integrated,fleet,focusModel='',fullRow=r=>r,section=()=>'',orderLabels=(a,b)=>a.localeCompare(b,'zh-CN',{numeric:true})}){
+  function create({data,rows,el,escape,num,pct,delta,accuracy,render,partial,openSection,integrated,fleet,setTarget,focusModel='',fullRow=r=>r,section=()=>'',orderLabels=(a,b)=>a.localeCompare(b,'zh-CN',{numeric:true})}){
     const {pointKey,metricKey,dateKey}=ComparisonReplay;
     const replay=ComparisonReplay.create(data.inputs);
     const states={},jobs=new Map(),cache=new Map(),pending=new Map();
     const isSingle=()=>section()==='single'||document.body.classList.contains('section-single');
     const label=stage=>data.stages[stage];
-    const storageKey='forecast-lab-v3/'+data.inputs?.key+'/'+rows[0]?.params;
+    const partition=typeof PlanStorage==='undefined'?'':PlanStorage.session;
+    const storageKey='forecast-lab-v3/'+partition+'/'+data.inputs?.key+'/'+rows[0]?.params;
     const saved=()=>{
       try{return JSON.parse(sessionStorage.getItem(storageKey))||{}}catch{return {}}
     };
@@ -96,13 +97,13 @@ const ComparisonLab=(()=>{
         const singles=stored?.singles||[];
         for(const [i,trial] of singles.entries())if(trial?.point)singles[i]={[trial.point]:trial.config};
         states[stage]={configs:stored?.configs||[{},null,null],drafts:stored?.drafts||[],
-          singles,searches:stored?.searches||[],validation:stored?.validation||false,singleActive:null,scored:[null,new Set(),new Set()],active:stored?.configs?.[stored.active]?stored.active:0,selected:null,common:stored?.common??true};
+          singles,names:stored?.names||[],searches:stored?.searches||[],validation:stored?.validation||false,singleActive:null,scored:[null,new Set(),new Set()],active:stored?.configs?.[stored.active]?stored.active:0,selected:null,common:stored?.common??true};
       }
       return states[stage];
     }
     const store=()=>{
       try{sessionStorage.setItem(storageKey,JSON.stringify({...initial,...Object.fromEntries(
-        Object.entries(states).map(([k,{configs,drafts,singles,common,searches,validation,active}])=>[k,{configs,drafts,singles,common,searches,validation,active}]))}))}catch{}
+        Object.entries(states).map(([k,{configs,drafts,singles,common,searches,validation,active,names}])=>[k,{configs,drafts,singles,common,searches,validation,active,names}]))}))}catch{}
     };
     const current=()=>state(el('stage').value);
     // Persist point estimates only. Recreate curves on demand after a reload.
@@ -241,6 +242,57 @@ const ComparisonLab=(()=>{
       const s=current(),ids=enabled(s);
       return s.common?ids:s.active?[0,s.active]:[0];
     }
+    // Persist every current group, including unchanged weights. Replaying a saved
+    // plan must not silently copy subsequent administrator edits from A.
+    function planContext(){
+      const s=current(),i=s.active,r=focusRow;
+      if(!r||!i||!s.configs[i]||!data.inputs)return {};
+      return {stage:r.stage,metric:r.metric,method:r.method,label:s.column,slot:codes[i],
+        target:[label(r.stage),data.metrics[r.metric],r.method,s.column].join(' · '),config:s.configs[i]};
+    }
+    async function freezePlan(c){
+      if(c.label!==focusRow?.label)throw Error('请选定具体分时、收盘日或平销起报周后再保存');
+      if(c.metric==='lock'&&['previousLaunch','levels','adaptive'].includes(c.config.scoring))
+        throw Error('旧版锁单评分依赖随批次变化的配比，暂不能固定保存');
+      const config=structuredClone(c.config);
+      config.scores??={};
+      const stages=c.stage==='launch'?['small','launch']:[c.stage];
+      for(const stage of stages){
+        const candidates=rows.filter(r=>r.stage===stage&&!r.skip&&!r.mismatch&&data.inputs.points[dateKey(r)]!=null);
+        const sample=candidates.find(r=>Number.isInteger(r.hourEnd))||candidates[0];
+        if(sample){
+          const result=await calculate(sample,{},true);
+          if(result.failure)throw Error('无法固化评分参数，'+result.failure);
+        }
+        for(const [group,{defaults}] of replay.schemas){
+          if(group.split('.')[0]!==stage)continue;
+          config.scores[group]??=Object.fromEntries(Object.entries(defaults).map(([k,v])=>[k,Math.round(v*1e9)/1e7]));
+        }
+      }
+      if(!Object.keys(config.scores).some(g=>g.split('.')[0]===c.stage))throw Error('当前报告缺少评分配置');
+      return config;
+    }
+    function loadPlan(plan,slot){
+      const i=codes.indexOf(slot),s=state(plan.stage);
+      const r=rows.find(r=>r.stage===plan.stage&&r.metric===plan.metric&&r.method===plan.method&&r.label===plan.label);
+      if(!r||!data.inputs)throw Error('本批报告缺少该方案的目标、时点或试算输入');
+      if((s.configs[i]||s.drafts[i])&&!confirm('替换当前'+label(plan.stage)+'方案 '+slot+' 及其参数草稿？'))return false;
+      s.selected=null;s.column=plan.label;s.validation=false;s.common=true;impactFilter='all';
+      setTarget(plan,r);
+      commit(i,structuredClone(plan.config),null,'quick',plan.name);
+      return true;
+    }
+    const savedPlans=typeof SavedPlans!=='undefined'&&setTarget?SavedPlans.create({
+      context:planContext,load:loadPlan,escape,num,pct,delta,
+      request:PlanStorage.client({data,rows,context:planContext,freeze:freezePlan,paired,
+        predict:async(r,cfg)=>{
+          const result=await calculate(r,cfg);
+          if(result.failure)throw Error(result.failure);
+          return result[metricKey(r)]?.prediction;
+        }})
+    }):null;
+    savedPlans?.mount();
+
     let timeControls='';
     function toolbar(timing=timeControls){
       timeControls=timing;
@@ -261,7 +313,7 @@ const ComparisonLab=(()=>{
         const volume=fleet?.mode()==='volume';
         const rate=j=>volume?stat.checks[j].totalAccuracy:stat.values[j].accuracy;
         const change=i&&number(rate(k))&&number(rate(0))?Math.round((rate(k)-rate(0))*10)/10:null;
-        const name=s.searches[i]?s.searches[i].label+' 寻优':i?(s.configs[i].scoring?trialLabel(visible(),s.configs[i]):'手动调整'):'现行方案';
+        const name=s.names[i]|| (s.searches[i]?s.searches[i].label+' 寻优':i?(s.configs[i].scoring?trialLabel(visible(),s.configs[i]):'手动调整'):'现行方案');
         const done=shared?ids.every(complete):complete(i);
         const coverage=complete(i)&&total?pct(produced*100/total):'—';
         extra.push('<div><b>'+dot(i)+'</b>　预测 '+num(stat.count?stat.total+v.bias:null)+' 台　实绩 '+num(stat.count?stat.total:null)+
@@ -280,7 +332,7 @@ const ComparisonLab=(()=>{
         ?'<button data-compare>对比评分规则</button>':'';
       const filter=s.searches.some(Boolean)?'<button data-validation aria-pressed="'+s.validation+'">'+(s.validation?'仅留出验证活动':'全部历史活动')+'</button>':'';
       const tools='<div class="comparison-tools"><span class="scope-label">'+escape(fleet?.caption(model)||'全部')+' · '+escape(focusRow?.method)+' · '+escape(s.column)+'</span>'+
-        '<div class="run-controls">'+filter+shortcut+
+        '<div class="run-controls">'+(savedPlans?.button()||'')+filter+shortcut+
         (ids.length>1?'<button data-config="'+primary+'">'+(s.searches[primary]?'寻优详情':'调整方案 '+codes[primary])+'</button><button data-run="quick">快速试算</button><button data-run="full">完整回测</button>':'')+
         (add?'<button data-config="'+add+'" class="main add-plan">＋ 新建方案 '+codes[add]+'</button>':'')+'</div></div>';
       const pairSwitch=ids.length>1?'<button data-common aria-pressed="'+s.common+'">'+(ids.length===3?'三':'两')+'方案同样本</button>':'';
@@ -678,11 +730,11 @@ const ComparisonLab=(()=>{
     }
     // Save weights and their independent check separately. Only the weights
     // enter a replay cache key. A manual edit drops the validation claim.
-    function commit(i,config,test,scope){
+    function commit(i,config,test,scope,name=''){
       const s=current();
       if(version(visible(),s.configs[i])!==version(visible(),config))s.scored[i].clear();
       s.configs[i]=s.drafts[i]=config;
-      s.searches[i]=test;
+      s.searches[i]=test;s.names[i]=name;
       if(test){
         s.validation=true;s.common=true;s.selected=null;s.column=test.label;
         fleet.clear();
@@ -882,7 +934,7 @@ const ComparisonLab=(()=>{
         s.drafts[tab]=null;s.scored[tab].clear();s.searches[tab]=null;
         if(!s.searches.some(Boolean))s.validation=false;
         if(!integrated)s.singles[tab]=null;
-        s.configs[tab]=null;if(tab===s.active)s.active=0;store();editor.close();redraw();
+        s.configs[tab]=null;s.names[tab]='';if(tab===s.active)s.active=0;store();editor.close();redraw();
       }
     };
     async function edit(i,scope='global'){
@@ -994,7 +1046,7 @@ const ComparisonLab=(()=>{
         if(openSection)openSection('single');else redraw();
       }
     });
-    return {project,choose,toolbar,revealCutoff,inValidation,impact,annual:()=>annual,
+    return {savedButton:()=>savedPlans?.button()||'',project,choose,toolbar,revealCutoff,inValidation,impact,annual:()=>annual,
       focus:()=>focusRow,column:()=>current().column,activeCode:()=>codes[current().active],
       clearValidation(){current().validation=false;store()},restoreIssue(label){current().column=label},
       clearSelection(keepColumn=false){current().selected=null;if(!keepColumn)current().column='';impactFilter='all'},
