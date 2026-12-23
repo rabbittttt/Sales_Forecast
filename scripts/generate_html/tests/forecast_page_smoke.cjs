@@ -211,9 +211,26 @@ async function checkResearchNav({page,frame},origin) {
       assert.equal(query.get('section'),'single');
     }
     assert.equal(await frame.locator('[data-weight-editor]:visible').count(),0);
-    if (width === 390) await frame.evaluate(() => history.back());
-    else await tab('forecast').click();
+    if (width === 390) {
+      // The browser's own Back button still closes research on a direct visit.
+      await frame.evaluate(() => history.back());
+      await frame.locator('.topbar').waitFor();
+      await tab('research').click();
+      await embedded.locator('#single').waitFor();
+    }
+    // PlanHub retains the forecast iframe while visiting another application.
+    const workspace = await frame.locator('.forecast-workspace').elementHandle();
+    await page.evaluate(() => {
+      history.pushState(null, '', '#/home');
+      history.pushState(null, '', '#/app/forecast');
+    });
+    const portalUrl = page.url();
+    await tab('forecast').click();
     await frame.locator('.topbar').waitFor();
+    assert.equal(page.url(),portalUrl);
+    assert(!new URL(frame.url()).searchParams.has('workspace'));
+    assert(await workspace.evaluate(node => node.isConnected), 'Returning should preserve the forecast workspace');
+    await workspace.dispose();
     assert.equal(await frame.locator('#forecastStudyFrame').count(),0);
     assert.equal(await frame.locator('#subjectSelect').inputValue(),before);
     assert.equal(await tab('forecast').getAttribute('aria-current'),'page');

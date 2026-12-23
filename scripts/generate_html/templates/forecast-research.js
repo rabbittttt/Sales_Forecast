@@ -240,15 +240,16 @@
     if (view === 'forecast' && sandboxMode) return sandboxLink.click();
     if (localReport) return syncResearchView(view);
     const url = new URL(location.href);
-    if (view === baseWorkspace) {
-      if (history.state?.fromForecast) return history.back();
-      url.searchParams.delete('workspace');
+    if (view === baseWorkspace) url.searchParams.delete('workspace');
+    else url.searchParams.set('workspace',view);
+    // The browser's previous entry may belong to the portal or a sibling iframe.
+    // Reserve one entry for Back, then reuse it for explicit workspace switches.
+    if (researchView === baseWorkspace && !history.state?.fromForecast) {
+      history.pushState({...history.state,fromForecast:true},'',url);
     } else {
-      url.searchParams.set('workspace',view);
+      history.replaceState(history.state,'',url);
     }
-    if (researchView === baseWorkspace) history.pushState({...history.state,fromForecast:true},'',url);
-    else history.replaceState(history.state,'',url);
-    syncResearchView();
+    syncResearchView(view);
   }
 
   function mountResearchNav(link) {
