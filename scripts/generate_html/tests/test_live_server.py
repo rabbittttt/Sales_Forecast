@@ -671,6 +671,10 @@ class ForecastHTTPTests(TestCase):
                         b'<script>window.DASHBOARD_BLOCKS_B64={"sample":"eQ=="};</script>')
             self.monitor.seed(payloads)
             initial = self.get("/forecast/")[2]
+            self.assertIn(b"function renderWorkspacePage(", initial)
+            self.assertNotIn(b"function renderChannelPanel(", initial)
+            self.assertNotIn(b".channel-history-grid", initial)
+            self.assertNotIn(b"@endlegacy", initial)
             css = templates / "forecast-navigation.css"
             css.write_text(css.read_text(encoding="utf-8") + "/* edited-source-css */", encoding="utf-8")
             changed = self.get("/forecast/")[2]

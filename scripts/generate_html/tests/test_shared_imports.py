@@ -38,6 +38,14 @@ class SharedImportTests(TestCase):
         finally:
             conn.close()
 
+    def test_shared_writes_keep_portal_access_and_reject_other_sites(self):
+        update = {"revision": 0, "record": self.record}
+        headers = {"Content-Type": "application/json", "X-Forecast-Import": "1"}
+        for site in ("cross-site", "same-site"):
+            self.assertEqual(self.request(update, headers={**headers, "Sec-Fetch-Site": site})[0], 403)
+        self.assertEqual(self.request(update, headers={**headers, "Sec-Fetch-Site": "same-origin"})[0], 200)
+        self.assertEqual(self.request()[1]["revision"], 1)
+
     def test_decimal_round_trip_conflict_clear_and_persistence(self):
         self.assertEqual(self.request()[1], {"record": None, "revision": 0})
         update = {"revision": 0, "record": self.record}

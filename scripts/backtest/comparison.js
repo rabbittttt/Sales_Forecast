@@ -91,8 +91,11 @@ const ComparisonLab=(()=>{
     function state(stage){
       if(!states[stage]){
         const stored=initial[stage];
+        // Older sessions kept only the last preview per slot.
+        const singles=stored?.singles||[];
+        for(const [i,trial] of singles.entries())if(trial?.point)singles[i]={[trial.point]:trial.config};
         states[stage]={configs:stored?.configs||[{},null,null],drafts:stored?.drafts||[],
-          singles:stored?.singles||[],scored:[null,new Set(),new Set()],active:0,selected:null,common:stored?.common??true};
+          singles,singleActive:null,scored:[null,new Set(),new Set()],active:0,selected:null,common:stored?.common??true};
       }
       return states[stage];
     }
@@ -118,6 +121,12 @@ const ComparisonLab=(()=>{
       }
       try{sessionStorage.setItem(storageKey+'/'+stage+i,JSON.stringify([config,totals,[...keys.keys()]]))}catch{}
     }
+    const preview=(s,i,r)=>s.singles[i]?.[pointKey(r)];
+    function removePreview(s,i,r){
+      if(!preview(s,i,r))return;
+      delete s.singles[i][pointKey(r)];
+      if(!Object.keys(s.singles[i]).length)s.singles[i]=null;
+    }
     const enabled=s=>codes.map((_,i)=>i).filter(i=>s.configs[i]);
     const version=(stage,config)=>JSON.stringify([stage,config]);
     const address=(r,c)=>version(r.stage,c)+'/'+pointKey(r);
@@ -134,10 +143,11 @@ const ComparisonLab=(()=>{
       return {...r,prediction:q,error:number(q)&&number(r.actual)?q-r.actual:null,
         waiting:!get(r,i),reason:r.skip||get(r,i)?.failure||entry?.reason||(!entry?'待试算':'')};
     }
-    const byPoint=new Map(),closes=new Map();
+    const byId=new Map(),byPoint=new Map(),closes=new Map();
     const references=(r,i)=>i?item(r,i)?.referenceKey:r.referenceKey;
     const previous=r=>closes.get(closeKey(r,r.day-1));
     for(const row of rows){
+      byId.set(row.id,row);
       if(isClose(row))closes.set(closeKey(row,row.day),row);
       const k=pointKey(row);
       if(!byPoint.has(k))byPoint.set(k,[]);
@@ -145,7 +155,6 @@ const ComparisonLab=(()=>{
     }
     function restoreTotals(){
       if(!data.inputs)return;
-      const index=new Map(rows.map(r=>[r.id,r]));
       for(const stage of Object.keys(data.stages))for(const i of [1,2]){
         const config=state(stage).configs[i];
         if(!config)continue;
@@ -153,7 +162,7 @@ const ComparisonLab=(()=>{
           const [saved,results,keys=[]]=JSON.parse(sessionStorage.getItem(storageKey+'/'+stage+i)||'[]');
           if(JSON.stringify(config)!==JSON.stringify(saved))continue;
           for(const [id,q,indexKey] of results){
-            const row=index.get(id);
+            const row=byId.get(id);
             if(row?.stage!==stage||!(q===null||Number.isSafeInteger(q)&&q>=0))continue;
             state(stage).scored[i].add(pointKey(row));
             const key=address(row,config);
@@ -256,7 +265,7 @@ const ComparisonLab=(()=>{
           (i&&stat.count?'<small class="plan-counts">'+outcomes+'</small><small>'+recent+'</small>':'')+'</button>';
       }).join('');
       const switcher=ids.length>1?'<button data-common aria-pressed="'+common+'">'+(ids.length===3?'三':'两')+'方案同样本</button>':'';
-      const shortcut=rules[visible()]&&data.inputs&&ids.length===1&&!s.drafts.some(Boolean)&&!s.singles.some(Boolean)
+      const shortcut=rules[visible()]&&data.inputs&&ids.length===1&&!s.drafts.some(Boolean)
         ?'<button class="main" data-compare>对比评分规则</button>':'';
       return '<div class="comparison-tools"><div><strong>'+escape(fleet?.caption(model)||'整体')+' · 销量加权准确率</strong>　<span class="muted">'+escape(s.column)+' · '+
         escape(focusRow?.method)+(common?(ids.length===3?' · 三方共同样本':' · 两方共同样本'):ids.length>1?' · 分别与 A 配对':'')+(ids.every(complete)?'':' · 仅已试算样本')+'</span></div><div class="run-controls">'+
@@ -303,8 +312,14 @@ const ComparisonLab=(()=>{
       const panel=el('results').querySelector('.fleet'),replacement=fresh.querySelector('.fleet');
       if(panel&&replacement)preserveScroll(()=>panel.replaceWith(replacement));
     }
-    function redraw(){
-      if(el('results').querySelector('.comparison-tools'))preserveScroll(render);
+    function redraw(record){
+      if(el('results').querySelector('.comparison-tools'))preserveScroll(()=>render(record));
+    }
+    function selectRecord(r){
+      if(!r||r.stage!==visible())return;
+      const s=current();
+      s.selected=r.id;s.column=r.label;
+      redraw(r);
     }
     function preserveScroll(update){
       // A previously empty trend acquires its own scroll container on the first result.
@@ -320,7 +335,8 @@ const ComparisonLab=(()=>{
       if(!selected)return;
       const {stage}=selected,s=state(stage),id=stage+i,config=s.configs[i];
       if(scope==='single'){
-        s.singles[i]={point:pointKey(selected),config:s.drafts[i]};
+        (s.singles[i]??={})[pointKey(selected)]=drafts[i];
+        if(integrated)s.singleActive=i;
         store();detail();
         if(integrated)openSection?.('single');
         else el('single')?.scrollIntoView({block:'nearest'});
@@ -329,7 +345,7 @@ const ComparisonLab=(()=>{
       if(!config||i===0)return;
       const previous=jobs.get(id);
       if(previous)previous.cancelled=true;
-      s.active=i;
+      s.active=i;s.singleActive=null;
       const extra=new Set();
       if(scope==='rules')for(const r of cohort){
         extra.add(r.label);
@@ -472,12 +488,21 @@ const ComparisonLab=(()=>{
       draw();
     }
     let observer=null;
+    function revealCutoff(){
+      const pill=el('single')?.querySelector('.cutoff-pill[aria-pressed=true]');
+      if(!pill||!pill.offsetWidth)return;
+      const strip=pill.parentElement;
+      const offset=pill.getBoundingClientRect().left-strip.getBoundingClientRect().left;
+      if(offset<0||offset+pill.offsetWidth>strip.clientWidth)
+        strip.scrollLeft+=offset-(strip.clientWidth-pill.offsetWidth)/2;
+    }
     async function detail(){
       const token=++chartToken,r=focusRow,host=el('single');
       observer?.disconnect();
       if(!r||!host)return;
-      const s=state(r.stage),isTrial=i=>s.singles[i]?.point===pointKey(r);
-      const configs=s.configs.map((cfg,i)=>isTrial(i)?s.singles[i].config:cfg);
+      const s=state(r.stage),isTrial=i=>!!preview(s,i,r);
+      const configs=s.configs.map((cfg,i)=>preview(s,i,r)||cfg);
+      const active=configs[s.singleActive]?s.singleActive:s.active;
       const ids=[0,1,2].filter(i=>configs[i]);
       const local=i=>cache.get(address(r,configs[i]));
       const settled=!r.pending&&number(r.actual);
@@ -505,6 +530,11 @@ const ComparisonLab=(()=>{
       const carMethods=(integrated?production[r.stage]||[]:[]).filter(m=>metricRows.some(v=>(v.activity||v.model)===activeCarKey&&v.method===m));
       const cutoffs=metricRows.filter(v=>(v.activity||v.model)===activeCarKey&&v.method===r.method)
         .sort((a,b)=>(a.cutoff||'').localeCompare(b.cutoff||'')||(a.day??0)-(b.day??0));
+      const cutoffAccuracy=c=>{
+        const trial=preview(s,active,c);
+        const prediction=trial?cache.get(address(c,trial))?.[metricKey(c)]?.prediction:amount(c,active);
+        return pct(accuracy({...c,prediction}));
+      };
       const accTone=score=>score==null?'missing':score>=95?'best':score>=85?'good':score>=70?'fair':score>=50?'poor':'crit';
       const workbenchControls=integrated?
         '<div class="single-workbench-bar">'+
@@ -515,15 +545,14 @@ const ComparisonLab=(()=>{
             (carMethods.length>1?'<div class="measure single-methods" role="group" aria-label="预测方法">'+carMethods.map(m=>'<button type="button" data-single-method="'+escape(m)+'" aria-pressed="'+(m===r.method)+'">'+escape(m)+'</button>').join('')+'</div>':'')+
           '</div>'+
           '<div class="single-actions">'+
-            '<button type="button" data-config="'+(s.active||1)+'" data-config-scope="single">单车调参试算</button>'+
+            '<button type="button" data-config="'+(active||1)+'" data-config-scope="single">单车调参试算</button>'+
             '<button type="button" data-entry="'+escape(r.id)+'" class="main">原始回放</button>'+
           '</div>'+
         '</div>'+
         (cutoffs.length>1?'<div class="cutoff-row"><span class="cutoff-label">切换截点</span><div class="cutoff-strip">'+
-          cutoffs.slice(-24).map(c=>{
-            const a=accuracy({...c,prediction:!s.active?amount(c,0):item(c,s.active)?.prediction});
-            return '<button type="button" class="cutoff-pill" data-single-entry="'+escape(c.id)+'" data-single-col="'+escape(c.label)+'" aria-pressed="'+(c.id===r.id)+'">'+
-              '<strong>'+escape(c.label)+'</strong><span>'+(a==null?'—':pct(a))+'</span></button>';
+          cutoffs.map(c=>{
+            return '<button type="button" class="cutoff-pill" data-single-entry="'+escape(c.id)+'" aria-pressed="'+(c.id===r.id)+'">'+
+              '<strong>'+escape(c.label)+'</strong><span>'+cutoffAccuracy(c)+'</span></button>';
           }).join('')+'</div></div>':''):'';
       host.innerHTML='<h2 class="heat-title">单车方案对比<small>'+escape(r.model)+'　'+escape(ts)+'　'+escape(r.method)+'</small>'+
         (integrated?'':'<div class="single-actions"><button data-entry="'+escape(r.id)+'">原始回放</button></div>')+'</h2>'+
@@ -532,6 +561,7 @@ const ComparisonLab=(()=>{
         '<div><div class="actual-total">'+escape(data.metrics[r.metric])+' · 实绩　<b>'+(!settled?(r.pending?'待结算':'缺实绩'):num(r.actual)+' 台')+
         '</b></div><div id="plan-table"></div><p id="plan-note" class="muted"></p></div>'+
         '<div id="plan-curve"><p class="muted">正在读取同一截点的预测曲线…</p></div></div>';
+      revealCutoff();
       const table=()=>{
         // The same iframe can switch from the overview without re-rendering this panel.
         if(integrated){
@@ -544,7 +574,7 @@ const ComparisonLab=(()=>{
               const score=accuracy({...r,prediction:q});
               const biasVal=settled&&number(q)?q-r.actual:null;
               const pp=i&&number(score)&&number(baseScore)?Math.round((score-baseScore)*10)/10:null;
-              return '<button type="button" class="single-kpi-card plan'+(i===s.active?' current':'')+'" data-plan="'+i+'">'+
+              return '<button type="button" class="single-kpi-card plan'+(i===active?' current':'')+'" aria-pressed="'+(i===active)+'" data-plan="'+i+'">'+
                 '<div class="kpi-top"><span>'+dot(i)+(isTrial(i)?' · 单车':' · '+(i?trialLabel(r.stage,configs[i]):'现行'))+'</span>'+
                 '<em class="acc-pill '+accTone(score)+'">'+(!i||r.skip||local(i)?pct(score):'试算中')+'</em></div>'+
                 '<strong>'+(!i||r.skip||local(i)?num(q):'试算中')+' <small>台</small></strong>'+
@@ -574,6 +604,8 @@ const ComparisonLab=(()=>{
       const curve=await curveTask;
       if(token!==chartToken||!host.isConnected)return;
       table();
+      const selectedScore=host.querySelector('.cutoff-pill[aria-pressed=true] span');
+      if(selectedScore)selectedScore.textContent=cutoffAccuracy(r);
       const list=ids.map((i,n)=>r.skip?null:results[n][metricKey(r)]);
       const problems=ids.map((i,n)=>{
         const value=results[n];
@@ -638,12 +670,13 @@ const ComparisonLab=(()=>{
       if(!Object.keys(config.scores).length)delete config.scores;
       if(config.calendar.workday===1&&config.calendar.weekend===1.15&&config.calendar.holiday===1.3)delete config.calendar;
       drafts[tab]=config;
-      current().drafts[tab]=config;
+      if(editorScope!=='single')current().drafts[tab]=config;
       return true;
     }
     function drawEditor(){
       const stage=visible();
       const singleMode=integrated && editorScope==='single';
+      const removable=singleMode?preview(current(),tab,focusRow):current().configs[tab]||current().drafts[tab];
       const heading=integrated ? (singleMode ? '单车调参 · '+focusRow.model : label(stage)+' · 调整全局方案参数') : label(stage)+' · 调整参数';
       const banner=integrated ? (singleMode
         ? '<div class="drawer-scope-banner single">作用范围：仅当前截点（'+escape(focusRow.model)+' · '+escape(focusRow.label)+' · '+escape(focusRow.method)+'），秒级刷新本车曲线，不影响全局方案</div>'
@@ -657,7 +690,7 @@ const ComparisonLab=(()=>{
         '<button type="button" data-trial="2" aria-pressed="'+(tab===2)+'">方案 C</button></div>'+
         '<div class="drawer-content">'+banner+fields(drafts[tab],stage)+'</div>'+
         '<div class="drawer-end"><p role="alert" class="high"></p><div class="comparison-tools"><button type="button" data-default>恢复现行参数</button>'+
-        (current().configs[tab]||current().singles[tab]||current().drafts[tab]?'<button type="button" data-drop>移除方案 '+codes[tab]+'</button>':'')+'</div>'+
+        (removable?'<button type="button" data-drop>移除方案 '+codes[tab]+'</button>':'')+'</div>'+
         '<p class="muted">'+escape(focusRow.model)+' · '+escape(focusRow.label)+'　|　快速试算 '+(stage==='steady'?'W1–W4':'D1、3、7、14、21、28')+'</p>'+
         '<div class="run-controls">'+actions+'</div></div></form>';
       const form=editor.querySelector('form');
@@ -720,7 +753,8 @@ const ComparisonLab=(()=>{
         const s=current(),scope=e.submitter?.value||'single';
         if(scope!=='single'){
           if(version(visible(),s.configs[tab])!==version(visible(),drafts[tab]))s.scored[tab].clear();
-          s.configs[tab]=drafts[tab];s.singles[tab]=null;
+          s.configs[tab]=s.drafts[tab]=drafts[tab];
+          if(editorScope==='single'||!integrated)removePreview(s,tab,focusRow);
         }
         editor.close();store();run(tab,scope);
       };
@@ -731,17 +765,28 @@ const ComparisonLab=(()=>{
       if('trial' in d&&readDraft()){store();tab=+d.trial;drawEditor()}
       if('default' in d){drafts[tab]={};drawEditor()}
       if('drop' in d){
-        const s=current(),j=jobs.get(visible()+tab);
+        const s=current();
+        if(editorScope==='single'){
+          removePreview(s,tab,focusRow);
+          if(tab===s.singleActive)s.singleActive=null;
+          store();editor.close();detail();return;
+        }
+        const j=jobs.get(visible()+tab);
         if(j)j.cancelled=true;
         jobs.delete(visible()+tab);
-        s.drafts[tab]=null;s.singles[tab]=null;s.scored[tab].clear();
+        s.drafts[tab]=null;s.scored[tab].clear();
+        if(!integrated)s.singles[tab]=null;
         s.configs[tab]=null;if(tab===s.active)s.active=0;store();editor.close();redraw();
       }
     };
     async function edit(i,scope='global'){
       tab=i;
       editorScope=scope==='single'?'single':'global';
-      drafts=current().configs.map((c,i)=>structuredClone(current().drafts[i]||c||preset(visible(),i)));
+      const s=current();
+      drafts=s.configs.map((c,i)=>{
+        const draft=editorScope==='single'?preview(s,i,focusRow):s.drafts[i];
+        return structuredClone(draft||c||preset(visible(),i));
+      });
       editor.innerHTML='<p>正在加载本阶段参数…</p>';
       editor.showModal();
       const stage=visible(),hasSchema=()=>[...replay.schemas.keys()].some(k=>k.split('.')[0]===stage);
@@ -761,13 +806,13 @@ const ComparisonLab=(()=>{
     }
     el('results').addEventListener('change',e=>{
       if(e.target.matches('[data-single-car]')){
-        const key=e.target.value,s=current();
+        const key=e.target.value;
         const metricRows=rows.filter(v=>v.stage===visible()&&v.metric===el('metric').value&&(v.activity||v.model)===key);
         const pick=metricRows.find(v=>v.method===focusRow?.method&&v.label===focusRow?.label)
           ||metricRows.find(v=>v.method===focusRow?.method&&['D3 收盘','W1'].includes(v.label))
           ||metricRows.find(v=>v.method===focusRow?.method)
           ||metricRows[0];
-        if(pick){s.selected=pick.id;s.column=pick.label;redraw();}
+        selectRecord(pick);
       }
     });
     el('results').addEventListener('click',e=>{
@@ -793,7 +838,7 @@ const ComparisonLab=(()=>{
           const pick=group.find(v=>v.method===focusRow.method&&v.label===focusRow.label)
             ||group.find(v=>v.method===focusRow.method&&['D3 收盘','W1'].includes(v.label))
             ||group.find(v=>v.method===focusRow.method)||group[0];
-          if(pick){s.selected=pick.id;s.column=pick.label;redraw();}
+          selectRecord(pick);
         }
         return;
       }
@@ -801,15 +846,15 @@ const ComparisonLab=(()=>{
         const key=focusRow.activity||focusRow.model;
         const group=rows.filter(v=>v.stage===visible()&&v.metric===el('metric').value&&(v.activity||v.model)===key&&v.method===d.singleMethod);
         const pick=group.find(v=>v.label===focusRow.label)||group[0];
-        if(pick){s.selected=pick.id;s.column=pick.label;redraw();}
+        selectRecord(pick);
         return;
       }
       if('singleEntry' in d){
-        s.selected=d.singleEntry;s.column=d.singleCol||s.column;redraw();return;
+        selectRecord(byId.get(d.singleEntry));return;
       }
       if('compare' in d){
         const stage=visible();
-        if(!focusRow||!rules[stage]||!data.inputs||enabled(s).length>1||s.drafts.some(Boolean)||s.singles.some(Boolean))return;
+        if(!focusRow||!rules[stage]||!data.inputs||enabled(s).length>1||s.drafts.some(Boolean))return;
         const trials=stage==='launch'?[1,2]:[2];
         for(const i of trials)s.configs[i]=preset(stage,i);
         s.common=true;
@@ -822,7 +867,15 @@ const ComparisonLab=(()=>{
         for(const i of trials)run(i,'rules');
       }
       if('common' in d){s.common=!s.common;store();redraw()}
-      if('plan' in d&&s.configs[+d.plan]){s.active=+d.plan;redraw()}
+      if('plan' in d){
+        const i=+d.plan;
+        if(btn.closest('.single-kpi-grid')){
+          s.singleActive=i;
+          detail();
+        }else if(s.configs[i]){
+          s.active=i;s.singleActive=null;redraw();
+        }
+      }
       if('run' in d){
         for(const i of (s.active&&!s.common?[s.active]:enabled(s).slice(1)))run(i,d.run);
       }
@@ -835,13 +888,9 @@ const ComparisonLab=(()=>{
         }
       }
     });
-    return {project,choose,toolbar,selectRecord(id){
-        const r=rows.find(v=>v.id===id);
-        if(!r)return;
-        const s=state(r.stage);
-        s.selected=r.id;s.column=r.label;
-        if(el('stage').value===r.stage)redraw();
-      },selected:(r,column)=>current().selected===r.id&&current().column===column,
+    return {project,choose,toolbar,revealCutoff,
+      hasRecord:id=>byId.has(id),selectRecord:id=>selectRecord(byId.get(id)),
+      selected:(r,column)=>current().selected===r.id&&current().column===column,
       after(){notify();detail()}};
   }
   return {create,relativeWeek,isQuick,isScoringPoint,paired,preset,diagnostics};

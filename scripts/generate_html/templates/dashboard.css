@@ -104,6 +104,7 @@ button {
   overflow:visible;
 }
 
+/* @legacy */
 /* Channel analysis: visible history matrices beside every-channel charts. */
 .panel[data-section-kind="channel_panel"] {
   max-height:none;
@@ -318,6 +319,7 @@ button {
   .channel-tooltip li {gap:6px}
   .channel-tooltip li b {white-space:normal}
 }
+/* @endlegacy */
 
 .panel-source svg {
   width:14px;

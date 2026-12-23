@@ -23,6 +23,11 @@ def _stat(path):
     return info.st_mtime_ns, info.st_size, inode, info.st_ctime_ns
 
 
+def database_stamp(path):
+    """File identity for short-lived caches, including commits still in the WAL."""
+    return _stat(path), _stat(Path(str(path) + "-wal"))
+
+
 def _database(path, query):
     stamp = _stat(path)
     if stamp is None:

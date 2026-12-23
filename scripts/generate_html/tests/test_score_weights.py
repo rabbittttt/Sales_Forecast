@@ -43,6 +43,23 @@ class OfficialWeightsTests(TestCase):
         finally:
             conn.close()
 
+    def test_status_reuses_revision_but_never_caches_permissions(self):
+        from core.score_weights import publish_weights
+        self.assertEqual(self.call(self.body)[0], 200)
+        def status(headers):
+            return json.loads(self.call(path="/api/status", headers=headers)[1])
+
+        with patch("core.live_server.read_weights", wraps=read_weights) as read:
+            self.assertEqual(status({})["weight_revision"], 1)
+            self.assertTrue(status(self.headers)["weight_admin"])
+            self.assertFalse(status({})["weight_admin"])
+            self.assertEqual(read.call_count, 1)
+            self.assertEqual(self.call(dict(self.body, revision=1, basisPoints=None))[0], 200)
+            self.assertEqual(status({})["weight_revision"], 2)
+            publish_weights(self.db, "manager", dict(self.body, revision=2))
+            self.assertEqual(status({})["weight_revision"], 3)
+            self.assertEqual(read.call_count, 3)
+
     def test_missing_forged_cross_site_and_standalone_are_read_only(self):
         for name in self.headers:
             bad = {**self.headers, name:"invalid"}

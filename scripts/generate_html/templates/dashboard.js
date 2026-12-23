@@ -922,11 +922,14 @@
   }
   async function renderPage(){
     rhythmObserver?.disconnect();rhythmObserver=null;
+/* @legacy */
     channelPanelResizeObserver?.disconnect();channelPanelResizeObserver=null;
+/* @endlegacy */
     const revision=++pageRevision,moduleId=state.module,subjectId=state.subject;
     const board=await getDashboard(),page=board?.views?.[state.grain]?.pages?.[state.period];
     if(revision!==pageRevision||moduleId!==state.module||subjectId!==state.subject)return;
     if(!board||!page){
+      releaseForecastWorkspace();
       if (FORECAST_APP) mountForecastNavSettings(null);
       $("#page").innerHTML=`<div class="empty-page">${FORECAST_APP&&DATA.forecast_disabled?'本次生成已关闭销量预测，请启用后重新生成。':'当前主体暂无该分析'}</div>`;return}
     if(page.layout==="workspace"&&page.workspace){
@@ -941,6 +944,7 @@
       bindForecastWorkspaceV2();restoreForecastDraft();bindReferencePickers($('#page'));
       return;
     }
+/* @legacy */
     channelPanelData.clear();
     $("#page").innerHTML=`${renderKpis(page.kpis)}<div class="sections">${renderSections(page.sections)}</div>`;
     bindRhythmCharts();
@@ -965,7 +969,9 @@
       bindRhythmCharts();
     });
     bindForecastWorkspaceV2();
+/* @endlegacy */
   }
+/* @legacy */
   function renderKpis(items){return `<div class="kpis ${items.length===5?"five":""}">${items.map(item=>`<article class="kpi" style="--accent:${colors[item.color]||colors.blue}"><span>${esc(item.label)}</span><strong>${item.value==null?"—":fmt(item.value)}</strong><em>${esc(item.unit)}</em><small class="kpi-note">${esc(item.note)}</small>${renderKpiComparison(item)}</article>`).join("")}</div>`}
   function renderKpiComparison(item){
     const comparison=item.comparison;
@@ -993,15 +999,18 @@
     const body=renderer(item.data);
     return `<article class="panel ${item.width==="half"?"":"full"}${appendix?' has-cancel-ranking':''}" data-section-kind="${esc(item.kind||"")}"><div class="panel-head"><div><h2>${esc(item.title)}</h2><span>${esc(item.meta)}</span></div>${renderPanelSource(item,index)}</div><div class="panel-body">${body}${appendix}</div></article>`;
   }
+/* @endlegacy */
   function renderWorkspacePage(item){
     const renderer={forecast_workspace:renderForecastWorkspaceV2}[item.kind]||renderUnknown;
     return `<section class="page-workspace forecast-page"><div class="page-workspace-body">${renderer(item.data,false)}</div></section>`;
   }
+/* @legacy */
   const channelPanelData=new Map();
   let channelPanelResizeObserver=null;
   const channelKnown=value=>typeof value==='number'&&Number.isFinite(value);
   const channelColors={"华为授权体验店":"#3173B4","华为智能生活馆":"#218C8C","华为旗舰店":"#C27B38","鸿蒙智行用户中心":"#7B61A8","问界用户中心":"#507F3A","智界用户中心":"#C35A66","享界用户中心":"#88743B","尊界用户中心":"#4D6088","尚界用户中心":"#A55F95","未知门店类型":"#738191","综合店":"#547D9A","尊界体验中心":"#9F5943"};
 /* @include dashboard-panels.js */
+/* @endlegacy */
 /* @include forecast-views.js */
 
 

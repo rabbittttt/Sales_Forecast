@@ -76,6 +76,47 @@ class ResearchUITests(unittest.TestCase):
         self.assertIn('100%', annual.inner_text())
         self.assertIn('可比 3/3', card.inner_text())
 
+    def test_integrated_cutoffs_follow_explicit_jumps_across_windows(self):
+        import json
+        from datetime import date, timedelta
+        import report
+
+        start = date(2026, 1, 1)
+        rows = [dict(id=str(day), stage='launch', model='示例', activity='v', brand='示例',
+                     start=str(start), end=str(start + timedelta(days=69)),
+                     cutoff=str(start + timedelta(days=day-1)), day=day, label=f'D{day} 收盘',
+                     method='参数法', metric='gross', actual=100, prediction=100+day, error=day)
+                for day in range(1, 70)]
+        data = dict(stages=report.STAGE, metrics=report.METRIC, rows=rows, archived=[], summary=[])
+        html = report.render_view('测试', '', json.dumps(data))
+        page = self.browser.new_page()
+        self.addCleanup(page.context.close)
+        shell = """<style>body{margin:0}iframe{border:0;width:100%;height:100vh}</style>
+        <iframe src="/report?section=single"></iframe><script>
+        onmessage=e=>{if(e.data.type==='forecast:open-section')
+          e.source.postMessage({type:'forecast:section',section:e.data.values.section},location.origin)};
+        </script>"""
+        page.route('**/*', lambda route: route.fulfill(content_type='text/html; charset=utf-8',
+                   body=html if '/report?' in route.request.url else shell))
+        page.goto('http://study.invalid/')
+        report_frame = page.frame_locator('iframe')
+        active = report_frame.locator('.cutoff-pill[aria-pressed=true]')
+        self.assertEqual(active.get_attribute('data-single-entry'), '3')
+        self.assertEqual(report_frame.locator('.cutoff-pill').count(), 69)
+        page.evaluate("frames[0].postMessage({type:'forecast:section',section:'ledger'},location.origin)")
+        report_frame.locator('[data-jump-single="11"]').click()
+        report_frame.locator('body.section-single').wait_for()
+        self.assertEqual(active.get_attribute('data-single-entry'), '11')
+        for width, day in ((1280, '50'), (390, '1'), (390, '69')):
+            page.set_viewport_size({'width':width, 'height':850})
+            report_frame.locator(f'[data-single-entry="{day}"]').click()
+            self.assertEqual(active.get_attribute('data-single-entry'), day)
+            self.assertIn(f'D{day} 收盘', report_frame.locator('.single-kpi-card.actual').text_content())
+            self.assertTrue(active.evaluate("""el=>{
+              const box=el.getBoundingClientRect(),strip=el.parentElement.getBoundingClientRect();
+              return box.left>=strip.left-1 && box.right<=strip.right+1 && box.right<=innerWidth+1;
+            }"""))
+
     def test_rules_compare_same_launch_samples_and_show_terminal_locks(self):
         page = self.page("""<select id="stage"><option>launch</option></select>
             <main id="results"></main><dialog id="parameters"></dialog>""")
@@ -187,6 +228,45 @@ class ResearchUITests(unittest.TestCase):
             self.assertEqual(legend.all_text_contents(), ['实绩', '方案 A'] + (['方案 B'] if index == 1 else []) + ['方案 C'])
         self.assertEqual(cards.locator('.add').count(), 0)
         self.assertEqual(page.locator('.plan-row [data-plan]').count(), 1)
+
+        cards.locator('[data-plan="2"]').click()
+        self.assertEqual(cards.locator('.current').get_attribute('data-plan'), '2')
+        page.locator('.single-workbench-bar [data-config]').click()
+        self.assertEqual(page.locator('[data-trial][aria-pressed=true]').get_attribute('data-trial'), '2')
+        self.assertEqual(page.locator('[name=trend]').input_value(), '50')
+
+    def test_removing_preview_keeps_other_car_and_global_results(self):
+        page = self.steady_page(integrated=True)
+        page.locator('.heat').click()
+        page.locator('.add-plan[data-config="1"]').click()
+        page.fill('[name=trend]', '85')
+        page.click('[value=quick]')
+        page.wait_for_function("()=>document.querySelector('[data-job]')?.innerText.includes('完成')")
+        global_card = page.locator('.plan-row [data-plan="1"]')
+        before = global_card.inner_text()
+        trial = page.locator('.single-kpi-grid [data-plan="1"] strong')
+        edit = page.locator('.single-workbench-bar [data-config]')
+        car = page.locator('[data-single-car]')
+        edit.click()
+        self.assertEqual(page.locator('[data-drop]').count(), 0)
+        page.fill('[name=trend]', '65')
+        page.click('[value=single]')
+        car.select_option('v2')
+        edit.click()
+        self.assertEqual(page.locator('[name=trend]').input_value(), '85')
+        page.fill('[name=trend]', '70')
+        page.click('[value=single]')
+        car.select_option('v1')
+        self.assertIn('65', trial.inner_text())
+        edit.click()
+        page.click('[data-drop]')
+        self.assertIn('85', trial.inner_text())
+        car.select_option('v2')
+        self.assertIn('70', trial.inner_text())
+        self.assertEqual(global_card.inner_text(), before)
+        self.assertIn('完成', page.locator('[data-job]').inner_text())
+        page.locator('.comparison-tools [data-config]').click()
+        self.assertEqual(page.locator('[name=trend]').input_value(), '85')
 
     def test_mismatch_first_and_single_car_preview_keeps_completed_plan(self):
         page = self.steady_page()

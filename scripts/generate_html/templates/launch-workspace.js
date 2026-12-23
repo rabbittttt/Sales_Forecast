@@ -24,9 +24,15 @@
       };
     }
   }
-  let forecastRailObserver;
-  function bindForecastWorkspaceV2(){
+  let forecastRailObserver, onResizeScrollHints;
+  function releaseForecastWorkspace(){
     forecastRailObserver?.disconnect();
+    forecastRailObserver=null;
+    if(onResizeScrollHints)window.removeEventListener('resize',onResizeScrollHints);
+    onResizeScrollHints=null;
+  }
+  function bindForecastWorkspaceV2(){
+    releaseForecastWorkspace();
     const root=document.querySelector('.forecast-workspace.forecast-v2');if(!root)return;
     // Only pin controls that fit in the actual page scroller; taller rails scroll normally.
     const scroller=document.querySelector('#page'),rails=[...root.querySelectorAll('.forecast-controls-rail')];
@@ -934,7 +940,7 @@
         requestAnimationFrame(()=>syncChartScrollHints(decisionGrid));
       };
     }
-    const onResizeScrollHints=()=>{if(root.isConnected)syncChartScrollHints(root);else window.removeEventListener('resize',onResizeScrollHints);};
+    onResizeScrollHints=()=>syncChartScrollHints(root);
     window.addEventListener('resize',onResizeScrollHints,{passive:true});
     const activateForecastTab=(id,writeHistory=true)=>{if(!forecastViews.includes(id))return;applyForecastView(root,id);if(state.forecastStage==='launch'&&id==='evidence'){const target=targetState();root.querySelectorAll('[data-forecast-task]').forEach(card=>refreshCardExplanation(card,target));renderForecastReferenceChartV2(root,data,history)}requestAnimationFrame(()=>syncChartScrollHints(root));if(writeHistory)syncUrl('push')};
     root.querySelectorAll('[data-forecast-stage-switch]').forEach(button=>button.onclick=()=>activateForecastStage(button.dataset.forecastStageSwitch));

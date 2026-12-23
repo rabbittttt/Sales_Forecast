@@ -18,7 +18,10 @@
       ledger.open=true;
       renderCases();
     }
-    if(integrated && activeSection==='single')requestAnimationFrame(()=>window.dispatchEvent(new Event('resize')));
+    if(integrated && activeSection==='single')requestAnimationFrame(()=>{
+      lab.revealCutoff();
+      window.dispatchEvent(new Event('resize'));
+    });
     window.scrollTo(0,0);
   }
   function openSection(next){
@@ -105,7 +108,7 @@
     method.closest('label').hidden=names.length<2;
     if(change!=='restore')windowStart='';
     choices(model,list.map(r=>r.model),'全部活动');
-    if(!restoring)render();
+    if(!restoring&&change!=='record')render();
   }
   const ledger=el('case-list');
   ledger.open=query.get('panel')==='cases';
@@ -175,10 +178,15 @@
     const days=(Date.parse(row.end)-Date.parse(row.start))/86400000+1;
     return Number.isInteger(days)&&days>0?days:null;
   }
-  function timeColumns(list,steady){
+  function timeColumns(list,steady,target){
+    // A direct jump must put the requested row in the visible matrix before choose().
     const absolute=unique(list.map(r=>r.label)).sort(orderLabels);
     const progress=!steady&&!point.value&&timeline==='progress';
     const key=!steady&&!point.value&&timeline==='key';
+    if(progress&&target){
+      timeline='daily';
+      return timeColumns(list,steady,target);
+    }
     if(progress){
       windowStart='';
       return {columns:milestones.map(percent=>({label:percent+'%',percent})),range:'',progress};
@@ -193,10 +201,14 @@
         if(day<=4||day%7===0)regular.push(label);
       }
     }
+    if(key&&target&&!elapsed.includes(target)&&!regular.includes(target)){
+      timeline='daily';
+      return timeColumns(list,steady,target);
+    }
     const size=steady?8:key?9:12;
     const windows=[];
     for(let i=0;i<regular.length;i+=size)windows.push(regular.slice(i,i+size));
-    const selected=windows.find(w=>w[0]===windowStart)||windows[0]||[];
+    const selected=windows.find(w=>target?w.includes(target):w[0]===windowStart)||windows[0]||[];
     windowStart=windows.length>1?selected[0]:'';
     const caption=w=>steady?w[0]+' 至 '+w.at(-1):
       (w.length===1?w[0]:w[0]+' – '+w.at(-1)).replaceAll(' 收盘','');
@@ -270,12 +282,12 @@
     const valid=new Set([...result.querySelectorAll('.heat:not(.waiting):not(.missing)')].map(c=>c.dataset.entry));
     if(label)label.textContent=label.textContent.replace(/有效记录 \d+ /,'有效记录 '+valid.size+' ');
   }
-  function methods(){
+  function methods(target){
     const list=byMetric().filter(r=>atPoint(r)&&byModel(r)&&withMethod(r));
     const steady=stage.value==='steady';
     if(!list.length)return '<h2>车型预测表现</h2>'+(steady?'':timelineButtons())+'<p class="muted">当前筛选无回测记录</p>';
     const methods=production[stage.value].filter(m=>list.some(r=>r.method===m));
-    const {columns,range,progress}=timeColumns(list,steady);
+    const {columns,range,progress}=timeColumns(list,steady,target);
     const activities=new Map();
     for(const r of list){
       const key=r.activity||r.model;
@@ -372,7 +384,7 @@
     return (list.length<=pageSize?'':'<p class="pagination"><button data-move="-1" '+(start?'':'disabled')+'>上一页</button>　'+(start+1)+'–'+Math.min(start+pageSize,list.length)+'　<button data-move="1" '+(start+pageSize>=list.length?'disabled':'')+'>下一页</button></p>')+
       table(['车型或活动','来源','截止日 / 留档时间','时点','方法','预测','实绩','净偏差','准确率','方向','未解释','原因'],
         list.slice(start,start+pageSize).map(r=>{
-          const jump=integrated&&rows.some(v=>v.id===r.id)?' <button type="button" class="ledger-jump-btn" data-jump-single="'+escape(r.id)+'">单车</button>':'';
+          const jump=integrated&&lab.hasRecord(r.id)?' <button type="button" class="ledger-jump-btn" data-jump-single="'+escape(r.id)+'">单车</button>':'';
           return [detailButton(r)+jump,escape(r.source),escape(r.stamp?.replace('T',' ')||r.cutoff),escape(r.label),escape(r.method),
             num(r.prediction),num(r.actual),signed(r.error),accBadge(r),rankStatus(r),signed(r.unexplained),escape(r.mismatch?r.check:r.reason||'')];
         }));
@@ -446,7 +458,7 @@
     }
     const jumpSingle=event.target.closest?.('[data-jump-single]');
     if(jumpSingle){
-      lab.selectRecord?.(jumpSingle.dataset.jumpSingle);
+      lab.selectRecord(jumpSingle.dataset.jumpSingle);
       openSection('single');
       return;
     }
@@ -507,12 +519,18 @@
       if(caret)caret.textContent=expanded?'收起筛选':'展开筛选';
     };
   }
-  function render(){
+  function render(record){
+    if(record&&(!atPoint(record)||!byModel(record)||!withMethod(record))){
+      if(!atPoint(record))point.value=record.label;
+      if(!byModel(record))model.value=record.model;
+      if(!withMethod(record))method.value=record.method;
+      sync('record');
+    }
     if(point.options.length)point.options[0].text=stage.value!=='steady'?'不限':'全部时点';
     updateFilterSummary();
     renderCases();
     const contents=document.createElement('template');
-    contents.innerHTML=methods();
+    contents.innerHTML=methods(record?.label);
     const sections=document.createDocumentFragment();
     let section;
     for (const item of Array.from(contents.content.children)) {

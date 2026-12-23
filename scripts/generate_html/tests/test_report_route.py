@@ -83,6 +83,7 @@ class ReportRouteTests(unittest.TestCase):
                 self.assertEqual((status, headers['Cache-Control']), (202, 'no-store'))
                 self.assertIn(b'../api/backtest', body)
                 self.assertEqual(self.request(api, 'POST')[0], 403)
+                self.assertEqual(self.request(api, 'POST', {**start, 'Sec-Fetch-Site': 'cross-site'})[0], 403)
                 self.assertEqual(json.loads(self.request(api)[2])['state'], 'idle')
             launch.assert_not_called()
             for api in ('/forecast/api/backtest', '/api/backtest'):

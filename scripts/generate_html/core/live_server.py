@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from core.forecast_reports import PublishedReport
 from core.release import page_revision
 from core.refresh_history import RefreshHistory, changed_files
+from core.live_inputs import database_stamp
 from core.live_versions import previous_published_page
 from core.external_imports import ImportConflict, ImportStore, valid_text
 from core.config import SUMMARY_REUSE_UNAVAILABLE, load_config
@@ -468,9 +469,28 @@ class ForecastServer(ThreadingHTTPServer):
         self.imports = ImportStore(import_db) if import_db is not None else None
         self.import_revision = str(time.monotonic_ns())
         self.score_db = score_db
+        self._score_lock = threading.Lock()
+        self._score_stamp = None
+        self._score_valid_until = 0
         self.forecast_secret = os.environ.get("SALES_FORECAST_PROXY_SECRET", "")
         self.asset_dir = asset_dir
         super().__init__(address, ForecastHandler)
+
+    def weight_revision(self):
+        # Only the version is shared across users. Resolve admin rights on each request.
+        with self._score_lock:
+            stamp = database_stamp(self.score_db)
+            if stamp != self._score_stamp or time.monotonic() >= self._score_valid_until:
+                self._score_revision = read_weights(self.score_db)["revision"]
+                self._score_stamp = stamp
+                self._score_valid_until = time.monotonic() + 30
+            return self._score_revision
+
+    def save_weights(self, actor, data):
+        result = publish_weights(self.score_db, actor, data)
+        with self._score_lock:
+            self._score_stamp = None
+        return result["revision"]
 
 
 class ForecastHandler(BaseHTTPRequestHandler):
@@ -528,15 +548,14 @@ class ForecastHandler(BaseHTTPRequestHandler):
         actor = self._weight_admin()
         if not actor:
             return reply(403, error="仅工作台管理员可修改正式评分权重")
-        if (self.headers.get_content_type() != "application/json" or self.headers.get("X-Forecast-Weights") != "1"
-                or self.headers.get("Sec-Fetch-Site", "same-origin") not in {"same-origin", "none"}):
+        if self.headers.get_content_type() != "application/json" or self.headers.get("X-Forecast-Weights") != "1":
             return reply(403, error="请求来源或格式无效")
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= 16384:
                 return reply(413, error="评分设置大小无效")
             data = json.loads(self.rfile.read(length))
-            reply(200, revision=publish_weights(self.server.score_db, actor, data)["revision"])
+            reply(200, revision=self.server.save_weights(actor, data))
         except WeightConflict:
             reply(409, error="权重已被其他管理员更新，请刷新后重新核对")
         except (ValueError, RecursionError, OverflowError):
@@ -546,6 +565,10 @@ class ForecastHandler(BaseHTTPRequestHandler):
             reply(503, error="评分权重暂时无法保存")
 
     def do_POST(self):
+        # Older clients may omit Fetch Metadata. Each route also requires its own header.
+        sites = self.headers.get_all("Sec-Fetch-Site", [])
+        if sites and sites not in (["same-origin"], ["none"]):
+            return self._send(json.dumps({"error": "请求来源无效"}).encode(), "application/json; charset=utf-8", 403)
         path = urlsplit(self.path).path
         if self.server.score_db and path in ("/api/score-weights", self.server.public_prefix + "api/score-weights"):
             self._save_weights()
@@ -566,6 +589,8 @@ class ForecastHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "base-uri 'self'; object-src 'none'")
         if download:
             self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(download))
         self.end_headers()
@@ -694,7 +719,7 @@ class ForecastHandler(BaseHTTPRequestHandler):
                 status["error"] = "后台读取或生成失败，详情见服务日志"
             if self.server.score_db:
                 try:
-                    revision = read_weights(self.server.score_db)["revision"]
+                    revision = self.server.weight_revision()
                 except (sqlite3.Error, OSError, ValueError):
                     LOGGER.exception("正式评分权重读取失败")
                     self.send_error(503, "Score settings unavailable")

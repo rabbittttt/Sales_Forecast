@@ -108,12 +108,14 @@ def pack_dashboard(board: dict[str, Any]) -> dict[str, Any]:
     return {"format": "shared-v1", "root": root, "pool": pool}
 
 
-def render_page_shell(template_dir: Path, title: str, main_payload: str, board_payload: str) -> str:
+def render_page_shell(template_dir: Path, title: str, main_payload: str, board_payload: str, *,
+                      forecast_only: bool = True) -> str:
     html = (template_dir / "dashboard.html").read_text(encoding="utf-8")
-    css = read_template(template_dir / "dashboard.css")
+    css = read_template(template_dir / "dashboard.css", forecast_only=forecast_only)
+    script = read_template(template_dir / "dashboard.js", forecast_only=forecast_only)
     forecast_math = (template_dir / "forecast-math.js").read_text(encoding="utf-8")
     forecast_import = (template_dir / "forecast-import.js").read_text(encoding="utf-8")
-    javascript = f"{forecast_import}\n{forecast_math}\n{read_template(template_dir / 'dashboard.js')}"
+    javascript = f"{forecast_import}\n{forecast_math}\n{script}"
     icon_data = base64.b64encode((template_dir / "forecast-icon.svg").read_bytes()).decode("ascii")
     icon_url = f"data:image/svg+xml;base64,{icon_data}"
     for marker in ("__DASHBOARD_DATA__", "__DASHBOARD_BLOCKS__", "__DASHBOARD_JS__", "__DASHBOARD_CSS__"):
@@ -158,7 +160,8 @@ def render_dashboard(manifest: dict[str, Any], template_dir: Path, output_file: 
     # Escape HTML tag openers in JSON keys as well as values inside script elements.
     board_payload = json.dumps(dashboard_blocks, separators=(",", ":")).replace("<", r"\u003c")
     title = FORECAST_PAGE_TITLE if manifest.get("app_mode") == "forecast" else "鸿蒙智行订单分析汇总"
-    html = render_page_shell(template_dir, title, main_payload, board_payload)
+    html = render_page_shell(template_dir, title, main_payload, board_payload,
+                             forecast_only=manifest.get("app_mode") == "forecast")
     # Write on the same volume, and close before replacing (Windows). A disk
     # write/replace failure must not truncate the previous usable dashboard.
     _write_text_atomic(output_file, html)
