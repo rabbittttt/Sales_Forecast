@@ -116,7 +116,7 @@ class ReportJob:
         # The main monitor has already published a consistent summary. Never
         # build the first report for installations that don't use research.
         day = now.date().isoformat()
-        if now.hour < 2 or self._checked == day:
+        if now.hour < 1 or self._checked == day:
             return
         marker = self.report.parent / '.last-check'
         if marker.is_file() and marker.read_text(encoding='utf-8').strip() == day:
