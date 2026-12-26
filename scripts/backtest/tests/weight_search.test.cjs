@@ -13,7 +13,7 @@ const level=config=>config.scores['launch.conversion'].level;
 const predict=async(_,cfg)=>level(cfg)===60?110:125;
 const search=overrides=>WeightSearch.run({rows:rows(),scores,predict,...overrides});
 
-test('bounded, deterministic shifts retain every group total and disabled fields',()=>{
+test('bounded multi-step and pairwise candidates retain every group total and disabled fields',()=>{
   const input={...scores,'launch.direct_share':{level:17.123,slope:27.456,size:55.421,off:0}};
   const original=structuredClone(input),choices=WeightSearch.candidates(input);
   assert.deepEqual(input,original);
@@ -24,11 +24,16 @@ test('bounded, deterministic shifts retain every group total and disabled fields
     for(const [group,values] of Object.entries(candidate.scores)){
       assert.equal(Object.values(values).reduce((s,n)=>s+Math.round(n*1000),0),100000);
       for(const [key,v] of Object.entries(values)){
-        assert.ok(v>=0&&Math.abs(v-input[group][key])<=10.001);
+        assert.ok(v>=0&&Math.abs(v-input[group][key])<=20.001);
       }
     }
     assert.equal(candidate.scores['launch.direct_share']?.off??0,0);
   }
+  const trio=WeightSearch.candidates({g:{a:40,b:35,c:25,off:0}});
+  assert.ok(trio.some(c=>{
+    const g=c.scores.g;
+    return g?.a===30&&g?.b===45&&g?.c===25&&g?.off===0;
+  }),'expected direct pairwise transfer from a to b keeping c unchanged');
   assert.ok(WeightSearch.candidates({a:Object.fromEntries(Array.from({length:100},(_,i)=>[i,1]))}).length<=48);
   assert.deepEqual(WeightSearch.candidates({a:{single:100,other:0}}),[]);
 });
@@ -55,7 +60,8 @@ test('compare one original row per activity, retain zeros, reject mixed tasks an
   assert.equal(result.validation.win,3);
   assert.equal(result.validation.changed,3);
   assert.deepEqual(result.validation.predictions,[110,110,110]);
-  assert.equal(result.tried,2);
+  assert.equal(result.rounds,2);
+  assert.equal(result.tried,6);
   assert.equal(progress[0].done,0);
   assert.equal(progress.at(-1).done,progress.at(-1).total);
   for(const v of [{label:'D4 收盘'},{stage:'small'},{metric:'lock'},{method:'进度法'}]){
@@ -79,16 +85,141 @@ test('earlier settlements only, preserve same-day origins and separate intraday 
   assert.ok(!intraday.train.some(r=>r.id==='r5'));
 });
 
-test('count activities independently of model names and distinguish settlement overlap',async()=>{
+test('count activities independently of model names and break ties by minimal perturbation',async()=>{
   const sample=rows().map(r=>({...r,model:'同一车型'}));
   assert.equal(WeightSearch.split(sample).train.length,5);
   assert.match(WeightSearch.split([...sample.slice(1),sample[1]]).reason,/不足 8 场/);
   assert.match(WeightSearch.split(sample.map(r=>({...r,settled:'2026-01-01'}))).reason,/结算/);
   const tied=await search({rows:sample,predict:async()=>100});
-  assert.equal(tied.tied,2);
-  assert.equal(tied.complete,2);
-  assert.equal(level(tied.config),60);
+  assert.equal(tied.tied,6);
+  assert.equal(tied.complete,6);
+  assert.equal(tied.rounds,2);
+  // Round 2 introduces level 55 (L1 shift 5%), closer to baseline 50 than 60 (10%) or 70 (20%).
+  assert.equal(level(tied.config),55);
 });
+
+test('two-round refinement reaches optima beyond round 1 while validating only once',async()=>{
+  const seen=[];
+  const result=await search({
+    predict:async(r,cfg)=>{
+      seen.push([r.id,level(cfg)]);
+      if(level(cfg)===75)return 100;
+      if(level(cfg)===70)return 112;
+      return 125;
+    }
+  });
+  assert.equal(result.ok,true);
+  assert.equal(result.rounds,2);
+  assert.equal(level(result.config),75);
+  assert.equal(result.validation.accuracy,100);
+  assert.deepEqual(seen.slice(-3),[['r5',75],['r6',75],['r7',75]]);
+  assert.equal(seen.filter(([id])=>id==='r5').length,1);
+});
+
+test('equal-weight objective prevents one huge activity from dominating smaller ones',async()=>{
+  const skewed=Array.from({length:10},(_,i)=>{
+    const month='2025-'+String(i+1).padStart(2,'0');
+    const isHuge=i===0||i===7;
+    const actual=isHuge?100000:2000;
+    const basePred=isHuge?120000:2400;
+    return {id:'s'+i,activity:'a'+i,stage:'launch',metric:'gross',method:'参数法',label:'D3 收盘',
+      cutoff:month+'-03',asOf:month+'-04',settled:month+'-20',actual,prediction:basePred,baseline:basePred};
+  });
+  const skewedPredict=async(r,cfg)=>{
+    const l=level(cfg);
+    const isHuge=r.actual===100000;
+    if(l===60)return isHuge?110000:2600; // Helps huge (+10k), hurts each small (-200)
+    if(l===40)return isHuge?125000:2000; // Hurts huge (-5k), fixes each small (+400)
+    return r.baseline;
+  };
+  const byVolume=await WeightSearch.run({rows:skewed,scores,predict:skewedPredict,objective:'volume',rounds:1});
+  const byEqual=await WeightSearch.run({rows:skewed,scores,predict:skewedPredict,objective:'equal',rounds:1});
+  assert.equal(level(byVolume.candidate),60);
+  assert.equal(level(byEqual.candidate),40);
+  assert.equal(byEqual.ok,true);
+  assert.ok(byEqual.validation.equalGain>0);
+  assert.equal(byEqual.validation.scoreAccuracy,byEqual.validation.equalAccuracy);
+});
+
+test('reference-car swap tracking records swapped count and candidate references',async()=>{
+  const batch=rows().map(r=>({...r,referenceKey:'[["老参考"]]'}));
+  const result=await search({
+    rows:batch,
+    predict:async(_,cfg)=>level(cfg)===60
+      ?{prediction:110,referenceKey:'[["新参考"]]'}
+      :{prediction:125,referenceKey:'[["老参考"]]'}
+  });
+  assert.equal(result.ok,true);
+  assert.equal(result.train.swapped,5);
+  assert.equal(result.validation.swapped,3);
+  assert.deepEqual(result.validation.references,['[["新参考"]]','[["新参考"]]','[["新参考"]]']);
+});
+
+test('joint multi-checkpoint search splits by activity and weights each activity equally',async()=>{
+  const jointRows=[];
+  for(let i=0;i<8;i++){
+    const month='2025-'+String(i+1).padStart(2,'0');
+    const labels=i===0?['D1 收盘','D3 收盘','D7 收盘']:['D3 收盘'];
+    for(const label of labels){
+      jointRows.push({
+        id:`${i}-${label}`,activity:'a'+i,model:'车'+i,stage:'launch',metric:'gross',method:'参数法',label,
+        cutoff:month+'-03',asOf:month+'-04',settled:month+'-20',actual:100,prediction:120,baseline:120
+      });
+    }
+  }
+  const split=WeightSearch.splitJoint(jointRows);
+  assert.equal(split.train.length,5);
+  assert.equal(split.validation.length,3);
+  assert.equal(split.trainRows.length,7);
+  const result=await WeightSearch.run({rows:jointRows,scores,predict,joint:true,rounds:1});
+  assert.equal(result.ok,true);
+  assert.equal(result.train.count,5);
+  assert.equal(result.train.checkpoints,7);
+  assert.equal(result.validation.count,3);
+  assert.equal(result.train.win,5);
+  assert.equal(result.train.base,80);
+  assert.equal(result.train.accuracy,90);
+});
+
+test('steady rolling parameter search splits non-overlapping 4-week windows and optimizes params',async()=>{
+  const steadyRows=[];
+  for(let w=0;w<10;w++){
+    const start=new Date(Date.UTC(2025,0,6+w*14)).toISOString().slice(0,10);
+    const settled=new Date(Date.UTC(2025,0,6+w*14+27)).toISOString().slice(0,10);
+    steadyRows.push({
+      id:'w'+w,activity:'steady|车A|2024-10-01',model:'车A',stage:'steady',metric:'4W',method:'滚动平销',
+      label:'W'+(w*2+1),week:w*2+1,asOf:start,settled,actual:100,prediction:120,baseline:120
+    });
+  }
+  const split=WeightSearch.splitSteadyWindows(steadyRows);
+  // Every 2nd biweekly start is non-overlapping (14*2 = 28 days > 27 days settled delta) -> 5 windows -> insufficient
+  assert.equal(split.eligible,5);
+  assert.match(split.reason,/不足 8 个/);
+
+  // Two cars x 5 non-overlapping 4-week windows = 10 windows
+  const twoCars=[];
+  for(const car of ['车A','车B']){
+    for(let b=0;b<5;b++){
+      const asOf=new Date(Date.UTC(2025,0,6+b*35)).toISOString().slice(0,10);
+      const settled=new Date(Date.UTC(2025,0,6+b*35+27)).toISOString().slice(0,10);
+      twoCars.push({
+        id:`${car}-${b}`,activity:`steady|${car}|2024-10-01`,model:car,stage:'steady',metric:'4W',method:'滚动平销',
+        label:'W'+(b*5+1),week:b*5+1,asOf,settled,actual:100,prediction:120,baseline:120
+      });
+    }
+  }
+  const res=await WeightSearch.run({
+    rows:twoCars,mode:'steady',
+    predict:async(_,cfg)=>cfg.trend===45?100:cfg.trend===50?108:125
+  });
+  assert.equal(res.ok,true);
+  assert.equal(res.mode,'steady');
+  assert.equal(res.rounds,2);
+  assert.equal(res.config.trend,45);
+  assert.equal(res.validation.accuracy,100);
+  assert.ok(res.train.count>=5&&res.validation.count>=3);
+});
+
 test('future outcomes can veto but never choose the candidate or trigger a second validation',async()=>{
   const seen=[];
   const replay=async(r,cfg)=>{

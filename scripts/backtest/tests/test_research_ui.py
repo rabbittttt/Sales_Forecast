@@ -475,3 +475,97 @@ class ResearchUITests(unittest.TestCase):
         self.assertEqual(page.locator('.plan-row [data-plan="2"]').count(), 0)
         page.locator('.comparison-tools [data-config]').first.click()
         self.assertEqual(trend.input_value(), '65')
+
+    def test_search_objective_switch_and_reference_swap_diff(self):
+        import json
+        import report
+        import study
+
+        version = study.version()
+        rows = []
+        for month in range(1, 11):
+            start = f'2025-{month:02d}'
+            is_huge = month in (1, 8)
+            actual = 100000 if is_huge else 2000
+            pred = 120000 if is_huge else 2400
+            rows.append(dict(
+                id=str(month), stage='launch', model=f'车{month}', activity=f'活动{month}',
+                brand='问界' if is_huge else '智界',
+                start=start+'-01', end=start+'-20', cutoff=start+'-03', asOf=start+'-04',
+                settled=start+'-20', day=3, label='D3 收盘', method='进度法', metric='gross',
+                actual=actual, prediction=pred, baseline=pred, error=pred-actual, params=version,
+                referenceKey='[["老参考"]]'
+            ))
+        data = dict(stages=report.STAGE, metrics=report.METRIC, rows=rows, archived=[], summary=[],
+                    inputs=dict(key='test', points={r['cutoff']: 1 for r in rows}))
+        mock = """<script>
+        ComparisonReplay.create=()=>({
+          schemas:new Map([['launch.small_progress',{defaults:{tier:.5,price:.5},labels:{tier:'档位',price:'价格'}}]]),
+          async calculate(r,cfg){
+            const tier=cfg.scores?.['launch.small_progress']?.tier;
+            const huge=r.actual===100000;
+            if(tier===60)return {'进度法/gross':{prediction:huge?110000:2600,referenceKey:'[["高档位参考"]]'}};
+            if(tier===40)return {'进度法/gross':{prediction:huge?125000:2000,referenceKey:'[["低档位参考"]]'}};
+            return {'进度法/gross':{prediction:r.baseline,referenceKey:'[["老参考"]]'}};
+          }
+        });
+        </script>"""
+        marker = '<script>const engineVersion='
+        page = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
+        page.locator('[data-config="1"]').click()
+        page.locator('[data-search]').click()
+        self.assertEqual(page.locator('#search-objective').input_value(), 'volume')
+        page.locator('#search-run').click()
+        page.locator('#search-use:enabled').wait_for()
+        self.assertIn('换参考车', page.locator('#search-summary').inner_text())
+        page.locator('.search-evidence summary').click()
+        self.assertIn('老参考 → 高档位参考', page.locator('.search-evidence').inner_text())
+        page.select_option('#search-objective', 'equal')
+        page.locator('#search-run').click()
+        page.locator('#search-use:enabled').wait_for()
+        self.assertIn('场均准确率', page.locator('#search-summary').inner_text())
+        page.locator('.search-evidence summary').click()
+        self.assertIn('老参考 → 低档位参考', page.locator('.search-evidence').inner_text())
+
+    def test_steady_search_defaults_to_rolling_params_and_commits_trend(self):
+        import json
+        from datetime import date, timedelta
+        import report
+        import study
+
+        version = study.version()
+        rows = []
+        for car in ('车A', '车B'):
+            for b in range(5):
+                as_of = date(2025, 1, 6) + timedelta(days=b * 35)
+                settled = as_of + timedelta(days=27)
+                rows.append(dict(
+                    id=f'{car}-{b}', stage='steady', model=car, activity=f'steady|{car}|2024-10-01',
+                    brand='问界' if car == '车A' else '智界',
+                    periodStart=str(as_of), periodEnd=str(settled), cutoff=str(as_of - timedelta(days=1)), asOf=str(as_of), settled=str(settled),
+                    week=b * 5 + 1, label=f'W{b * 5 + 1}', method='滚动平销', metric='4W',
+                    actual=100, prediction=120, baseline=120, error=20, params=version
+                ))
+        data = dict(stages=report.STAGE, metrics=report.METRIC, rows=rows, archived=[], summary=[],
+                    inputs=dict(key='test', points={r['cutoff']: 1 for r in rows}))
+        mock = """<script>
+        ComparisonReplay.create=()=>({
+          schemas:new Map([['steady',{defaults:{tier:.5,node:.5},labels:{tier:'档位',node:'节点'}}]]),
+          async calculate(r,cfg){
+            return {'滚动平销/4W':{prediction:cfg.trend===45?100:cfg.trend===50?108:125}};
+          }
+        });
+        </script>"""
+        marker = '<script>const engineVersion='
+        page = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
+        page.locator('[data-config="1"]').click()
+        page.locator('[data-search]').click()
+        self.assertEqual(page.locator('#search-group').input_value(), 'steady.params')
+        self.assertIn('不重叠 4 周窗口', page.locator('.search-method').inner_text())
+        page.locator('#search-run').click()
+        page.locator('#search-use:enabled').wait_for()
+        self.assertIn('45%', page.locator('.search-params').inner_text())
+        page.locator('#search-use').click()
+        page.wait_for_function("()=>document.querySelector('[data-job]')?.innerText.includes('完成')")
+        self.assertIn('平销参数', page.locator('[data-plan="1"]').inner_text())
+
