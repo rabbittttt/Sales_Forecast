@@ -2,12 +2,15 @@
 // as-of replay as the A/B/C comparison; this file never writes a plan.
 const WeightSearch=(()=>{
   'use strict';
-  const MIN_TRAIN=5, MIN_VALIDATION=3, MAX_CANDIDATES=48, MAX_REFINE=24;
+  const MIN_TRAIN=5, MIN_VALIDATION=3, MIN_SMALL_TRAIN=2, MIN_SMALL_VALIDATION=1;
+  const MAX_CANDIDATES=48, MAX_REFINE=24;
   const MAX_TOTAL_SHIFT=30000, EPS=1e-9;
   const STEADY_DEFAULTS={trend:100,blendWeeks:2,calendar:{workday:1,weekend:1.15,holiday:1.3}};
   const quantity=x=>Number.isSafeInteger(x)&&x>=0;
   const sum=values=>values.reduce((a,b)=>a+b,0);
   const base=r=>Object.hasOwn(r,'baseline')?r.baseline:r.prediction;
+  const brandOf=r=>(r.brand||'').trim()||'未知品牌';
+  const unitMatchesBrand=(u,brand)=>Boolean(brand)&&u.rows.some(r=>brandOf(r)===brand);
   const iso=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&
     Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
   const round2=x=>Math.round(x*100)/100;
@@ -194,15 +197,15 @@ const WeightSearch=(()=>{
   // An asOf date denotes the first business day of the forecast. Daily
   // closes use the NEXT day; intraday points use the day itself. Outcomes
   // settling on the first validation date must not feed training.
-  function temporalSplit(sample){
-    const target=Math.max(MIN_VALIDATION,Math.ceil(sample.length/3));
+  function temporalSplit(sample,minTrain=MIN_TRAIN,minVal=MIN_VALIDATION){
+    const target=Math.max(minVal,Math.ceil(sample.length/3));
     let best=null;
-    for(let i=MIN_TRAIN;i<=sample.length-MIN_VALIDATION;i++){
+    for(let i=minTrain;i<=sample.length-minVal;i++){
       if(sample[i-1].asOf===sample[i].asOf)continue;
       const distance=Math.abs(sample.length-i-target);
       if(best&&distance>=best.distance)continue;
       const train=sample.slice(0,i).filter(r=>r.settled<sample[i].asOf);
-      if(train.length>=MIN_TRAIN)best={train,validation:sample.slice(i),distance};
+      if(train.length>=minTrain)best={train,validation:sample.slice(i),distance};
     }
     if(best)return {train:best.train,validation:best.validation,eligible:sample.length};
     const boundary=sample[Math.max(sample.length-target,0)]?.asOf;
@@ -214,7 +217,19 @@ const WeightSearch=(()=>{
     };
   }
 
-  function split(rows){
+  function tieredSplit(sample,allowSmallSample=false){
+    const formal=temporalSplit(sample,MIN_TRAIN,MIN_VALIDATION);
+    if(!formal.failed)return {...formal,smallSample:false};
+    if(allowSmallSample){
+      const small=temporalSplit(sample,MIN_SMALL_TRAIN,MIN_SMALL_VALIDATION);
+      if(!small.failed)return {...small,smallSample:true};
+      return {...small,smallSample:false,failed:true};
+    }
+    return {...formal,smallSample:false,failed:true};
+  }
+
+  function split(rows,options={}){
+    const {allowSmallSample=false}=options;
     const unique=new Map(),columns=new Set();
     for(const r of rows){
       if(!eligibleRow(r))continue;
@@ -223,16 +238,24 @@ const WeightSearch=(()=>{
     }
     if(columns.size>1)return {train:[],validation:[],reason:'请分别选择同一阶段、目标、方法和起报时点'};
     const sample=[...unique.values()].sort((a,b)=>a.asOf.localeCompare(b.asOf));
-    const res=temporalSplit(sample);
+    const res=tieredSplit(sample,allowSmallSample);
     if(!res.failed)return res;
+    if(allowSmallSample){
+      const reason=sample.length<MIN_SMALL_TRAIN+MIN_SMALL_VALIDATION
+        ?'可比活动不足 3 场，无法切分训练与验证'
+        :'起报日期重叠或前序活动尚未结算，无法按时间分组';
+      return {train:res.train,validation:res.validation,eligible:sample.length,smallSample:false,
+        reason:reason+'。至少需要 2 场先结算、随后 1 场独立验证（正式验证需 5+3）'};
+    }
     const reason=sample.length<MIN_TRAIN+MIN_VALIDATION
       ?'可比活动不足 8 场，同一场活动只计一次'
       :'起报日期重叠或前序活动尚未结算，无法按时间分组';
-    return {train:res.train,validation:res.validation,eligible:sample.length,
+    return {train:res.train,validation:res.validation,eligible:sample.length,smallSample:false,
       reason:reason+'。需要至少 5 场先结算、随后 3 场独立验证'};
   }
 
-  function splitJoint(rows){
+  function splitJoint(rows,options={}){
+    const {allowSmallSample=false}=options;
     const byActivity=new Map(),columns=new Set();
     for(const r of rows){
       if(!eligibleRow(r))continue;
@@ -249,17 +272,25 @@ const WeightSearch=(()=>{
       const settled=actRows.reduce((d,r)=>!d||r.settled>d?r.settled:d,null);
       return {activity,model:actRows[0].model,id:actRows[0].id,asOf,settled,actual:actRows[0].actual,rows:actRows};
     }).sort((a,b)=>a.asOf.localeCompare(b.asOf)||a.activity.localeCompare(b.activity));
-    const res=temporalSplit(sample);
+    const res=tieredSplit(sample,allowSmallSample);
     const trainRows=res.train.flatMap(u=>u.rows),validationRows=res.validation.flatMap(u=>u.rows);
-    if(!res.failed)return {train:res.train,validation:res.validation,trainRows,validationRows,eligible:sample.length,units:true};
+    if(!res.failed)return {train:res.train,validation:res.validation,trainRows,validationRows,eligible:sample.length,units:true,smallSample:res.smallSample};
+    if(allowSmallSample){
+      const reason=sample.length<MIN_SMALL_TRAIN+MIN_SMALL_VALIDATION
+        ?'可比活动不足 3 场，无法切分训练与验证'
+        :'起报日期重叠或前序活动尚未结算，无法按时间分组';
+      return {train:res.train,validation:res.validation,trainRows,validationRows,eligible:sample.length,units:true,smallSample:false,
+        reason:reason+'。至少需要 2 场先结算、随后 1 场独立验证（正式验证需 5+3）'};
+    }
     const reason=sample.length<MIN_TRAIN+MIN_VALIDATION
       ?'可比活动不足 8 场，同一场活动只计一次'
       :'起报日期重叠或前序活动尚未结算，无法按时间分组';
-    return {train:res.train,validation:res.validation,trainRows,validationRows,eligible:sample.length,units:true,
+    return {train:res.train,validation:res.validation,trainRows,validationRows,eligible:sample.length,units:true,smallSample:false,
       reason:reason+'。需要至少 5 场先结算、随后 3 场独立验证'};
   }
 
-  function splitSteadyWindows(rows){
+  function splitSteadyWindows(rows,options={}){
+    const {allowSmallSample=false}=options;
     const byCar=new Map(),columns=new Set();
     for(const r of rows){
       if(!eligibleRow(r)||r.stage!=='steady')continue;
@@ -280,12 +311,19 @@ const WeightSearch=(()=>{
       }
     }
     blocks.sort((a,b)=>a.asOf.localeCompare(b.asOf)||a.activity.localeCompare(b.activity)||String(a.id).localeCompare(String(b.id)));
-    const res=temporalSplit(blocks);
+    const res=tieredSplit(blocks,allowSmallSample);
     if(!res.failed)return res;
+    if(allowSmallSample){
+      const reason=blocks.length<MIN_SMALL_TRAIN+MIN_SMALL_VALIDATION
+        ?'可比独立 4 周窗口不足 3 个，无法切分训练与验证'
+        :'窗口起报日期重叠或前序尚未结算，无法按时间分组';
+      return {train:res.train,validation:res.validation,eligible:blocks.length,smallSample:false,
+        reason:reason+'。至少需要 2 个先结算、随后 1 个独立验证（正式验证需 5+3）'};
+    }
     const reason=blocks.length<MIN_TRAIN+MIN_VALIDATION
       ?'可比独立 4 周窗口不足 8 个'
       :'窗口起报日期重叠或前序尚未结算，无法按时间分组';
-    return {train:res.train,validation:res.validation,eligible:blocks.length,
+    return {train:res.train,validation:res.validation,eligible:blocks.length,smallSample:false,
       reason:reason+'。需要至少 5 个先结算、随后 3 个独立验证'};
   }
 
@@ -359,25 +397,60 @@ const WeightSearch=(()=>{
       :(totalGain>maxGain+EPS&&units.every((u,i)=>summary.total>actuals[i]));
   }
 
-  function unitLoss(units,results,objective){
+  function unitLoss(units,results,objective,focusBrand='',focusWeight=1){
     const w=weightsFor(units);
     let cursor=0,total=0;
     units.forEach((u,ui)=>{
       const slice=results.slice(cursor,cursor+u.rows.length);
       cursor+=u.rows.length;
       const absErr=u.rows.length?sum(u.rows.map((r,j)=>Math.abs(slice[j]-r.actual)))/u.rows.length:0;
-      total+=(objective==='equal'?w[ui]:1)*absErr;
+      const mult=unitMatchesBrand(u,focusBrand)?focusWeight:1;
+      total+=mult*(objective==='equal'?w[ui]:1)*absErr;
     });
     return total;
   }
 
-  async function run({rows,scores,predict,mode='weights',objective='volume',joint=false,rounds=2,progress=()=>{},cancelled=()=>false}){
+  function summarizeFocus(trainUnits,trainPreds,valUnits,valPreds,focusBrand,focusWeight){
+    if(!focusBrand)return null;
+    const collect=(units,preds)=>{
+      const outUnits=[],outPreds=[];
+      let cursor=0;
+      for(const u of units){
+        const slice=preds.slice(cursor,cursor+u.rows.length);
+        cursor+=u.rows.length;
+        if(unitMatchesBrand(u,focusBrand)){
+          outUnits.push(u);
+          outPreds.push(...slice);
+        }
+      }
+      return {units:outUnits,preds:outPreds};
+    };
+    const tr=collect(trainUnits,trainPreds),va=collect(valUnits,valPreds);
+    const allUnits=[...tr.units,...va.units],allPreds=[...tr.preds,...va.preds];
+    if(!allUnits.length){
+      return {brand:focusBrand,weight:focusWeight,trainCount:0,valCount:0,count:0,total:0,
+        base:null,accuracy:null,gain:null,equalBase:null,equalAccuracy:null,equalGain:null,win:0,loss:0,tie:0};
+    }
+    const summary=describe(allUnits,'volume');
+    evaluate(summary,allUnits,allPreds,allPreds.map(()=>null),'volume');
+    return {
+      brand:focusBrand,weight:focusWeight,trainCount:tr.units.length,valCount:va.units.length,
+      count:summary.count,total:summary.total,
+      base:summary.base,accuracy:summary.accuracy,gain:summary.gain,
+      equalBase:summary.equalBase,equalAccuracy:summary.equalAccuracy,equalGain:summary.equalGain,
+      win:summary.win,loss:summary.loss,tie:summary.tie
+    };
+  }
+
+  async function run({rows,scores,predict,mode='weights',objective='volume',joint=false,rounds=2,allowSmallSample=false,focusBrand='',focusWeight=3,progress=()=>{},cancelled=()=>false}){
     const check=()=>{
       if(cancelled())throw Object.assign(new Error('已取消寻优'),{name:'AbortError'});
     };
     check();
     const isSteady=mode==='steady';
-    const parts=isSteady?splitSteadyWindows(rows):joint?splitJoint(rows):split(rows);
+    const parts=isSteady?splitSteadyWindows(rows,{allowSmallSample}):joint?splitJoint(rows,{allowSmallSample}):split(rows,{allowSmallSample});
+    const isSmall=!!parts.smallSample;
+    const multWeight=focusBrand&&Number.isFinite(focusWeight)&&focusWeight>0?focusWeight:1;
     const trainUnits=toUnits(parts.train,!!parts.units);
     const valUnits=toUnits(parts.validation,!!parts.units);
     const trainRows=trainUnits.flatMap(u=>u.rows);
@@ -385,7 +458,8 @@ const WeightSearch=(()=>{
     const train=describe(trainUnits,objective),validation=describe(valUnits,objective);
     const cutoffBoundary=parts.train.reduce((date,r)=>date>r.settled?date:r.settled,null);
     const result={train,validation,cutoffBoundary,ok:false,reason:'',config:null,
-      tried:0,eligible:parts.eligible,complete:0,tied:0,rounds:0,mode,objective,joint:!!joint};
+      tried:0,eligible:parts.eligible,complete:0,tied:0,rounds:0,mode,objective,joint:!!joint,
+      smallSample:isSmall,focusBrand:focusBrand||'',focusWeight:multWeight,focus:null};
     if(parts.reason)return {...result,reason:parts.reason};
     if(objective==='volume'&&!train.total)return {...result,reason:'训练集实绩合计为零，无法比较加权准确率'};
     const seen=new Set();
@@ -393,14 +467,16 @@ const WeightSearch=(()=>{
     const hasEarly=isSteady&&[...trainRows,...valRows].some(r=>(Number.isFinite(r.week)&&r.week<=8)||(Number.isFinite(r.day)&&r.day<=56));
     if(isSteady){
       seen.add(steadySignature({}));
-      choices=steadyCandidates({},{hasEarly,round:1,seen,limit:24});
+      choices=steadyCandidates({},{hasEarly,round:1,seen,limit:isSmall?18:24});
     }else{
       if(scores)seen.add(JSON.stringify(scores));
-      choices=candidates(scores,{limit:joint?32:MAX_CANDIDATES,ratios:[[0.1,0.5],[0.2,0.75]],pairwise:true,seen});
+      choices=isSmall
+        ?candidates(scores,{limit:24,ratios:[[0.1,0.5]],pairwise:false,seen})
+        :candidates(scores,{limit:joint?32:MAX_CANDIDATES,ratios:[[0.1,0.5],[0.2,0.75]],pairwise:true,seen});
     }
     if(!choices.length)return {...result,reason:isSteady?'没有可调整的平销参数候选':'当前评分组缺少可调整的正权重'};
     const distOf=cfg=>isSteady?steadyDistance(cfg):weightDistance(cfg.scores,scores);
-    const baseLoss=unitLoss(trainUnits,trainRows.map(base),objective);
+    const baseLoss=unitLoss(trainUnits,trainRows.map(base),objective,focusBrand,multWeight);
     let total=choices.length+1;
     let last=Date.now();
     async function replay(batch,config){
@@ -428,7 +504,7 @@ const WeightSearch=(()=>{
         const out=await replay(trainRows,config);
         if(out){
           result.complete++;
-          const loss=unitLoss(trainUnits,out.values,objective);
+          const loss=unitLoss(trainUnits,out.values,objective,focusBrand,multWeight);
           const dist=distOf(config);
           if(loss<bestLoss-EPS){
             bestLoss=loss;bestDist=dist;best={config,values:out.values,refs:out.refs};result.tied=1;
@@ -440,10 +516,11 @@ const WeightSearch=(()=>{
         progress({done:++result.tried,total});
       }
     }
+    const effectiveRounds=isSmall?1:rounds;
     progress({done:0,total});
     result.rounds=1;
     await tryBatch(choices);
-    if(best&&rounds>=2){
+    if(best&&effectiveRounds>=2){
       const refine=isSteady
         ?steadyCandidates(best.config,{hasEarly,round:2,seen,limit:12})
         :candidates(best.config.scores,{limit:joint?12:MAX_REFINE,ratios:[[0.05,0.5],[0.1,0.5]],pairwise:false,baseline:scores,seen});
@@ -470,6 +547,13 @@ const WeightSearch=(()=>{
     progress({done:total,total});
     if(!heldOut)return {...result,reason:'候选参数在验证集未完整出数'};
     evaluate(validation,valUnits,heldOut.values,heldOut.refs,objective);
+    result.focus=summarizeFocus(trainUnits,best.values,valUnits,heldOut.values,focusBrand,multWeight);
+    if(isSmall){
+      const reason=validation.scoreGain>EPS
+        ?'小样本试算（训练 '+train.count+' / 验证 '+validation.count+'，未达正式 5+3 门槛），仅供方向参考'
+        :'小样本试算 · 后续验证未改善，仅供方向参考';
+      return {...result,ok:false,config:null,reason};
+    }
     if(validation.scoreGain<=EPS)return {...result,reason:objective==='equal'?'后续验证集场均准确率未改善':'后续验证集加权准确率未改善'};
     if(!validation.stable)return {...result,reason:'验证改善依赖个别'+(isSteady?'窗口':'活动')+'，建议维持现行参数'};
     return {...result,ok:true,config:best.config};

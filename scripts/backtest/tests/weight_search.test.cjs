@@ -274,3 +274,60 @@ test('short history, zero volume, no better weights and cancellation stop withou
   await assert.rejects(search({cancelled:()=>calls>1,predict:()=>{calls++;return 100}}),{name:'AbortError'});
   assert.equal(calls,2);
 });
+
+test('small-sample mode allows conservative 2+1 temporal splits without granting formal validation',async()=>{
+  const four=rows(4);
+  const res=await search({rows:four,allowSmallSample:true});
+  assert.equal(res.smallSample,true);
+  assert.equal(res.ok,false);
+  assert.equal(res.config,null);
+  assert.equal(res.rounds,1);
+  assert.equal(res.train.count,2);
+  assert.equal(res.validation.count,2);
+  assert.equal(level(res.candidate),60);
+  assert.match(res.reason,/小样本试算/);
+
+  // Conservative single-round ±10% should not jump to ±20% (level 70).
+  const capped=await search({
+    rows:four,allowSmallSample:true,
+    predict:async(_,cfg)=>level(cfg)===70?100:125
+  });
+  assert.equal(capped.candidate,undefined);
+  assert.equal(capped.ok,false);
+
+  // Overlapping 8 activities that cannot form 5+3 fall back to a leak-free 2+1 split.
+  const overlap=rows(8).map((r,i)=>({...r,settled:i<3?'2025-05-20':'2026-01-01'}));
+  const fallback=await search({rows:overlap,allowSmallSample:true});
+  assert.equal(fallback.smallSample,true);
+  assert.ok(fallback.train.count>=2&&fallback.validation.count>=1);
+  assert.equal(fallback.ok,false);
+
+  // Fewer than 3 activities still cannot split.
+  const tiny=await search({rows:rows(2),allowSmallSample:true,predict:()=>assert.fail('must not replay <3 rows')});
+  assert.equal(tiny.ok,false);
+  assert.equal(tiny.tried,0);
+  assert.match(tiny.reason,/不足 3 场/);
+});
+
+test('focusBrand boost weights target-brand training error and reports brand focus breakdown',async()=>{
+  const mixed=rows(9).map((r,i)=>({...r,brand:i===2||i===7?'尊界':'智界'}));
+  // Train has indices 0..5 (5 智界, 1 尊界 at index 2). Val has 6..8 (2 智界, 1 尊界 at index 7).
+  const boostPredict=async(r,cfg)=>{
+    const l=level(cfg),isTarget=r.brand==='尊界';
+    if(l===60)return isTarget?135:110; // Improves 智界 (+10 each), hurts 尊界 (-15)
+    if(l===40)return isTarget?100:122; // Slightly hurts 智界 (-2 each), fixes 尊界 (+20)
+    return r.baseline;
+  };
+  const plain=await WeightSearch.run({rows:mixed,scores,predict:boostPredict,rounds:1});
+  const boosted=await WeightSearch.run({rows:mixed,scores,predict:boostPredict,rounds:1,focusBrand:'尊界',focusWeight:3});
+  assert.equal(level(plain.candidate),60);
+  assert.equal(level(boosted.candidate),40);
+  assert.equal(boosted.focusBrand,'尊界');
+  assert.equal(boosted.focusWeight,3);
+  assert.equal(boosted.focus.trainCount,1);
+  assert.equal(boosted.focus.valCount,1);
+  assert.equal(boosted.focus.count,2);
+  assert.equal(boosted.focus.win,2);
+  assert.equal(boosted.focus.base,80);
+  assert.equal(boosted.focus.accuracy,100);
+});

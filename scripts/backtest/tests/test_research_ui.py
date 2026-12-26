@@ -260,14 +260,18 @@ class ResearchUITests(unittest.TestCase):
         page.locator('#search-use:enabled').wait_for()
         self.assertEqual(page.locator('.search-evidence tbody tr').count(), 8)
         page.select_option('#search-brand', '问界')
-        self.assertTrue(page.locator('#search-run').is_disabled())
-        self.assertTrue(page.locator('#search-use').is_disabled())
-        self.assertIn('不足 8 场', page.locator('#search-progress').inner_text())
+        self.assertFalse(page.locator('#search-run').is_disabled())
+        self.assertIn('开始小样本试算', page.locator('#search-run').inner_text())
+        self.assertIn('小样本试算', page.locator('#search-summary').inner_text())
+        page.locator('#search-run').click()
+        page.locator('#search-use:enabled').wait_for()
+        self.assertIn('小样本试算', page.locator('#search-progress').inner_text())
         page.select_option('#search-brand', '')
         self.assertIn('训练 8 场 · 独立验证 4 场', page.locator('#search-summary').inner_text())
         page.locator('#search-run').click()
         page.locator('#search-use:enabled').wait_for()
-        self.assertIn('候选权重相同', page.locator('.search-cross').inner_text())
+        # Full line runs 2-round minimal-perturbation tie-break (tier=55); 问界 small-sample trial stays 1-round (tier=60).
+        self.assertIn('与问界的候选权重不同', page.locator('.search-cross').inner_text())
         self.assertEqual(page.locator('.search-evidence tbody tr').count(), 12)
         page.locator('#search-use').click()
         page.wait_for_function("()=>document.querySelector('[data-job]')?.innerText.includes('完成')")
@@ -568,4 +572,49 @@ class ResearchUITests(unittest.TestCase):
         page.locator('#search-use').click()
         page.wait_for_function("()=>document.querySelector('[data-job]')?.innerText.includes('完成')")
         self.assertIn('平销参数', page.locator('[data-plan="1"]').inner_text())
+
+    def test_tiny_brand_auto_switches_to_fleet_boost_and_can_toggle_only(self):
+        import json
+        import report
+        import study
+
+        version = study.version()
+        rows = []
+        for month in range(1, 11):
+            start = f'2025-{month:02d}'
+            brand = '尊界' if month in (3, 8) else '智界'
+            rows.append(dict(
+                id=str(month), stage='launch', model=f'{brand}{month}', activity=f'活动{month}',
+                brand=brand, start=start+'-01', end=start+'-20', cutoff=start+'-03', asOf=start+'-04',
+                settled=start+'-20', day=3, label='D3 收盘', method='进度法', metric='gross',
+                actual=100, prediction=120, baseline=120, error=20, params=version
+            ))
+        data = dict(stages=report.STAGE, metrics=report.METRIC, rows=rows, archived=[], summary=[],
+                    inputs=dict(key='test', points={r['cutoff']: 1 for r in rows}))
+        mock = """<script>
+        ComparisonReplay.create=()=>({
+          schemas:new Map([['launch.small_progress',{defaults:{tier:.5,price:.5},labels:{tier:'档位',price:'价格'}}]]),
+          async calculate(r,cfg){
+            const tier=cfg.scores?.['launch.small_progress']?.tier;
+            if(tier===60)return {'进度法/gross':{prediction:r.brand==='尊界'?135:110}};
+            if(tier===40)return {'进度法/gross':{prediction:r.brand==='尊界'?100:122}};
+            return {'进度法/gross':{prediction:r.baseline}};
+          }
+        });
+        </script>"""
+        marker = '<script>const engineVersion='
+        page = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
+        page.select_option('#brand', '尊界')
+        page.locator('[data-config="1"]').click()
+        page.locator('[data-search]').click()
+        self.assertEqual(page.locator('#search-scope-mode').input_value(), 'boost')
+        self.assertIn('已自动切换', page.locator('#search-summary').inner_text())
+        page.locator('#search-run').click()
+        page.locator('#search-use:enabled').wait_for()
+        self.assertIn('本品牌专项 · 尊界', page.locator('.search-focus').inner_text())
+        page.locator('.search-evidence summary').click()
+        self.assertIn('本品牌', page.locator('.search-evidence').inner_text())
+        page.select_option('#search-scope-mode', 'only')
+        self.assertTrue(page.locator('#search-run').is_disabled())
+        self.assertIn('不足 3 场', page.locator('#search-progress').inner_text())
 
