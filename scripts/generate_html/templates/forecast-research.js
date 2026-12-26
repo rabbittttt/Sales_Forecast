@@ -190,10 +190,11 @@
       }
       loading.remove();
       if (!doc) return;
+      doc.documentElement.classList.toggle('planhub-embedded', document.documentElement.classList.contains('planhub-embedded'));
       const theme=getComputedStyle(document.documentElement);
       for (const name of ['ui-font','page','card','line','ink','ink-2','muted','primary','primary-strong',
                          'primary-soft','positive','negative','control-line','control-line-hover','control-radius',
-                         'type-body','type-note']) {
+                         'type-body','type-note','toolbar-height','navigation-height']) {
         const value=theme.getPropertyValue('--'+name);
         if (value) doc.documentElement.style.setProperty('--'+name,value);
       }

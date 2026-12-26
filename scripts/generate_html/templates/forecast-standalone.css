@@ -1160,3 +1160,6 @@ body.forecast-app.forecast-study-open > :is(.topbar,.app-shell,.skip-link,.toast
 .planhub-embedded body.forecast-app .forecast-study-panel ~ .topbar:has(> #forecastNavParameters) > .brand {
   display:flex; align-items:center; gap:8px; white-space:nowrap;
 }
+.planhub-embedded body.forecast-app.forecast-study-open > .forecast-main-nav {
+  height: var(--toolbar-height);
+}

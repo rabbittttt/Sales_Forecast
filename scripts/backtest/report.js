@@ -1,6 +1,11 @@
 (() => {
   'use strict';
   document.body.classList.toggle('embedded',window.self!==window.top);
+  try {
+    if (window.parent?.document?.documentElement.classList.contains('planhub-embedded')) {
+      document.documentElement.classList.add('planhub-embedded');
+    }
+  } catch {}
   const query=new URLSearchParams(location.search);
   const section=window.self!==window.top?query.get('section'):null;
   const integrated=['single','overview','ledger','review','tuning'].includes(section);

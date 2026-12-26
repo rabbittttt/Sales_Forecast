@@ -86,13 +86,17 @@ async function checkResearchNav({page,frame},origin) {
     await tab('research').click();
     assert.equal(await nav.locator('.brand-mark').count(),0);
     const navBox = await nav.boundingBox();
-    assert(navBox && navBox.height >= 44 && navBox.height <= 64, 'expected one workspace navigation row');
+    assert(navBox && Math.abs(navBox.height - 64) < 0.5, 'expected workspace navigation row aligned to 64px');
     {
-      await embedded.locator('body.section-overview').waitFor();
+      await embedded.locator('body.section-matrix').waitFor();
+      if (width === 1440) {
+        const stageBox = await embedded.locator('#stage-tabs').boundingBox();
+        assert(stageBox && Math.abs(stageBox.y + stageBox.height - navBox.y - 121) < 0.5, 'expected stage tabs divider aligned to 121px');
+      }
       await view('matrix').waitFor();
       assert.equal(await frame.locator('#forecastStudyFrame').count(),1);
       assert.equal(await embedded.locator('#stage').inputValue(),'launch');
-      assert(!await embedded.locator('.heat-wrap').isVisible());
+      assert(await embedded.locator('.heat-wrap').isVisible());
       const tools=frame.locator('.forecast-report-tools');
       await tools.getByText('数据截止 2026-11-13').waitFor();
       assert(await tools.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
@@ -206,7 +210,7 @@ async function checkResearchNav({page,frame},origin) {
       await frame.evaluate(() => history.back());
       await frame.locator('.topbar').waitFor();
       await tab('research').click();
-      await embedded.locator('body.section-overview').waitFor();
+      await embedded.locator('body.section-matrix').waitFor();
     }
     // PlanHub retains the forecast iframe while visiting another application.
     const workspace = await frame.locator('.forecast-workspace').elementHandle();
