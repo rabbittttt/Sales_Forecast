@@ -160,13 +160,14 @@ class ReportRouteTests(unittest.TestCase):
         job.report.write_text('<!--forecast-run ' + json.dumps(fields, separators=(',', ':')) + ' -->', encoding='utf-8')
         return job
 
-    def test_daily_check_only_after_two_and_persists_across_restarts(self):
+    def test_daily_check_from_one_am_and_persists_across_restarts(self):
         job = self.existing_report()
         with patch('report_job.current_versions', return_value=('orders','formulas')) as read, \
              patch.object(ReportJob, '_launch') as launch:
-            job.check_daily(datetime(2026, 12, 11, 1, 59))
+            job.check_daily(datetime(2026, 12, 11, 0, 59, 59))
             read.assert_not_called()
-            job.check_daily(datetime(2026, 12, 11, 2))
+            job.check_daily(datetime(2026, 12, 11, 1))
+            read.assert_called_once()
             job.check_daily(datetime(2026, 12, 11, 4))
             ReportJob(job.report).check_daily(datetime(2026, 12, 11, 12))
             read.assert_called_once()
@@ -175,7 +176,7 @@ class ReportRouteTests(unittest.TestCase):
             job.check_daily(datetime(2026, 12, 12, 8))
             launch.assert_called_once_with(refresh=True)
             read.return_value = ('new orders', 'formulas')
-            job.check_daily(datetime(2026, 12, 13, 2))
+            job.check_daily(datetime(2026, 12, 13, 1))
             self.assertEqual(launch.call_count, 2)
 
     def test_manual_refresh_retains_old_report_on_failure_and_coalesces(self):
