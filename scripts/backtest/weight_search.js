@@ -77,10 +77,13 @@ const WeightSearch=(()=>{
       const train=sample.slice(0,i).filter(r=>r.settled<sample[i].asOf);
       if(train.length>=MIN_TRAIN)best={train,validation:sample.slice(i),distance};
     }
-    if(best)return best;
+    if(best)return {...best,eligible:sample.length};
     const boundary=sample[Math.max(sample.length-target,0)]?.asOf;
     const train=sample.filter(r=>r.settled<boundary),validation=sample.filter(r=>r.asOf>=boundary);
-    return {train,validation,reason:'至少需要 5 场已结算训练活动及随后 3 场独立验证活动，当前可比 '+sample.length+' 场'};
+    const reason=sample.length<MIN_TRAIN+MIN_VALIDATION
+      ?'可比活动不足 8 场，同一场活动只计一次'
+      :'起报日期重叠或前序活动尚未结算，无法按时间分组';
+    return {train,validation,eligible:sample.length,reason:reason+'。需要至少 5 场先结算、随后 3 场独立验证'};
   }
   const accuracy=(error,total)=>total?Math.max(0,100*(1-error/total)):null;
   function describe(rows){
@@ -97,6 +100,8 @@ const WeightSearch=(()=>{
       error+=d;
       if(gain>maxGain){maxGain=gain;summary.largest=r.model||r.activity}
     });
+    summary.predictions=results;
+    summary.changed=rows.filter((r,i)=>results[i]!==base(r)).length;
     summary.accuracy=accuracy(error,summary.total);
     summary.gain=summary.accuracy-summary.base;
     // Leave one activity out. No claim if dropping one row exhausts volume.
@@ -110,7 +115,7 @@ const WeightSearch=(()=>{
     check();
     const parts=split(rows),train=describe(parts.train),validation=describe(parts.validation);
     const cutoffBoundary=parts.train.reduce((date,r)=>date>r.settled?date:r.settled,null);
-    const result={train,validation,cutoffBoundary,ok:false,reason:'',config:null,tried:0};
+    const result={train,validation,cutoffBoundary,ok:false,reason:'',config:null,tried:0,eligible:parts.eligible,complete:0,tied:0};
     if(parts.reason)return {...result,reason:parts.reason};
     if(!train.total)return {...result,reason:'训练集实绩合计为零，无法比较加权准确率'};
     const choices=candidates(scores);
@@ -133,20 +138,21 @@ const WeightSearch=(()=>{
       }
       return values;
     }
-    let best=null,bestError=train.error,complete=0;
+    let best=null,bestError=train.error;
     progress({done:0,total});
     for(const config of choices){
       const values=await replay(parts.train,config);
       if(values){
-        complete++;
+        result.complete++;
         const error=sum(parts.train.map((r,i)=>Math.abs(values[i]-r.actual)));
-        if(error<bestError){bestError=error;best={config,values}}
+        if(error<bestError){bestError=error;best={config,values};result.tied=1}
+        else if(best&&error===bestError)result.tied++;
       }
       progress({done:++result.tried,total});
     }
     if(!best){
       progress({done:total,total});
-      return {...result,reason:complete?'训练集未找到误差更低的权重':'候选权重均未在训练集完整出数'};
+      return {...result,reason:result.complete?'训练集未找到误差更低的权重，未生成候选方案':'候选权重均未在训练集完整出数'};
     }
     evaluate(train,parts.train,best.values);
     // Retain the train winner for inspection even if validation vetoes it.

@@ -596,11 +596,16 @@ body .summary-panel {
 .impacts td button {border:0;padding:0;min-height:26px;color:var(--primary-strong);font-size:13px}
 .impacts tbody tr:hover :is(td,button) {background:var(--surface-muted)}
 .impacts .chosen {color:var(--primary-strong);font-weight:650}
-.change {display:inline-flex;align-items:center;gap:8px}
-.change i {display:inline-block;position:relative;width:105px;height:14px;
-  background:linear-gradient(to right,transparent 49%,var(--line) 49%,var(--line) 51%,transparent 51%)}
-.change em {position:absolute;top:3px;height:8px;background:currentColor;border-radius:2px}
-.change b {min-width:50px}
+.overage {color:#b35d0b}
+.shortfall {color:#2859d5}
+.impact-bar-col {width:32%;min-width:210px}
+.bar-axis {display:grid;grid-template-columns:1fr 1fr 1fr;align-items:center;color:var(--muted);font-weight:500}
+.bar-axis span:first-child {text-align:left}
+.bar-axis span:nth-child(2) {text-align:center}
+.impact-bar {position:relative;height:24px;margin-block:-8px}
+.impact-bar::before {content:"";position:absolute;left:50%;inset-block:-8px;border-left:1px solid #c7d1e0}
+.impact-bar i {position:absolute;top:6px;height:12px;min-width:2px;background:currentColor;border-radius:3px;opacity:.87}
+.impact-value {font-weight:650}
 .improved {color:var(--positive)}
 .worse {color:var(--negative)}
 .empty-impact {padding:18px;text-align:center}
@@ -634,7 +639,7 @@ body.section-single .single-kpi-grid {grid-template-columns:repeat(2,minmax(0,1f
   .plan-list {padding-right:12px}
   .plan-list .fleet-head .measure {margin:0;order:0;width:auto}
   .impacts :is(th,td) {padding:7px}
-  .change i {display:none}
+  .impact-bar-col {min-width:155px}
   .single-nav-controls select {min-width:120px}
   body.section-single .single-grid {grid-template-columns:100%}
   body.section-single .single-kpi-grid {grid-template-columns:repeat(4,minmax(0,1fr))}
@@ -677,10 +682,37 @@ body.section-single .single-kpi-grid {grid-template-columns:repeat(2,minmax(0,1f
 .ledger-interval {width:fit-content;margin:0}
 .ledger-interval:empty {display:none}
 .jump-comparable {color:var(--primary-strong);font-size:12px;background:var(--primary-soft)}
-.search-population {display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px;font-weight:500}
-.search-population select {width:auto;max-width:100%}
+.search-selectors {display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.search-method {color:var(--muted);font-size:12px;margin-bottom:8px}
+.search-evidence small {display:block;color:var(--muted)}
+.search-evidence .scroll {max-height:230px}
+.search-evidence :is(td,th) {white-space:nowrap;text-align:right;font-size:12px;padding:5px 7px}
+.search-evidence :is(td,th):nth-child(-n+2) {text-align:left}
+.search-cross {color:var(--primary-strong)}
+#parameters .search-evidence summary {padding:6px 0;color:var(--primary-strong)}
+#search-progress.caution {color:#9d5108}
+#search-summary p {margin-block:5px}
+#search-summary .search-check {margin-top:6px}
+#search-weights {margin-top:6px}
+#parameters:has(.rule-picker) {height:fit-content;width:min(430px,94vw);max-height:95dvh;border-radius:14px;margin:auto}
+#parameters>.rule-picker {height:auto;max-height:95dvh}
+#parameters .rule-picker .drawer-content label,.rule-base {display:flex;align-items:center;gap:10px;border:1px solid var(--line);padding:14px;border-radius:10px}
+.rule-base {margin:14px 0 10px;background:var(--surface-muted)}
+.rule-picker input {width:18px;height:18px;min-height:0;accent-color:var(--primary)}
+.rule-picker small {display:block;color:var(--muted);font-weight:400;margin-top:3px}
+.rule-picker label:has(:checked) {background:var(--primary-soft);border-color:var(--primary)}
+.rule-picker label:has(:disabled) {color:var(--muted)}
 @media(max-width:720px){
   .impacts :is(th,td):last-child {display:none}
+  .impact-bar-col {min-width:clamp(112px,35vw,180px)}
+  .impacts td:first-child button {width:clamp(85px,28vw,112px)}
+  .impacts .impact-value {text-align:center}
+  .impact-tools .measure {flex-basis:100%}
+  .search-selectors {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .search-selectors select {max-width:100%;padding-inline:6px}
+  .search-check {grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .search-check small {font-size:10px}
+  .search-check b {font-size:14px}
   .impacts :is(th,td):first-child button {overflow-wrap:anywhere}
 }
 @media(max-width:360px){

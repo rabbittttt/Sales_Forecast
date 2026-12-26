@@ -53,6 +53,8 @@ test('compare one original row per activity, retain zeros, reject mixed tasks an
   assert.equal(result.validation.accuracy,90);
   assert.equal(result.validation.gain,10);
   assert.equal(result.validation.win,3);
+  assert.equal(result.validation.changed,3);
+  assert.deepEqual(result.validation.predictions,[110,110,110]);
   assert.equal(result.tried,2);
   assert.equal(progress[0].done,0);
   assert.equal(progress.at(-1).done,progress.at(-1).total);
@@ -77,6 +79,16 @@ test('earlier settlements only, preserve same-day origins and separate intraday 
   assert.ok(!intraday.train.some(r=>r.id==='r5'));
 });
 
+test('count activities independently of model names and distinguish settlement overlap',async()=>{
+  const sample=rows().map(r=>({...r,model:'同一车型'}));
+  assert.equal(WeightSearch.split(sample).train.length,5);
+  assert.match(WeightSearch.split([...sample.slice(1),sample[1]]).reason,/不足 8 场/);
+  assert.match(WeightSearch.split(sample.map(r=>({...r,settled:'2026-01-01'}))).reason,/结算/);
+  const tied=await search({rows:sample,predict:async()=>100});
+  assert.equal(tied.tied,2);
+  assert.equal(tied.complete,2);
+  assert.equal(level(tied.config),60);
+});
 test('future outcomes can veto but never choose the candidate or trigger a second validation',async()=>{
   const seen=[];
   const replay=async(r,cfg)=>{

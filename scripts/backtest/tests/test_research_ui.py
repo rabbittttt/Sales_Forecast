@@ -61,7 +61,8 @@ class ResearchUITests(unittest.TestCase):
                                      actual=actual, prediction=q, error=q-actual))
         data = dict(stages=report.STAGE, metrics=report.METRIC, rows=rows, archived=[], summary=[])
         page = self.page(report.render_view('测试', '', json.dumps(data)))
-        self.assertTrue(page.locator('#impact').is_visible())
+        self.assertTrue(page.locator('.matrix').is_visible())
+        self.assertEqual(page.locator('.views button').first.get_attribute('data-view'), 'matrix')
         self.assertIn('D3 收盘', page.locator('.scope-label').inner_text())
         self.assertIn('同批 3 场', page.locator('.launch-pair').inner_text())
         self.assertIn('90%', page.locator('[data-compare-method="进度法"]').inner_text())
@@ -74,6 +75,9 @@ class ResearchUITests(unittest.TestCase):
         page.locator('[data-period=all]').click()
         self.assertEqual(page.locator('#case-table tbody tr').count(), 6)
         page.locator('[data-view=overview]').click()
+        self.assertEqual(page.locator('.impact-value').all_inner_texts(), ['-30', '+20', '0'])
+        self.assertEqual(page.locator('.impact-bar i').count(), 2)
+        self.assertIn('高估 1 场 · 20 台', page.locator('.impact-tools').inner_text())
         page.locator('[data-impact-car]').first.click()
         page.locator('.cutoff-pill').first.click()
         self.assertIn('D1 收盘', page.locator('.single-kpi-card.actual').text_content())
@@ -185,7 +189,7 @@ class ResearchUITests(unittest.TestCase):
               return box.left>=strip.left-1 && box.right<=strip.right+1 && box.right<=innerWidth+1;
             }"""))
 
-    def test_search_adds_only_verified_plan_and_keeps_training_out_of_results(self):
+    def search_page(self, *, fragile=False):
         import json
         import report
         import study
@@ -212,15 +216,59 @@ class ResearchUITests(unittest.TestCase):
         });
         </script>"""
         marker = '<script>const engineVersion='
-        page = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
+        if fragile:
+            mock = mock.replace('tier>50?', "tier>50 && +r.id<=6?")
+        return self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
+
+    def test_fragile_candidate_is_a_flagged_trial_and_cannot_overwrite_b_silently(self):
+        page = self.search_page(fragile=True)
+        page.select_option('#brand', '智界')
+        page.locator('[data-compare]').click()
+        self.assertTrue(page.locator('[name=trial][value="2"]').is_disabled())
+        page.locator('#parameters .drawer-end [data-dismiss]').click()
+        self.assertEqual(page.locator('[data-plan]').count(), 1)
+        self.assertEqual(page.locator('.job').count(), 0)
+        page.locator('[data-config="1"]').click()
+        page.locator('[data-search]').click()
+        page.locator('#search-run').click()
+        page.locator('#search-use-c:enabled').wait_for()
+        self.assertIn('验证未通过', page.locator('#search-progress').inner_text())
+        self.assertEqual(page.locator('.search-evidence tbody tr').count(), 8)
+        page.locator('#search-use-c').click()
+        self.assertIn('验证未通过', page.locator('[data-plan="2"]').inner_text())
+        self.assertEqual(page.locator('[data-plan="1"]').count(), 0)
+        self.assertEqual(page.locator('.matrix tbody').count(), 3)
+        page.locator('[data-config="2"]').click()
+        self.assertTrue(page.locator('#search-use-c').is_disabled())
+        page.locator('#search-use').click()
+        self.assertIn('验证未通过', page.locator('[data-plan="1"]').inner_text())
+        self.assertIn('B、C 试算参数相同', page.locator('.sample-status').inner_text())
+        page.locator('[data-config="1"]').click()
+        page.locator('#search-run').click()
+        page.once('dialog', lambda dialog: dialog.dismiss())
+        page.locator('#search-use').click()
+        self.assertTrue(page.locator('#parameters').is_visible())
+
+    def test_search_scopes_and_validated_plan_keep_training_out_of_results(self):
+        page = self.search_page()
         page.select_option('#brand', '智界')
         page.locator('[data-config="1"]').click()
         page.locator('[data-search]').click()
         self.assertEqual(page.locator('#search-brand').input_value(), '智界')
         self.assertIn('训练 5 场 · 独立验证 3 场', page.locator('#search-summary').inner_text())
+        page.locator('#search-run').click()
+        page.locator('#search-use:enabled').wait_for()
+        self.assertEqual(page.locator('.search-evidence tbody tr').count(), 8)
+        page.select_option('#search-brand', '问界')
+        self.assertTrue(page.locator('#search-run').is_disabled())
+        self.assertTrue(page.locator('#search-use').is_disabled())
+        self.assertIn('不足 8 场', page.locator('#search-progress').inner_text())
         page.select_option('#search-brand', '')
         self.assertIn('训练 8 场 · 独立验证 4 场', page.locator('#search-summary').inner_text())
         page.locator('#search-run').click()
+        page.locator('#search-use:enabled').wait_for()
+        self.assertIn('候选权重相同', page.locator('.search-cross').inner_text())
+        self.assertEqual(page.locator('.search-evidence tbody tr').count(), 12)
         page.locator('#search-use').click()
         page.wait_for_function("()=>document.querySelector('[data-job]')?.innerText.includes('完成')")
         self.assertEqual(page.locator('#brand').input_value(), '智界')
@@ -228,7 +276,9 @@ class ResearchUITests(unittest.TestCase):
         page.locator('[data-holdout]').click()
         self.assertIn('可比 4/4', page.locator('[data-plan="0"]').inner_text())
         self.assertIn('100%', page.locator('[data-plan="1"]').inner_text())
+        page.locator('[data-view=overview]').click()
         self.assertEqual(page.locator('.impacts tbody tr').count(), 4)
+        self.assertEqual(page.locator('.impact-bar.improved').count(), 4)
         page.locator('[data-validation]').click()
         self.assertIn('可比 12/12', page.locator('[data-plan="1"]').inner_text())
         page.locator('[data-view=matrix]').click()
@@ -273,6 +323,10 @@ class ResearchUITests(unittest.TestCase):
           render();
         }""")
         page.locator('[data-compare]').click()
+        self.assertEqual(page.evaluate('calculated'), [])
+        self.assertFalse(page.locator('[name=trial][value="2"]').is_checked())
+        page.locator('[name=trial][value="2"]').check()
+        page.locator('[data-start-rules]').click()
         page.wait_for_function("""()=>document.querySelectorAll('.job').length===2&&
           [...document.querySelectorAll('.job')].every(n=>n.innerText.includes('完成'))""")
         self.assertEqual(page.locator('[data-common]').get_attribute('aria-pressed'), 'true')
@@ -289,7 +343,10 @@ class ResearchUITests(unittest.TestCase):
         self.assertEqual(page.locator('.terminal-lock b').all_text_contents(), ['100','120','110','100'])
         page.locator('.comparison-tools [data-config]').first.click()
         self.assertEqual(page.locator('[name=scoring]').input_value(), 'fixedEarly')
-        self.assertEqual(page.locator('[data-group="launch.lock"]').count(), 1)
+        self.assertEqual(page.locator('[data-group="launch.lock"][open]').count(), 1)
+        page.locator('[data-trial="1"]').click()
+        self.assertEqual(page.locator('details[data-group]:not([open])').count(), 0)
+        page.locator('[data-trial="2"]').click()
         page.select_option('[name=scoring]', 'previousLaunch')
         self.assertFalse(page.locator('[data-group="launch.lock"]').is_visible())
         page.select_option('[name=scoring]', 'fixedEarly')

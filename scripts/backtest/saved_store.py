@@ -86,7 +86,8 @@ def definition(body):
     if scope['year'] and not re.fullmatch(r'[0-9]{4}|未知年度', scope['year']):
         raise ValueError('方案年度不正确')
     return dict(name=name.strip(), stage=stage, metric=metric, method=method, label=label, scope=scope,
-                config=body['config'], target=' · '.join((STAGE[stage], METRIC[metric], method, label)))
+                unverified=body.get('unverified') is True, config=body['config'],
+                target=' · '.join((STAGE[stage], METRIC[metric], method, label)))
 
 
 def _batch(info):

@@ -5,8 +5,8 @@
   const section=window.self!==window.top?query.get('section'):null;
   const integrated=['single','overview','ledger','review','tuning'].includes(section);
   const live=integrated && location.protocol!=='file:';
-  let activeSection=section==='single'?'single':section==='ledger'||query.get('panel')==='cases'?'ledger':['matrix','annual'].includes(query.get('lens'))?query.get('lens'):'overview';
-  let previousView='overview',returnTo=null,shownColumn='';
+  let activeSection=section==='single'?'single':section==='ledger'||query.get('panel')==='cases'?'ledger':['overview','annual'].includes(query.get('lens'))?query.get('lens'):'matrix';
+  let previousView='matrix',returnTo=null,shownColumn='';
   let ledgerAll=activeSection==='ledger';
   function send(type,values){
     if(integrated)parent.postMessage({type,values},location.protocol==='file:'?'*':location.origin);
@@ -117,7 +117,7 @@
     pageIndex=0;
     if(change!=='record'&&change!=='restore'){
       lab.clearSelection(!['stage','point'].includes(change));
-      if(activeSection==='single')applySection('overview');
+      if(activeSection==='single')applySection('matrix');
     }
     // A representative's brand and year also apply to other lifecycle stages.
     if(['year','brand'].includes(change)){
@@ -416,7 +416,7 @@
     return summary+'<section class="panel breakdown">'+viewTabs()+content+'</section>';
   }
   function viewTabs(){
-    return '<nav class="views" aria-label="分析维度">'+[['overview','车型影响'],['matrix','车型 × 时点'],['annual','品牌 × 年度'],['ledger','回放明细']].map(([id,label])=>
+    return '<nav class="views" aria-label="分析维度">'+[['matrix','车型 × 时点'],['annual','品牌 × 年度'],['overview','车型影响'],['ledger','回放明细']].map(([id,label])=>
       '<button data-view="'+id+'" aria-pressed="'+(activeSection===id)+'">'+label+'</button>').join('')+
       '<small>'+(activeSection==='ledger'?'A 原始回放与当日留档':lab.activeCode()+' · '+escape(lab.column())+' · '+escape(data.metrics[metric.value]))+'</small></nav>';
   }

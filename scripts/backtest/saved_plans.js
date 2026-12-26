@@ -68,7 +68,7 @@ const SavedPlans=(()=>{
     }
     function card(p,i){
       return '<article data-index="'+i+'"><div class="saved-row"><h3>'+escape(p.name)+'</h3>'+
-        '<span class="'+(p.status==='error'?'worse':pending(p)?'saved-active':'muted')+'">'+escape(statuses[p.status]||p.status)+'</span></div>'+
+        '<span class="'+(p.status==='error'?'worse':pending(p)?'saved-active':'muted')+'">'+escape(p.unverified&&p.status==='done'?'已回算':statuses[p.status]||p.status)+'</span></div>'+
         '<div class="saved-row"><span>'+escape(target(p))+'</span><small>保存于 '+escape(stamp(p.createdAt))+'</small></div>'+
         sampleScope(p)+
         (p.message?'<p class="'+(p.status==='error'?'worse':'muted')+'">'+escape(p.message)+'</p>':'')+
@@ -78,7 +78,8 @@ const SavedPlans=(()=>{
     }
     function sampleScope(p){
       const {history,future}=scopeLabels(p);
-      return '<div class="saved-scope"><strong>'+escape(history)+'</strong><span>全部历史 · 仅与 A 配对</span>'+
+      return (p.unverified?'<p class="worse">仅供试算 · 原寻优验证未通过</p>':'')+
+        '<div class="saved-scope"><strong>'+escape(history)+'</strong><span>全部历史 · 仅与 A 配对</span>'+
         '<span>保存后新开 · '+escape(future)+'</span></div>';
     }
     function schedule(){

@@ -82,10 +82,11 @@ class PlanTests(unittest.TestCase):
 
     def test_persist_plan_filters_independently_from_account_scope(self):
         filters = dict(brand='问界', year='2026', model='问界 A')
-        self.request('save', scope='user1', planScope=filters, **self.trial)
+        self.request('save', scope='user1', planScope=filters, unverified=True, **self.trial)
         self.finish()
         self.assertEqual(self.evaluate.call_args.args[1]['scope'], filters)
         self.assertEqual(self.request(scope='user1')[0]['scope'], filters)
+        self.assertTrue(self.request(scope='user1')[0]['unverified'])
         self.assertEqual(self.request(scope='user2'), [])
         other = self.request('save', scope='user2', **self.trial)
         self.assertEqual(other[0]['scope'], dict(brand='', year='', model=''))

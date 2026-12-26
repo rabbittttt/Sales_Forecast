@@ -97,13 +97,13 @@ const ComparisonLab=(()=>{
         const singles=stored?.singles||[];
         for(const [i,trial] of singles.entries())if(trial?.point)singles[i]={[trial.point]:trial.config};
         states[stage]={configs:stored?.configs||[{},null,null],drafts:stored?.drafts||[],
-          singles,names:stored?.names||[],searches:stored?.searches||[],validation:stored?.validation||false,singleActive:null,scored:[null,new Set(),new Set()],active:stored?.configs?.[stored.active]?stored.active:0,selected:null,common:stored?.common??true};
+          singles,unverified:stored?.unverified||[],names:stored?.names||[],searches:stored?.searches||[],validation:stored?.validation||false,singleActive:null,scored:[null,new Set(),new Set()],active:stored?.configs?.[stored.active]?stored.active:0,selected:null,common:stored?.common??true};
       }
       return states[stage];
     }
     const store=()=>{
       try{sessionStorage.setItem(storageKey,JSON.stringify({...initial,...Object.fromEntries(
-        Object.entries(states).map(([k,{configs,drafts,singles,common,searches,validation,active,names}])=>[k,{configs,drafts,singles,common,searches,validation,active,names}]))}))}catch{}
+        Object.entries(states).map(([k,{configs,drafts,singles,common,searches,validation,active,names,unverified}])=>[k,{configs,drafts,singles,common,searches,validation,active,names,unverified}]))}))}catch{}
     };
     const current=()=>state(el('stage').value);
     // Persist point estimates only. Recreate curves on demand after a reload.
@@ -248,10 +248,11 @@ const ComparisonLab=(()=>{
       const [brand,year]=fleet?.scope()||['',''];
       return {brand,year,model:el('model')?.value||''};
     }
+    const searchName=t=>(t.brand||'全系')+' · '+t.label+(t.ok?' 寻优':' 试算 · 验证未通过');
     function planContext(){
       const s=current(),i=s.active,r=focusRow;
       if(!r||!i||!s.configs[i]||!data.inputs)return {};
-      return {stage:r.stage,metric:r.metric,method:r.method,label:s.column,slot:codes[i],scope:currentScope(),
+      return {stage:r.stage,metric:r.metric,method:r.method,label:s.column,slot:codes[i],scope:currentScope(),unverified:!!s.unverified[i],
         target:[label(r.stage),data.metrics[r.metric],r.method,s.column].join(' · '),config:s.configs[i]};
     }
     async function freezePlan(c){
@@ -285,7 +286,7 @@ const ComparisonLab=(()=>{
       if((s.configs[i]||s.drafts[i])&&!confirm('替换当前'+label(plan.stage)+'方案 '+slot+' 及其参数草稿？'))return false;
       s.selected=null;s.column=plan.label;s.validation=false;s.common=true;impactFilter='all';
       setTarget(plan,r);
-      commit(i,structuredClone(plan.config),null,'quick',plan.name);
+      commit(i,structuredClone(plan.config),null,'quick',plan.name,!!plan.unverified);
       return true;
     }
     const savedPlans=typeof SavedPlans!=='undefined'&&setTarget?SavedPlans.create({
@@ -337,7 +338,7 @@ const ComparisonLab=(()=>{
         const volume=fleet?.mode()==='volume';
         const rate=j=>volume?stat.checks[j].totalAccuracy:stat.values[j].accuracy;
         const change=i&&number(rate(k))&&number(rate(0))?Math.round((rate(k)-rate(0))*10)/10:null;
-        const name=s.names[i]|| (s.searches[i]?s.searches[i].label+' 寻优':i?(s.configs[i].scoring?trialLabel(visible(),s.configs[i]):'手动调整'):'现行方案');
+        const name=s.names[i]?s.names[i]+(s.unverified[i]?' · 验证未通过':''):(s.searches[i]?searchName(s.searches[i]):i?(s.configs[i].scoring?trialLabel(visible(),s.configs[i]):'手动调整'):'现行方案');
         const done=standalone||(shared?ids.every(complete):complete(i));
         const coverage=complete(i)&&total?pct(produced*100/total):'—';
         extra.push('<div><b>'+dot(i)+'</b>　预测 '+num(stat.count?stat.total+v.bias:null)+' 台　实绩 '+num(stat.count?stat.total:null)+
@@ -359,10 +360,13 @@ const ComparisonLab=(()=>{
       const filter=s.searches.some(Boolean)?'<button data-validation aria-pressed="'+s.validation+'">'+(s.validation?'仅留出验证活动':'全部历史活动')+'</button>':'';
       const tools='<div class="comparison-tools"><span class="scope-label">'+escape(fleet?.caption(model)||'全部')+' · '+escape(focusRow?.method)+' · '+escape(s.column)+'</span>'+
         '<div class="run-controls">'+(savedPlans?.button()||'')+filter+shortcut+
-        (ids.length>1?'<button data-config="'+primary+'">'+(s.searches[primary]?'寻优详情':'调整方案 '+codes[primary])+'</button><button data-run="quick">快速试算</button><button data-run="full">完整回测</button>':'')+
+        (ids.length>1?'<button data-config="'+primary+'">'+(s.searches[primary]?'寻优详情 '+codes[primary]:'调整方案 '+codes[primary])+'</button><button data-run="quick">快速试算</button><button data-run="full">完整回测</button>':'')+
         (add?'<button data-config="'+add+'" class="main add-plan">＋ 新建方案 '+codes[add]+'</button>':'')+'</div></div>';
       const pairSwitch=ids.length>1?'<button data-common aria-pressed="'+s.common+'">'+(ids.length===3?'三':'两')+'方案同样本</button>':'';
-      const filterText=s.searches.some(Boolean)?'<span class="sample-status">'+(s.validation?'留出活动 · 排除训练期及更早截点':'全部历史 · 含训练样本')+'</span>':'';
+      const sameTrials=ids.length===3&&version(visible(),s.configs[1])===version(visible(),s.configs[2]);
+      const notes=[sameTrials?'B、C 试算参数相同':'',s.searches.some(Boolean)?
+        (s.validation?'仅留出活动 · 多方案取交集':'全部历史 · 含训练样本'):''].filter(Boolean);
+      const filterText=notes.length?'<span class="sample-status">'+notes.join(' · ')+'</span>':'';
       return '<section class="summary-panel">'+tools+'<div class="overview-grid"><div class="plan-list">'+
         '<div class="fleet fleet-head">'+(overview?.switcher||'')+'<strong>'+escape(s.column)+'</strong></div>'+
         '<div class="plan-row">'+summary+'</div>'+(ids.length===1?launchMethods():'')+'</div>'+(overview?.chart||'')+'</div>'+
@@ -383,20 +387,31 @@ const ComparisonLab=(()=>{
       const total=comparable.reduce((sum,v)=>sum+v.value,0);
       const labels=a?['改善','恶化']:['高估','低估'];
       const title=!comparable.length?'暂无可比记录':a?codes[a]+' 较 A 绝对偏差'+(total>=0?'减少':'增加')+' '+num(Math.abs(total))+' 台':'现行方案净偏差 '+delta(total)+' 台';
+      const totals=labels.map((_,index)=>comparable.reduce((sum,{value})=>sum+Math.max(0,index?-value:value),0));
       const buttons=['全部',...labels,'不可比'].map((name,i)=>'<button data-impact="'+i+'" aria-pressed="'+(+impactFilter===i)+'">'+name+'</button>').join('');
       const shown=entries.filter(({value})=>!+impactFilter||(+impactFilter===1?value>0:+impactFilter===2?value<0:value===null))
         .sort((a,b)=>(Math.abs(b.value??0)-Math.abs(a.value??0))||(b.ok-a.ok));
-      return '<div class="impact-tools"><strong>'+title+'</strong>'+counts.map((n,k)=>'<span class="'+(a?k?'worse':'improved':'')+'">'+n+' 场'+labels[k]+'</span>').join('')+
-        '<div class="measure">'+buttons+'</div></div><div class="scroll impacts"><table><thead><tr><th>车型 / 活动</th><th>实绩 · 台</th>'+
-        ids.map(i=>'<th>'+codes[i]+' 预测</th>').join('')+'<th>'+codes[a]+' 净偏差</th>'+(a?'<th>误差减少 · 台</th>':'')+'<th>准确率</th><th></th></tr></thead><tbody>'+
+      const tone=positive=>a?(positive?'improved':'worse'):(positive?'overage':'shortfall');
+      const subtotals=labels.map((name,i)=>'<span class="'+tone(!i)+'">'+name+' '+counts[i]+' 场 · '+num(totals[i])+' 台</span>').join('');
+      const chartLabel=a?'较 A 绝对误差变化':'净偏差';
+      const barHeading='<div class="bar-axis"><span>'+labels[1]+'</span><span>0</span><span>'+labels[0]+'</span></div>';
+      return '<div class="impact-tools"><strong>'+title+'</strong>'+(comparable.length?subtotals:'')+
+        '<div class="measure">'+buttons+'</div></div><div class="scroll impacts"><table><thead><tr><th>车型 / 活动</th>'+
+        '<th class="impact-bar-col" aria-label="'+chartLabel+'">'+barHeading+'</th><th>'+(a?'误差减少':'净偏差')+' · 台</th>'+
+        '<th>实绩 · 台</th>'+ids.map(i=>'<th>'+codes[i]+' 预测</th>').join('')+(a?'<th>'+codes[a]+' 净偏差</th>':'')+
+        '<th>准确率</th><th></th></tr></thead><tbody>'+
         shown.map(({r,y,d,value})=>{
           const p=project(r);
           const issue=r.mismatch?'核对异常':r.pending?'待结算':!number(y)?'缺实绩':p.waiting?'待试算':!number(p.prediction)?'未出数':y===0?'实绩为零':null;
-          const bar=value==null?'—':'<span class="change '+(value>0?'improved':value<0?'worse':'')+'"><i><em style="'+(value>=0?'left':'right')+':50%;width:'+Math.abs(value)*50/max+'%"></em></i><b>'+delta(value)+'</b></span>';
+          const color=value?tone(value>0):'';
+          const width=50*Math.abs(value||0)/max;
+          const bar=value?'<i style="'+(value>0?'left':'right')+':50%;width:'+width+'%"></i>':'';
           const link=' data-impact-car="'+escape(r.id)+'"';
-          return '<tr><td><button'+link+'>'+escape(r.model)+'</button></td><td>'+num(y)+'</td>'+
+          return '<tr><td><button'+link+'>'+escape(r.model)+'</button></td>'+
+            '<td class="impact-bar-col"><div class="impact-bar '+color+'">'+bar+'</div></td>'+
+            '<td class="impact-value '+color+'">'+(value==null?issue||'不可比':delta(value))+'</td><td>'+num(y)+'</td>'+
             ids.map(i=>'<td class="'+(i===a?'chosen':'')+'">'+(r.mismatch?'—':i&&!r.skip&&!get(r,i)?'待试算':num(amount(r,i)))+'</td>').join('')+
-            '<td>'+delta(d)+'</td>'+(a?'<td>'+bar+'</td>':'')+'<td title="'+escape(p.reason||p.check||'')+'">'+(issue||pct(accuracy(p)))+
+            (a?'<td>'+delta(d)+'</td>':'')+'<td title="'+escape(p.reason||p.check||'')+'">'+(issue||pct(accuracy(p)))+
             '</td><td><button'+link+'>分析 ›</button></td></tr>';
         }).join('')+'</tbody></table>'+(!shown.length?'<p class="muted empty-impact">当前范围无匹配记录</p>':'')+'</div>';
     }
@@ -731,7 +746,7 @@ const ComparisonLab=(()=>{
         '<h3>日历系数</h3><div class="calendar">'+[['workday','工作日',1],['weekend','周末',1.15],['holiday','节假日',1.3]].map(
           ([k,t,v])=>input(k,t,config.calendar?.[k]??v,.01,5,.01)).join('')+'</div>'+
         (scores.length?'<h3>基础评分权重（按比例归一）</h3>':'')+scores.map(([k,{defaults,labels}])=>
-          '<details data-group="'+escape(k)+'"><summary>'+escape(groupLabels[k])+'</summary><div class="field-pair">'+
+          '<details open data-group="'+escape(k)+'"><summary>'+escape(groupLabels[k])+'</summary><div class="field-pair">'+
           Object.keys(defaults).map(key=>input(k+'/'+key,labels[key]||key,config.scores?.[k]?.[key]??Math.round(defaults[key]*100000)/1000,0,1000,'any')).join('')+
           '</div></details>').join('');
     };
@@ -759,16 +774,16 @@ const ComparisonLab=(()=>{
       if(!Object.keys(config.scores).length)delete config.scores;
       if(config.calendar.workday===1&&config.calendar.weekend===1.15&&config.calendar.holiday===1.3)delete config.calendar;
       drafts[tab]=config;
-      if(editorScope!=='single')current().drafts[tab]=config;
+      if(editorScope!=='single')current().drafts[tab]=Object.keys(config).length||current().configs[tab]?config:null;
       return true;
     }
     // Save weights and their independent check separately. Only the weights
     // enter a replay cache key. A manual edit drops the validation claim.
-    function commit(i,config,test,scope,name=''){
+    function commit(i,config,test,scope,name='',unverified=false){
       const s=current();
       if(version(visible(),s.configs[i])!==version(visible(),config))s.scored[i].clear();
       s.configs[i]=s.drafts[i]=config;
-      s.searches[i]=test;s.names[i]=name;
+      s.searches[i]=test;s.names[i]=name;s.unverified[i]=test?!test.ok:unverified;
       if(test){
         s.validation=true;s.common=true;s.selected=null;s.column=test.label;
         impactFilter='all';
@@ -794,69 +809,123 @@ const ComparisonLab=(()=>{
       if(r.metric==='lock')groups.unshift('launch.lock');
       return groups;
     }
+    function searchEvidence(test){
+      const details=[];
+      for(const [title,sample] of [['训练',test.train],['验证',test.validation]]){
+        for(const [index,id] of sample.ids.entries()){
+          const r=byId.get(id);
+          if(!r)continue;
+          const q=sample.predictions?.[index],a=baseline(r);
+          const gain=number(q)?Math.abs(a-r.actual)-Math.abs(q-r.actual):null;
+          details.push('<tr><td>'+title+'</td><td>'+escape(r.model)+'<small>'+escape(r.asOf)+'</small></td><td>'+num(r.actual)+
+            '</td><td>'+num(a)+'</td><td>'+num(q)+'</td><td class="'+(gain>0?'improved':gain<0?'worse':'')+'">'+delta(gain)+'</td></tr>');
+        }
+      }
+      if(!details.length)return '';
+      return '<details class="search-evidence"><summary>逐场结果 · '+details.length+' 场</summary><div class="scroll"><table><thead><tr>'+
+        '<th>分组</th><th>车型 / 起报日</th><th>实绩</th><th>A 预测</th><th>候选</th><th>误差减少（台）</th></tr></thead><tbody>'+
+        details.join('')+'</tbody></table></div></details>';
+    }
     function searchPanel(saved){
       const r=focusRow;
       const groups=relevantGroups(r).filter(g=>replay.schemas.has(g));
       const all=rows.filter(v=>v.stage===r.stage&&v.metric===r.metric&&v.method===r.method&&v.label===r.label);
       const brand=currentScope().brand;
-      let source,split,reason;
+      const brands=[...new Set(all.map(Portfolio.brand))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
       const label=[data.metrics[r.metric],r.method,r.label].join(' · ');
+      const results=new Map();
+      const key=(g,b)=>JSON.stringify([g,b]);
+      const compatible=saved&&saved.target===label&&groups.includes(saved.group);
+      for(const t of current().searches){
+        if(t?.target===label&&groups.includes(t.group))results.set(key(t.group,t.brand||''),t);
+      }
+      if(compatible)results.set(key(saved.group,saved.brand||''),saved);
       editor.classList.add('seeking');
-      editor.innerHTML='<div class="search-panel"><div class="drawer-title"><h2 id="editTitle">方案 '+codes[tab]+' · 历史寻优</h2>'+
+      editor.innerHTML='<div class="search-panel"><div class="drawer-title"><h2 id="editTitle">历史寻优</h2>'+
         '<button data-dismiss>关闭</button></div><div class="drawer-content">'+
         '<div class="measure"><button data-manual>手动调参</button><button aria-pressed="true" disabled>历史寻优</button></div>'+
         '<div class="search-scope"><strong>'+escape(label)+'</strong><span>跨年度 · 按起报时间切分</span></div>'+
-        '<label class="search-population">训练及验证范围<select id="search-brand">'+
-          (brand?'<option value="'+escape(brand)+'">'+escape(brand)+' · 全部活动</option>':'')+
-          '<option value="">鸿蒙智行全系</option></select></label>'+
-        '<label>评分任务<select id="search-group">'+groups.map(g=>'<option value="'+g+'">'+escape(groupLabels[g])+'</option>').join('')+'</select></label>'+
+        '<div class="search-selectors"><label>训练及验证范围<select id="search-brand"><option value="">鸿蒙智行全系</option>'+
+          brands.map(b=>'<option value="'+escape(b)+'">'+escape(b)+'</option>').join('')+'</select></label>'+
+        '<label>评分任务<select id="search-group">'+groups.map(g=>'<option value="'+g+'">'+escape(groupLabels[g])+'</option>').join('')+'</select></label></div>'+
         '<div id="search-summary"></div><div id="search-weights"></div></div>'+
         '<div class="drawer-end"><div id="search-progress" role="status"></div><div class="run-controls">'+
-        '<button data-dismiss>返回</button><button id="search-run" class="main">开始寻优</button>'+
-        '<button id="search-use" class="main" hidden>加入对比 · '+codes[tab]+'</button></div></div></div>';
-      const group=el('search-group'),runBtn=el('search-run'),apply=el('search-use'),status=el('search-progress');
+        '<button id="search-run" class="main">开始寻优</button>'+
+        '<button id="search-use" disabled>存为方案 B</button><button id="search-use-c" disabled>存为方案 C</button></div></div></div>';
+      const group=el('search-group'),runBtn=el('search-run'),status=el('search-progress');
       const note=el('search-summary'),population=el('search-brand');
-      if(saved&&(!saved.brand||saved.brand===brand))population.value=saved.brand||'';
+      const apply=[el('search-use'),el('search-use-c')];
+      if(compatible)group.value=saved.group;
+      population.value=compatible?saved.brand||'':brand;
+      const weights=g=>Object.fromEntries(Object.entries(replay.schemas.get(g)?.defaults||{}).map(([k,w])=>[k,Math.round(w*100000)/1000]));
+      let source,split,reason;
       function selectPopulation(){
         source=population.value?all.filter(v=>Portfolio.brand(v)===population.value):all;
         split=WeightSearch.split(source);
         reason=blocked||(current().column!==r.label?'请选择具体分时、收盘日或平销起报周':null)||
           (!groups.length?'没有可还原的评分项':split.reason);
+        display(results.get(key(group.value,population.value)));
       }
-      selectPopulation();
-      const weights=g=>Object.fromEntries(Object.entries(replay.schemas.get(g)?.defaults||{}).map(([k,w])=>[k,Math.round(w*100000)/1000]));
+      function comparison(test,after){
+        if(!after)return '';
+        const other=[...results.values()].reverse().find(t=>t.group===test.group&&t.brand!==test.brand&&t.candidate);
+        if(!other)return '';
+        const same=JSON.stringify(after)===JSON.stringify(other.candidate.scores[test.group]);
+        const prior=new Set(other.validation.activityKeys);
+        const overlap=test.validation.activityKeys.filter(a=>prior.has(a)).length;
+        return '<p class="search-cross">与'+escape(other.brand||'鸿蒙智行全系')+'的候选权重'+(same?'相同':'不同')+
+          ' · 验证活动重合 '+overlap+' 场</p>';
+      }
       function display(test){
-        const g=test?.group||group.value;
+        const g=group.value;
         const before=weights(g),after=(test?.config||test?.candidate)?.scores?.[g];
         const labels=replay.schemas.get(g)?.labels||{};
-        const snapshot=test?'<p>'+escape(test.brand||'鸿蒙智行全系')+' · '+(test.target!==label?escape(test.target)+' · ':'')+'已试 '+test.tried+' 组 · 加权准确率（现行 → 候选）</p>':'';
+        const omitted=split.eligible-split.train.length-split.validation.length;
+        const sizes='训练 '+split.train.length+' 场 · 独立验证 '+split.validation.length+' 场';
         const block=(title,b)=>'<div><strong>'+title+' · '+b.count+' 场</strong><small>'+escape(b.from||'—')+' 至 '+escape(b.to||'—')+
-          '</small><b>'+pct(b.base)+' → '+pct(b.accuracy)+'</b></div>';
-        note.innerHTML=snapshot+(test?'<div class="search-check">'+block('训练',test.train)+block('独立验证',test.validation)+'</div>'+
-          (number(test.validation.accuracy)?'<p>验证集 <span class="improved">改善 '+test.validation.win+' 场</span> · 持平 '+test.validation.tie+' 场 · <span class="worse">恶化 '+test.validation.loss+' 场</span></p>':''):
-          '<p>训练 '+split.train.length+' 场 · 独立验证 '+split.validation.length+' 场 · 候选 '+WeightSearch.candidates({[g]:before}).length+' 组</p>');
+          '</small><b>'+pct(b.base)+' → '+pct(b.accuracy)+'</b>'+
+          (number(b.changed)?'<small>预测量变化 '+b.changed+' 场</small>':'')+'</div>';
+        const scope=escape(population.value||'鸿蒙智行全系');
+        const check=test?.validation;
+        const summary=test?'<p>'+scope+' · 已试 '+test.tried+' 组'+(test.tied>1?' · 训练最优并列 '+test.tied+' 组':'')+
+          ' · 加权准确率（现行 → 候选）</p><div class="search-check">'+block('训练',test.train)+block('独立验证',check)+'</div>'+
+          (number(check.accuracy)?'<p>验证集 <span class="improved">改善 '+check.win+' 场</span> · 持平 '+check.tie+' 场 · <span class="worse">恶化 '+check.loss+' 场</span></p>':'')+
+          comparison(test,after)+searchEvidence(test):
+          '<p>'+scope+' · '+sizes+' · 候选 '+WeightSearch.candidates({[g]:before}).length+' 组</p>';
+        note.innerHTML='<div class="search-method">单项调权 · 训练集绝对误差合计最小 · 按时间留出验证</div>'+summary+
+          (omitted>0?'<small>验证起报前尚未结算 '+omitted+' 场，已排除</small>':'');
         const fields=Object.keys(before);
         const max=Math.max(1,...Object.values(before),...Object.values(after||{}));
         el('search-weights').innerHTML='<table><thead><tr><th>'+escape(groupLabels[g]||'指标')+'</th><th>现行</th><th>权重对比</th><th>候选</th></tr></thead><tbody>'+
           fields.map(k=>'<tr><td>'+escape(labels[k]||k)+'</td><td>'+num(before[k],3)+'%</td><td><i style="width:'+100*before[k]/max+'%"></i>'+
             (after?'<i class="candidate" style="width:'+100*after[k]/max+'%"></i>':'')+'</td><td>'+(after?num(after[k],3)+'%':'—')+'</td></tr>').join('')+'</tbody></table>';
-        status.textContent=test?(test.reason||'剔除任一验证活动后仍有改善'):reason||'';
-        if(test?.validation.gain>0&&!test.validation.stable&&test.validation.largest){
-          status.textContent+='。改善贡献最大的是'+test.validation.largest;
-        }
-        apply.hidden=!test?.ok||test===saved;
+        const savable=after&&number(check.accuracy)&&!reason;
+        status.classList.toggle('caution',!!test&&!test.ok);
+        status.textContent=test?(test.ok?'通过独立验证 · 逐场剔除后仍有改善':(savable?'仅供试算 · 验证未通过。':'')+test.reason):reason||'';
+        if(check?.gain>0&&!check.stable&&check.largest)status.textContent+='。改善贡献最大的是'+check.largest;
         runBtn.disabled=!!reason;
         runBtn.textContent=test?'重新寻优':'开始寻优';
-        apply.onclick=()=>{if(test?.ok){editor.close();commit(tab,test.config,test,'quick')}};
+        apply.forEach((button,index)=>{
+          const i=index+1,existing=current().searches[i]===test&&!!test;
+          button.disabled=!savable||existing;
+          button.textContent=(existing?'已存为方案 ':'存为方案 ')+codes[i];
+          button.onclick=()=>{
+            if(!savable||searchJob||existing)return;
+            const s=current();
+            if((s.configs[i]||s.drafts[i])&&!confirm('替换当前'+data.stages[r.stage]+'方案 '+codes[i]+' 及其参数草稿？'))return;
+            editor.close();
+            commit(i,structuredClone(test.config||test.candidate),test,'quick');
+          };
+        });
       }
-      if(saved&&groups.includes(saved.group))group.value=saved.group;
-      population.onchange=()=>{selectPopulation();display(null)};
-      group.onchange=()=>display(null);
-      display(saved);
+      population.onchange=group.onchange=selectPopulation;
+      selectPopulation();
       runBtn.onclick=async()=>{
         if(searchJob){stopSearch();group.disabled=population.disabled=false;display(null);status.textContent='已停止';return}
         const g=group.value,job={cancelled:false};
-        searchJob=job;group.disabled=population.disabled=true;apply.hidden=true;runBtn.textContent='停止';
+        searchJob=job;group.disabled=population.disabled=true;
+        apply.forEach(button=>button.disabled=true);
+        runBtn.textContent='停止';status.classList.remove('caution');
         try{
           const outcome=await WeightSearch.run({rows:source,scores:{[g]:weights(g)},
             predict:async(row,cfg)=>{
@@ -866,7 +935,11 @@ const ComparisonLab=(()=>{
             },
             progress:({done,total})=>{status.textContent='已完成 '+done+' / '+total+' 组（含验证）'},
             cancelled:()=>job.cancelled});
-          if(!job.cancelled)display({...outcome,group:g,brand:population.value,label:r.label,target:label});
+          if(!job.cancelled){
+            const test={...outcome,group:g,brand:population.value,label:r.label,target:label};
+            results.set(key(g,population.value),test);
+            display(test);
+          }
         }catch(err){
           if(!job.cancelled){display(null);status.textContent='寻优中止 · '+err.message}
         }finally{
@@ -978,9 +1051,42 @@ const ComparisonLab=(()=>{
         s.drafts[tab]=null;s.scored[tab].clear();s.searches[tab]=null;
         if(!s.searches.some(Boolean))s.validation=false;
         if(!integrated)s.singles[tab]=null;
-        s.configs[tab]=null;s.names[tab]='';if(tab===s.active)s.active=0;store();editor.close();redraw();
+        s.configs[tab]=null;s.names[tab]='';s.unverified[tab]=false;if(tab===s.active)s.active=0;store();editor.close();redraw();
       }
     };
+    function compareRules(){
+      const stage=visible(),s=current();
+      if(!focusRow||!rules[stage]||!data.inputs||enabled(s).length>1||s.drafts.some(Boolean))return;
+      const launch=stage==='launch';
+      const options=launch?[1,2]:[2];
+      const early=launch&&!cohort.some(r=>r.day>=4);
+      editor.classList.remove('seeking');
+      editor.innerHTML='<form class="rule-picker"><div class="drawer-title"><h2 id="editTitle">对比评分规则</h2>'+
+        '<button type="button" data-dismiss>关闭</button></div><div class="drawer-content">'+
+        '<p class="muted">'+escape([label(stage),focusRow.method,s.column].join(' · '))+'</p>'+
+        '<p class="rule-base">A　现行评分</p>'+options.map((i,index)=>{
+          const fixed=launch&&i===2;
+          return '<label><input type="checkbox" name="trial" value="'+i+'" '+(index?'':'checked')+(fixed&&early?' disabled':'')+'>'+
+            '<span>'+codes[i]+'　'+escape(trialLabel(stage,preset(stage,i)))+
+            (fixed?'<small>D4 起可能与现行评分不同'+(early?' · 当前时点与 A 一致':'')+'</small>':'')+'</span></label>';
+        }).join('')+'</div><div class="drawer-end"><div class="run-controls">'+
+        '<button type="button" data-dismiss>取消</button><button class="main" type="submit" data-start-rules>开始对比</button></div></div></form>';
+      const form=editor.querySelector('form');
+      const selected=()=>new FormData(form).getAll('trial').map(Number);
+      form.onchange=()=>{form.querySelector('[data-start-rules]').disabled=!selected().length};
+      form.onsubmit=event=>{
+        event.preventDefault();
+        const trials=selected();
+        if(!trials.length||stage!==visible()||enabled(s).length>1)return;
+        editor.close();
+        for(const i of trials)s.configs[i]=preset(stage,i);
+        s.common=true;
+        store();
+        for(const i of trials)run(i,'rules');
+      };
+      editor.showModal();
+    }
+
     async function edit(i,scope='global'){
       tab=i;
       editorScope=scope==='single'?'single':'global';
@@ -1057,20 +1163,7 @@ const ComparisonLab=(()=>{
       if('singleEntry' in d){
         selectRecord(byId.get(d.singleEntry));return;
       }
-      if('compare' in d){
-        const stage=visible();
-        if(!focusRow||!rules[stage]||!data.inputs||enabled(s).length>1||s.drafts.some(Boolean))return;
-        const trials=stage==='launch'?[1,2]:[2];
-        for(const i of trials)s.configs[i]=preset(stage,i);
-        s.common=true;
-        // Prefer the paired parameter forecast when both methods are visible.
-        if(stage==='launch'&&!el('method')?.value){
-          const peer=byPoint.get(pointKey(focusRow))?.find(r=>r.method==='参数法'&&r.metric===focusRow.metric&&r.label===focusRow.label);
-          if(peer)s.selected=peer.id;
-        }
-        store();
-        for(const i of trials)run(i,'rules');
-      }
+      if('compare' in d){compareRules();return}
       if('common' in d){s.common=!s.common;store();redraw()}
       if('plan' in d){
         const i=+d.plan;
