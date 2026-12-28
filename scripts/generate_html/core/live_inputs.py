@@ -1,6 +1,7 @@
 """Cheap change probes for the live service. The full scan decides what affects a forecast."""
 from contextlib import closing
 from datetime import date
+import logging
 import os
 from pathlib import Path
 import sqlite3
@@ -8,7 +9,7 @@ from zipfile import BadZipFile, ZipFile
 
 from core.campaign_source import LEGACY_NAME, published_path
 from core.data_paths import (FORECAST_SUMMARY_NAME, PROJECT_ROOT, forecast_reference_directory,
-                             model_information_directory)
+                             model_information_directory, subject_only_workbook)
 from core.order_source import database_path, mode
 from core.score_weights import weights_path
 
@@ -98,7 +99,10 @@ def check_workbooks(snapshot, previous):
             with ZipFile(name) as book:
                 book.getinfo("xl/workbook.xml")
         except (BadZipFile, KeyError) as exc:
-            raise OSError(f"工作簿未写完整或格式异常：{Path(name).name}") from exc
+            if not subject_only_workbook(Path(name).name):
+                raise OSError(f"工作簿未写完整或格式异常：{Path(name).name}") from exc
+            # Keep its fingerprint so completing the file wakes the monitor.
+            logging.getLogger(__name__).warning("车型识别辅助表未写完整或格式异常：%s（%d 字节），继续校验销量输入", Path(name).name, size)
         info = Path(name).stat()
         if (info.st_size, info.st_mtime_ns) != (size, stamp):
             raise OSError(f"工作簿仍在写入：{Path(name).name}")

@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from core.order_source import ORDER_FILES, PublishedReport, resolve_files
+from core.order_source import ORDER_FILES, PublishedReport, family, resolve_files
 
 
 CODE_ROOT = Path(__file__).resolve().parents[2]
@@ -13,6 +13,14 @@ PROJECT_ROOT = CODE_ROOT.parent if CODE_ROOT.name.lower() == "scripts" else CODE
 FORECAST_SUMMARY_NAME = "鸿蒙智行销量数据汇总.xlsx"
 ORDER_FILE_KEYWORDS = ("首销期订单节奏", "小订退订分析", "小订选配比例", "锁单选配比例", "大定选配比例")
 FORECAST_ORDER_NAMES = tuple(name for name in ORDER_FILES if any(key in name for key in ORDER_FILE_KEYWORDS))
+
+
+_SUBJECT_ONLY = {f"鸿蒙智行{name}.xlsx" for name in ("SKU收敛度报告", "选配金统计", "订单7级转化报表")}
+
+
+def subject_only_workbook(name: str) -> bool:
+    """Only these three families can be omitted without losing calculation inputs."""
+    return family(name) in _SUBJECT_ONLY
 
 
 def shared_data_root(project_root: Path = PROJECT_ROOT) -> Path:

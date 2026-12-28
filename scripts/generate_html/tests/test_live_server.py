@@ -144,6 +144,37 @@ class InputSnapshotTests(TestCase):
         monitor.tick()
         self.assertEqual(build.call_count, 4)
 
+    def test_broken_subject_only_workbooks_do_not_block_orders_and_repair_wakes_monitor(self):
+        from openpyxl import Workbook
+        from tools import refresh_sales_forecast_data as refresh
+        monitor, build = self.live()
+        sku = self.orders / "鸿蒙智行SKU收敛度报告.xlsx"
+        sku.touch()
+        (self.orders / "鸿蒙智行选配金统计.xlsx").write_bytes(b"PK")
+        (self.orders / "订单7级转化报表_2021-2025.xlsx").touch()
+        orders = self.orders / "鸿蒙智行大定选配比例分析.xlsx"
+        Workbook().save(orders)
+        with self.assertLogs("core.live_inputs", level="WARNING") as logs:
+            monitor.tick()
+        self.assertIn("0 字节", " ".join(logs.output))
+        self.assertEqual(monitor.status()["state"], "ready")
+        self.assertEqual(build.call_count, 2)
+        with patch.object(refresh, "visible_target_names", return_value=[]), self.assertLogs(refresh.LOGGER, "WARNING"):
+            metadata = refresh.forecast_page_metadata(None, self.orders, {})
+        self.assertEqual((metadata["source_count"], metadata["load_errors"]), (1, []))
+        Workbook().save(sku)
+        monitor.tick()
+        self.assertEqual(build.call_count, 3)
+        self.assertEqual(monitor.status()["state"], "ready")
+        with patch.object(refresh, "visible_target_names", return_value=[]), self.assertLogs(refresh.LOGGER, "WARNING"):
+            metadata = refresh.forecast_page_metadata(None, self.orders, {})
+        self.assertEqual(metadata["source_count"], 2)
+        orders.write_bytes(b"")
+        with self.assertLogs(live_server.LOGGER, "ERROR"):
+            monitor.tick()
+        self.assertTrue(monitor.status()["previous_result"])
+        self.assertEqual(build.call_count, 3)
+
     def test_same_length_and_timestamp_replacement_still_wakes_forecast(self):
         from zipfile import ZipFile, ZIP_STORED
         first = self.orders / "订单.xlsx"

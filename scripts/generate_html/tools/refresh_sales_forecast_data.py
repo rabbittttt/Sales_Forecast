@@ -53,7 +53,7 @@ from core.forecast_reports import PublishedReport, fill_rows
 from core.forecast_summary import visible_target_names
 from core.data_paths import (ORDER_FILE_KEYWORDS, forecast_source_files, orders_input_directory, model_information_directory,
                              forecast_summary_path, forecast_database_path, excel_cache_directory, assert_output_is_private,
-                             assert_summary_output)
+                             assert_summary_output, subject_only_workbook)
 
 CODE_ROOT = GENERATE_HTML_ROOT.parent
 PROJECT_ROOT = CODE_ROOT.parent if CODE_ROOT.name.lower() == "scripts" else CODE_ROOT
@@ -1122,6 +1122,7 @@ def subject_evidence(book):
 
 def forecast_page_metadata(workbook, directory, inventory):
     sheet_names, chart_names, errors = [], [], []
+    loaded = 0
     paths = subject_files(directory)
     for path in paths:
         if path in inventory:
@@ -1138,15 +1139,19 @@ def forecast_page_metadata(workbook, directory, inventory):
                     finally:
                         book.close()
             except Exception as exc:
+                if subject_only_workbook(path.name) and isinstance(exc, SUMMARY_FORMAT_ERRORS):
+                    LOGGER.warning("跳过损坏的车型识别辅助表 %s：%s", path.name, exc)
+                    continue
                 message = f"Excel读取失败: {path.name}: {exc}"
                 LOGGER.error("%s", message)
                 errors.append(message)
                 continue
+        loaded += 1
         sheet_names.extend(names)
         chart_names.extend(values)
     subjects = subjects_from_sources(sheet_names, chart_names, visible_target_names(workbook))
     return {"subjects": [subject.to_dict() for subject in subjects], "load_errors": errors,
-            "source_count": len(paths) - len(errors)}
+            "source_count": loaded}
 
 
 def forecast_database_signature(source, mapping, directory, as_of_date):
