@@ -72,24 +72,28 @@ def compact_data(out, content, index):
     return result
 
 
-def publish(out, rows, edition, days):
+def publish(out, rows, edition, days, pool=None):
     from selection import summarize
     from selection import original
     import study
     rows = [r for r in rows if original(r)]
     import lab_inputs
     signature = edition.signature
-    inputs = lab_inputs.build(edition, rows)
+    with study.timed('整理方案输入'):
+        inputs = lab_inputs.build(edition, rows, pool)
+        index = stage_inputs(out, inputs)
     from lab_engine import verify
-    index = stage_inputs(out, inputs)
-    verify(dict(index, directory=str(out.resolve()), chunkSize=CHUNK_SIZE), rows)
+    with study.timed('方案 A 核对'):
+        verify(dict(index, directory=str(out.resolve()), chunkSize=CHUNK_SIZE,
+                    fingerprints=lab_inputs.fingerprints(inputs)), rows)
     curves = lab_inputs.actual_curves(edition, rows)
     parameters = {'testBatch': study.test_batch(signature)}
     import intervals
     intervals.annotate(rows)
     import attribution
     from records import archived_rows, assign_ids
-    archived = archived_rows(rows)
+    with study.timed('历史留档回放'):
+        archived = archived_rows(rows, through=edition.snapshot_at)
     detail_rows = [*archived, *rows]
     # Attach final reservation counts only after all replay calculations.
     settled_small = {}

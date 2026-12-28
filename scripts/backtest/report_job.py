@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta
 import json
 import logging
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -96,8 +97,11 @@ class ReportJob:
         self.progress = self.error = ''
         self._previous = self._publication().get('revision')
         LOGGER.info('预测回测%s：%s', '开始后台更新' if refresh else '首次生成', self.report)
+        # Leave CPU for the live forecast. The CLI runs isolated browsers per worker.
+        cpus = getattr(os, 'process_cpu_count', os.cpu_count)() or 1
+        workers = 2 if cpus >= 4 else 1
         command = [sys.executable, '-B', '-X', 'utf8', '-u', str(HERE / 'run.py'),
-                   '--workers', '1', '--output', str(self.report.parent)]
+                   '--workers', str(workers), '--output', str(self.report.parent)]
         if not refresh:
             command.append('--if-missing')
         try:
@@ -174,6 +178,9 @@ class ReportJob:
                     elif match := re.search(r'方案 A 核对 (\d+/\d+)', line):
                         with self.lock:
                             self.progress = '核对 A ' + match[1]
+                    elif line.startswith('回测发布重试，'):
+                        with self.lock:
+                            self.progress = '正在重试发布回测报告'
                     # A CalledProcessError can mention playwright/driver/node.exe
                     # even when Node failed before launching a browser.
                     if 'ERR_STRING_TOO_LONG' in line or 'Cannot create a string longer than' in line:
@@ -185,6 +192,8 @@ class ReportJob:
                         message = '回测浏览器环境不可用'
                     elif '未找到可回测的历史活动' in line:
                         message = '没有可回测的历史活动'
+                    elif line.startswith('回测发布重试超时'):
+                        message = '回测发布超时，文件被占用或访问被拒绝'
                     elif 'SummaryDatabaseError' in line:
                         message = '回测启动时销量汇总批次不可用，请待动态预测更新成功后重试'
         finally:

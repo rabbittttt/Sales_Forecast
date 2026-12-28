@@ -55,7 +55,7 @@ class SnapshotTests(TestCase):
         case = dict(stage='small', model='A', cutoff='2026-01-01', day=1, label='D1 收盘',
                     start='2026-01-01', end='2026-01-02', asOf='2026-01-02')
 
-        def replace_during_replay(edition, cases, workers):
+        def replace_during_replay(edition, cases, workers, inputs):
             self.publish_pair('second', 300, 4)
             self.assertEqual(current_versions()[0], 'second')
             forecast = dict(method='小订预测', metric='small_orders', prediction=15)
@@ -81,6 +81,89 @@ class SnapshotTests(TestCase):
         later = run.load_edition()
         self.assertEqual(later.signature, 'second')
         self.assertEqual(later.terminal('A', 'small_orders'), 302)
+
+    @staticmethod
+    def staged_report(stage, *_):
+        for name in ('回测报告.html', 'online.html'):
+            (stage / name).write_text('<head><a href="回测明细.csv">CSV</a>', encoding='utf-8')
+        (stage / '回测明细.csv').write_bytes(b'csv')
+
+    def test_publication_retries_only_blocked_steps_with_the_original_snapshot(self):
+        self.report.parent.mkdir()
+        self.report.write_bytes(b'previous')
+        rename, replace = Path.rename, Path.replace
+        attempts = []
+
+        def blocked_once(operation, code, source, target):
+            if (source.name.startswith('.backtest-') or target == self.report):
+                attempts.append(code)
+                self.assertEqual(self.report.read_bytes(), b'previous')
+                if attempts.count(code) == 1:
+                    error = PermissionError('busy')
+                    error.winerror = code
+                    raise error
+            return operation(source, target)
+
+        def release(_):
+            if attempts == [5]:
+                self.publish_pair('second', 300, 4)
+
+        with patch.object(Path, 'rename', lambda src, dest: blocked_once(rename, 5, src, dest)), \
+             patch.object(Path, 'replace', lambda src, dest: blocked_once(replace, 32, src, dest)), \
+             patch.object(run.time, 'sleep', side_effect=release), \
+             patch.object(run, 'evaluate', return_value=[]) as replay, \
+             patch.object(run, 'publish', side_effect=self.staged_report) as assemble:
+            run.main()
+        replay.assert_called_once()
+        assemble.assert_called_once()
+        self.assertEqual(attempts, [5, 5, 32, 32])
+        info = report_info(self.report)
+        self.assertEqual(info['signature'], 'first')
+        online = self.report.parent / '批次' / info['revision'] / 'online.html'
+        self.assertEqual(report_info(online), info)
+        self.assertEqual(online.read_bytes().count(b'<!--forecast-run'), 1)
+        self.assertEqual(run.load_edition().signature, 'second')
+
+    def test_publication_timeout_preserves_previous_report_and_shares_wait_budget(self):
+        self.report.parent.mkdir()
+        self.report.write_bytes(b'previous')
+        rename = Path.rename
+        calls = []
+
+        def held(src, dest):
+            calls.append(src)
+            if len(calls) == 1:
+                raise PermissionError('busy')
+            return rename(src, dest)
+
+        error = OSError('locked')
+        error.winerror = 33
+        with patch.object(Path, 'rename', held), patch.object(Path, 'replace', side_effect=error), \
+             patch.object(run, 'evaluate', return_value=[]), patch.object(run.study, 'version', return_value='v'), \
+             patch.object(run, 'publish', side_effect=self.staged_report) as assemble, \
+             patch.object(run.time, 'sleep') as sleep, self.assertRaises(OSError):
+            run.main()
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(sum(call.args[0] for call in sleep.call_args_list), 60)
+        assemble.assert_called_once()
+        self.assertEqual(self.report.read_bytes(), b'previous')
+
+    def test_disk_full_does_not_retry(self):
+        def full():
+            raise OSError(28, 'disk full')
+
+        with patch.object(run.time, 'sleep') as sleep, self.assertRaisesRegex(OSError, 'disk full'):
+            run.Publication().attempt('写入在线报告', self.report, full)
+        sleep.assert_not_called()
+
+    def test_initial_publication_does_not_overwrite_an_intervening_report(self):
+        with patch.object(sys, 'argv', [*sys.argv, '--if-missing']), \
+             patch.object(run, 'evaluate', return_value=[]), \
+             patch.object(run, 'publish', side_effect=self.staged_report), \
+             patch.object(Path, 'hardlink_to', side_effect=[PermissionError(), FileExistsError()]), \
+             patch.object(run.time, 'sleep', side_effect=lambda _: self.report.write_bytes(b'manual')):
+            run.main()
+        self.assertEqual(self.report.read_bytes(), b'manual')
 
     def test_invalid_pair_at_start_keeps_existing_report(self):
         self.report.parent.mkdir()

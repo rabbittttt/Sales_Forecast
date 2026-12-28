@@ -132,6 +132,7 @@ class ReportRouteTests(unittest.TestCase):
                 ("Error: 回测输入分块读取失败 pool-0", '回测方案输入读取失败'),
                 ('Error: browserType.launch: Executable not found', '回测浏览器环境不可用'),
                 ("Error: Cannot find module 'playwright'", '回测浏览器环境不可用'),
+                ('回测发布重试超时，步骤=批次目录改名，WinError 5', '回测发布超时，文件被占用或访问被拒绝'),
                 ('Error: unrelated', '回测报告生成失败')):
             with self.subTest(error=error), self.assertLogs('report_job', 'ERROR'):
                 process = MagicMock(returncode=1)

@@ -1,6 +1,7 @@
 from pathlib import Path
 import sys
 import tempfile
+import os
 import unittest
 from unittest.mock import patch
 
@@ -16,6 +17,22 @@ def pack(value):
 
 
 class SnapshotTests(unittest.TestCase):
+    def test_new_archives_cannot_mask_the_starting_daily_slice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / 'daily-slices'
+            folder.mkdir()
+            day = '2026-02-05'
+            tag = pack({'meta': {'generated_at': day + 'T18:00:00'}})
+            page = f'window.DASHBOARD_DATA_B64="{tag}";'.encode()
+            daily = folder / (day + '.html')
+            daily.write_bytes(page)
+            os.utime(daily, (1000000000, 1000000000))
+            later = records.preserve(folder, day, page, 'later', 'v1')
+            os.utime(later, (1900000000, 1900000000))
+            self.assertEqual([r[0] for r in records.snapshots(root, day, '2026-02-06T01:00:00')], [daily])
+            self.assertEqual([r[0] for r in records.snapshots(root, day)], [later])
+
     def test_publish_retry_is_idempotent_and_does_not_mix_sources(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)

@@ -1,9 +1,11 @@
 """Point-in-time replay metadata. No writes to the input edition or operational store."""
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
 import tempfile
+import time
 
 from backtest_runtime import CACHE
 
@@ -11,6 +13,15 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 STORE = CACHE
 ORIGINAL = {'small': ('小订预测',), 'launch': ('进度法', '参数法'), 'steady': ('滚动平销',)}
+
+
+@contextmanager
+def timed(step):
+    start = time.perf_counter()
+    try:
+        yield
+    finally:
+        print(f'回测耗时 | {step}={time.perf_counter() - start:.1f}秒', flush=True)
 
 
 def digest(files):

@@ -29,6 +29,7 @@ from core.summary_sqlite import open_workbook
 from core.summary_temp import publication_lock
 from replay import DAY, LAUNCH_DAILY, Edition, as_date, checkpoints, quantity, steady_periods
 from backtest_runtime import OUTPUTS, REPORT, browser_runtime
+from lab_inputs import InputPool, visible_input
 from report import publish
 import study
 
@@ -95,9 +96,10 @@ def cache_path(folder, case):
     return folder / (hashlib.sha256(key).hexdigest() + '.json')
 
 
-def evaluate(edition, cases, workers=1):
+def evaluate(edition, cases, workers=1, inputs=None):
     grouped, rows = defaultdict(list), []
     cache = cache_directory(edition)
+    hits = 0
     for case in cases:
         truth = expected(case, edition)
         # Schedule work only. Never pass future coverage or truth to the calculator.
@@ -114,21 +116,23 @@ def evaluate(edition, cases, workers=1):
         if case.get('skip'):
             rows.extend(score(case, truth, []))
         elif (saved := cache_path(cache, case)).is_file():
+            hits += 1
             rows.extend(score(case, truth, json.loads(saved.read_text(encoding='utf-8'))))
         else:
             grouped[(case['cutoff'], case.get('hourEnd'))].append((case, truth))
     batches = list(grouped.items())
+    print(f'历史回放共 {len(cases)} 个业务时点，批次缓存命中 {hits} 个，待核对输入 {sum(len(items) for _, items in batches)} 个', flush=True)
     if batches:
         workers = min(workers, len(batches))
         print(f'运行 {len(batches)} 个数据截点，{workers} 个工作线程。', flush=True)
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            jobs = [pool.submit(run_batches, edition, batches[i::workers], i + 1, cache) for i in range(workers)]
+            jobs = [pool.submit(run_batches, edition, batches[i::workers], i + 1, cache, inputs) for i in range(workers)]
             for job in jobs:
                 rows.extend(job.result())
     return rows
 
 
-def run_batches(edition, batches, number, cache):
+def run_batches(edition, batches, number, cache, inputs):
     """Reuse only predictions with identical replay inputs, never actuals or scores."""
     rows = []
     worker = None
@@ -136,13 +140,9 @@ def run_batches(edition, batches, number, cache):
     reused = computed = 0
     try:
         for i, ((cutoff, hour), items) in enumerate(batches, 1):
-            data = edition.payload(as_date(cutoff), hour)
-            # Hash the exact payload seen by the browser, including reference
-            # data and their order. Keep one previous result per checkpoint.
-            # Aliases are an unordered lookup built from a set. Their insertion
-            # order differs between Python processes. Never reorder reference lists.
-            if data and data.get('model_aliases'):
-                data = {**data, 'model_aliases': dict(sorted(data['model_aliases'].items()))}
+            data = visible_input(edition, as_date(cutoff), hour)
+            if inputs is not None:
+                inputs.add(cutoff, hour, data)
             payload = study.json_text(data)
             digest = hashlib.sha256(engine + payload.encode()).hexdigest()
             pending, results = [], {}
@@ -235,12 +235,44 @@ def _cleanup_report_stages(batches):
             logging.warning('回测临时目录暂未清理，下次重试：%s', folder.name, exc_info=True)
 
 
+class Publication:
+    """One wait budget for the whole publication. Never repeat the replay or report assembly."""
+    def __init__(self):
+        self.waited = 0
+
+    def attempt(self, step, path, operation):
+        retries = 0
+        delay = 1
+        while True:
+            try:
+                result = operation()
+            except OSError as exc:
+                code = getattr(exc, 'winerror', None)
+                if code not in (5, 32, 33) and not (code is None and isinstance(exc, PermissionError)):
+                    raise
+                reason = f'WinError {code}' if code is not None else f'errno {exc.errno}'
+                details = f'步骤={step}，路径={path}，{reason}，累计等待={self.waited}秒'
+                if self.waited >= 60:
+                    print(f'回测发布重试超时，{details}', flush=True)
+                    raise
+                retries += 1
+                wait = min(delay, 60 - self.waited)
+                print(f'回测发布重试，第{retries}次，{wait}秒后重试，{details}', flush=True)
+                time.sleep(wait)
+                self.waited += wait
+                delay = min(10, delay * 2)
+            else:
+                if retries:
+                    print(f'回测发布重试成功，步骤={step}，重试={retries}次，累计等待={self.waited}秒', flush=True)
+                return result
+
+
 @contextmanager
 def report_stage(batches):
     # Serialize report assembly and index publication, never the replay or live updates.
     with file_lock(batches.parent / '.backtest-stage.lock'):
         _cleanup_report_stages(batches)
-        with tempfile.TemporaryDirectory(dir=batches, prefix='.backtest-') as folder:
+        with tempfile.TemporaryDirectory(dir=batches, prefix='.backtest-', ignore_cleanup_errors=True) as folder:
             yield Path(folder)
 
 
@@ -262,12 +294,15 @@ def main():
     report = destination / REPORT.name
     if args.if_missing and report.exists():
         return
+    started = time.perf_counter()
     edition = load_edition()
     cases = list(checkpoints(edition, days, args.stage or ('small', 'launch', 'steady'), args.model, include_open=True))
     if not cases:
         parser.error('指定条件未找到可回测的历史活动')
     params = study.version(edition.weight_settings)
-    raw = evaluate(edition, cases, args.workers)
+    inputs = InputPool()
+    with study.timed('历史回放及输入打包'):
+        raw = evaluate(edition, cases, args.workers, inputs)
     if params != study.version():
         raise RuntimeError('回放期间算法或参数版本已变化，请重新运行')
     from selection import enrich
@@ -278,23 +313,28 @@ def main():
     destination.mkdir(parents=True, exist_ok=True)
     batches = destination / '批次'
     batches.mkdir(exist_ok=True)
+    publication = Publication()
     with report_stage(batches) as stage:
         if report.exists():
             from report_job import report_info
-            if args.if_missing or report_info(report).get('snapshot_at', '') > edition.snapshot_at:
+            if args.if_missing or (publication.attempt('读取原报告', report, lambda: report_info(report))
+                                   .get('snapshot_at', '') > edition.snapshot_at):
                 print('已有更新的回测报告，保留现有报告。', flush=True)
                 return
-        publish(stage, rows, edition, args.days)
+        with study.timed('报告生成（含方案核对与历史留档）'):
+            publish(stage, rows, edition, args.days, inputs)
         # Report preparation also builds the comparison inputs and can span a settings change.
         if params != study.version():
             raise RuntimeError('报告生成期间算法或参数版本已变化，请重新运行')
         name = datetime.now().strftime('%Y%m%d-%H%M%S') + '-' + uuid4().hex[:8]
-        stage.rename(batches / name)
-        publish_index(report, name, edition, params, args.if_missing)
+        with study.timed('发布报告'):
+            publication.attempt('批次目录改名', stage, lambda: stage.rename(batches / name))
+            publish_index(report, name, edition, params, args.if_missing, publication)
+    print(f'回测耗时 | 全部流程={time.perf_counter() - started:.1f}秒', flush=True)
     print(f'报告已生成 {destination}；{len(cases)} 个业务时点，{len(rows)} 条指标记录。')
 
 
-def publish_index(report, name, edition, params, if_missing):
+def publish_index(report, name, edition, params, if_missing, publication):
     # Publish the index only after all of its immutable CSVs are available.
     destination = report.parent
     batches = destination / '批次'
@@ -308,31 +348,41 @@ def publish_index(report, name, edition, params, if_missing):
         return html
 
     online = batches / name / 'online.html'
-    online.write_text(linked(online.read_text(encoding='utf-8')), encoding='utf-8')
+    html = linked(publication.attempt('读取在线报告', online, lambda: online.read_text(encoding='utf-8')))
+    publication.attempt('写入在线报告', online, lambda: online.write_text(html, encoding='utf-8'))
+    offline = batches / name / '回测报告.html'
     # Header and CSV links precede all embedded data. Copy the large inline
     # blocks verbatim instead of rebuilding the whole report for each link.
     handle = tempfile.NamedTemporaryFile(dir=destination, delete=False)
     temporary = Path(handle.name)
     try:
-        with handle, (batches / name / '回测报告.html').open('rb') as source:
+        with handle, publication.attempt('读取离线报告', offline, lambda: offline.open('rb')) as source:
             for line in source:
                 if line.lstrip().startswith(b'<script type="application/json"'):
                     handle.write(line)
                     shutil.copyfileobj(source, handle)
                     break
                 handle.write(linked(line.decode('utf-8')).encode('utf-8'))
-        if params != study.version():
-            raise RuntimeError('发布前算法或参数版本已变化，请重新运行')
-        if if_missing:
-            # Do not replace a report published manually during a long replay.
-            try:
+
+        def switch():
+            if params != study.version():
+                raise RuntimeError('发布前算法或参数版本已变化，请重新运行')
+            if if_missing:
+                # A manual report could have appeared while the first publication waited.
                 report.hardlink_to(temporary)
-            except FileExistsError:
-                return
-        else:
-            temporary.replace(report)
+            else:
+                temporary.replace(report)
+
+        try:
+            publication.attempt('首次发布' if if_missing else '替换报告', report, switch)
+        except FileExistsError:
+            if not if_missing:
+                raise
     finally:
-        temporary.unlink(missing_ok=True)
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            logging.warning('回测发布临时文件暂未清理 %s', temporary, exc_info=True)
 
 
 if __name__ == '__main__':

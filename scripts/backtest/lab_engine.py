@@ -134,21 +134,38 @@ def verify(inputs, rows):
         return
     ordered = sorted(points, key=study.json_text)
     work = [points[k] for k in ordered]
-    digest = sha256(study.json_text([inputs['key'], study.version(), work]).encode()).hexdigest()
-    path = study.STORE / 'comparison' / ('checked-' + digest + '.json')
-    values = None
+    # A new order batch need not invalidate unchanged historical calculator inputs.
+    # Keep a single rolling set of checks, indexed by content, never by actuals.
+    from lab_inputs import snapshot_key
+    version = study.version()
+    path = study.STORE / 'comparison' / 'latest-checks.json'
+    previous = {}
     if path.is_file():
         try:
             saved = json.loads(path.read_bytes())
-            if isinstance(saved, list) and len(saved) == len(work) and all(isinstance(v, dict) for v in saved):
-                values = saved
+            if isinstance(saved, dict):
+                previous = saved
         except (ValueError, OSError):
             pass
-    if values is None:
-        values = _run_checks(inputs, work)
-        if len(values) != len(work):
+    keys, pending = [], {}
+    for point in work:
+        label = snapshot_key(point['cutoff'], point.get('hourEnd'))
+        snapshot = inputs['fingerprints'][label] if 'fingerprints' in inputs else inputs['key']
+        key = sha256(study.json_text([version, snapshot, point]).encode()).hexdigest()
+        keys.append(key)
+        if not isinstance(previous.get(key), dict) or previous[key].get('failure'):
+            pending[key] = point
+    print(f'方案 A 共 {len(work)} 个时点，复用 {len(work) - len(pending)} 个，待核对 {len(pending)} 个', flush=True)
+    if pending:
+        checked = _run_checks(inputs, list(pending.values()))
+        if len(checked) != len(pending) or not all(isinstance(entry, dict) for entry in checked):
             raise ValueError('方案 A 核对结果不完整')
-        study.atomic(path, values)
+        previous.update(zip(pending, checked))
+    values = [previous[key] for key in keys]
+    if all(value.get('failure') for value in values):
+        raise ValueError(values[0]['failure'])
+    if pending:
+        study.atomic(path, dict(zip(keys, values)))
     entries = dict(zip(ordered, values))
     for row in rows:
         if row.get('skip'):
@@ -157,6 +174,8 @@ def verify(inputs, rows):
         metric = row['method'] + '/' + row['metric']
         baseline = entry.get(metric)
         row['baseline'] = baseline
+        row.pop('mismatch', None)
+        row.pop('referenceKey', None)
         reference = entry.get('references', {}).get(metric)
         if reference:
             row['referenceKey'] = reference

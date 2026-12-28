@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date
+from datetime import date, datetime
 import base64
 import gzip
 import hashlib
@@ -60,17 +60,31 @@ def archive_folder():
     return dynamic_output_directory()/key
 
 
-def snapshots(root,day):
+def snapshots(root, day, through=None):
     retained=root/'forecast-inputs'/day
     seen=set()
     # Current day-end page duplicates the last retained batch. For days
     # predating retention, use the original daily slice on its own.
-    files=sorted(retained.glob('*.html.gz')) or [root/'daily-slices'/(day+'.html')]
-    for file in files:
-        if not file.is_file() or file.is_symlink():
-            continue
+    # Retained batches are append-only. A newer retention must not hide an older daily slice.
+    cutoff = datetime.fromisoformat(through).timestamp() if through else None
+
+    def available(path):
         try:
-            page=gzip.decompress(file.read_bytes()) if file.suffix=='.gz' else file.read_bytes()
+            return (not path.is_symlink() and path.is_file()
+                    and (cutoff is None or path.stat().st_mtime <= cutoff))
+        except OSError:
+            return False
+
+    files = sorted(p for p in retained.glob('*.html.gz') if available(p))
+    daily = root/'daily-slices'/(day+'.html')
+    if not files and available(daily):
+        files.append(daily)
+    for file in files:
+        try:
+            content = file.read_bytes()
+            if not available(file):
+                continue
+            page = gzip.decompress(content) if file.suffix=='.gz' else content
             stamp=metadata(page)
             batch=hashlib.sha256(page).hexdigest()
             if stamp[:10]!=day or batch in seen:
@@ -106,7 +120,7 @@ def extract(path,page,batch,cases):
             yield c,result
 
 
-def archived_rows(rows,root=None):
+def archived_rows(rows, root=None, *, through=None):
     """Outcomes are matched only after computing each archived prediction."""
     root=root or archive_folder()
     groups=defaultdict(dict)
@@ -119,7 +133,7 @@ def archived_rows(rows,root=None):
         groups[day].setdefault(row['activity'],[]).append(row)
     result=[]
     for day,by_activity in groups.items():
-        for path,page,stamp,batch in snapshots(root,day):
+        for path,page,stamp,batch in snapshots(root, day, through):
             cases=[]
             for activity,group in by_activity.items():
                 first=group[0]

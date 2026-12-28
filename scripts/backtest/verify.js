@@ -45,7 +45,7 @@ async function main(){
       checked.push(...progress);
       console.error('方案 A 核对 '+checked.length+'/'+points.length);
     }
-    if(checked.length && checked.every(v=>v.failure))throw Error(checked[0].failure);
+    // Incremental checks may all be missing targets. Python also sees the reused results.
     process.stdout.write(JSON.stringify(checked));
   } finally {
     await browser.close();

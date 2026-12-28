@@ -85,6 +85,44 @@ class ComparisonTests(TestCase):
         engine.return_value = 'second'
         self.assertNotEqual(lab_inputs.build(edition, rows)['key'], third['key'])
 
+    def test_pool_reuses_masked_inputs_and_fingerprints_survive_renumbering(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(study, 'STORE', Path(tmp)):
+            a, b = '2026-01-01', '2026-01-02'
+            edition = SimpleNamespace(signature='one', source_sha256='hash', weight_settings={},
+                                      payload=Mock(return_value={'history': ['B', 'A']}))
+            pool = lab_inputs.InputPool()
+            pool.add(b, 0, {'history': ['A', 'B'], 'target': {'hidden': 1}})
+            first = lab_inputs.build(edition, [dict(cutoff=a), dict(cutoff=b, hourEnd=0)], pool)
+            edition.payload.assert_called_once_with(date(2026, 1, 1), None)
+            self.assertNotIn('target', first['points'][b+'@0'])
+            second = {'pool': list(reversed(first['pool'])), 'points': {
+                a: {'history': [0, 1]}, b+'@0': {'history': [1, 0]}}}
+            self.assertEqual(lab_inputs.fingerprints(first), lab_inputs.fingerprints(second))
+            self.assertNotEqual(lab_inputs.fingerprints(first)[a], lab_inputs.fingerprints(first)[b+'@0'])
+
+    def test_incremental_checks_compare_again_and_only_replay_changed_inputs(self):
+        import lab_engine
+        with tempfile.TemporaryDirectory() as tmp, patch.object(study, 'STORE', Path(tmp)), \
+             patch.object(study, 'version', return_value='v1') as version:
+            rows = [dict(stage='small', activity='x', model='X', cutoff='2026-05-01',
+                         method='小订预测', metric='small_orders', hourEnd=h,
+                         asOf='2026-05-01', actual=11, prediction=0) for h in (0, 12)]
+            fingerprints = {'2026-05-01@0': 'a', '2026-05-01@12': 'b'}
+            def check(inputs, points):
+                return [{'小订预测/small_orders': 0} for _ in points]
+            with patch.object(lab_engine, '_run_checks', side_effect=check) as replay:
+                lab_engine.verify(dict(key='first', fingerprints=fingerprints), rows)
+                self.assertEqual(len(replay.call_args.args[1]), 2)
+                rows[0].update(actual=35, prediction=1)
+                fingerprints['2026-05-01@12'] = 'new'
+                lab_engine.verify(dict(key='second', fingerprints=fingerprints), rows)
+                self.assertEqual([p['hourEnd'] for p in replay.call_args.args[1]], [12])
+                self.assertTrue(rows[0]['mismatch'])
+                self.assertEqual(rows[0]['baseline'], 0)
+                version.return_value = 'v2'
+                lab_engine.verify(dict(key='second', fingerprints=fingerprints), rows)
+                self.assertEqual(len(replay.call_args.args[1]), 2)
+
     def test_truth_keeps_missing_and_zero_distinct_and_censors_unfinished_day(self):
         edition = SimpleNamespace(as_of=date(2026, 4, 4), terminal_days={
             ('A', 'small_orders'): {date(2026, 4, 1): 0, date(2026, 4, 3): 5, date(2026, 4, 4): 120}
