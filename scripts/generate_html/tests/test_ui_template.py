@@ -690,8 +690,10 @@ assert.equal((html.match(/评分规则与缺失处理/g)||[]).length,1);
         self.assertIn("renderForecastEvidenceGroup('逐日分配与走势对照'", lifecycle)
         self.assertIn("renderForecastEvidenceGroup('趋势参考'", lifecycle)
         self.assertIn('renderForecastEvidenceGroup(group.title,group.note,cards,group.keys.length)', script)
-        self.assertIn('<p class="forecast-steady-chart-note">首销全周期直接大定形状决定参考；历史车型提供进入平销后的相对承接关系。本车型平销实际逐步校准规模和趋势，不套历史绝对量。</p><div class="forecast-task-chart" data-steady-reference-chart></div><div class="forecast-task-chart" data-steady-evidence', lifecycle)
-        self.assertEqual(script.count('首销全周期直接大定形状决定参考；历史车型提供进入平销后的相对承接关系。本车型平销实际逐步校准规模和趋势，不套历史绝对量。'), 1)
+        self.assertIn('<div class="forecast-task-chart" data-steady-reference-chart></div><div class="forecast-task-chart" data-steady-evidence', lifecycle)
+        self.assertIn('<summary>查看平销预测逻辑与取数规则</summary><ol><li>平销规模按当前车型实绩校准', lifecycle)
+        for redundant in ('forecast-steady-chart-note', '横向滚动查看完整曲线', '逐项调整，即时生效', '实心为真实，虚线为估算／预测'):
+            self.assertNotIn(redundant, script)
         self.assertNotIn("data-steady-evidence]').innerHTML='<p>", script)
 
     def test_small_and_steady_evidence_use_the_prediction_curves(self):
@@ -977,7 +979,7 @@ for(const length of [1,7,35,120]){
         self.assertIn(".forecast-workspace.forecast-v2 .forecast-steady .forecast-ref-grid>.forecast-steady-shared-reference{grid-column:1/-1}", css)
         self.assertIn('class="forecast-ref-card forecast-steady-shared-reference"', script)
         self.assertIn(".forecast-workspace.forecast-studio .forecast-steady-shared-reference{grid-template-columns:repeat(2,minmax(0,1fr))}", css)
-        self.assertIn(".forecast-workspace.forecast-studio .forecast-steady-shared-reference>.forecast-steady-chart-note{grid-column:1/-1;", css)
+        self.assertIn(".forecast-workspace.forecast-studio .forecast-chart-readout:empty{padding:0}", css)
         self.assertIn('grid-row:span 6;grid-template-rows:subgrid;row-gap:0;align-content:start', css)
         self.assertIn(".forecast-workspace.forecast-studio .forecast-controls-rail>.forecast-scale-check{grid-column:1/-1}", css)
 

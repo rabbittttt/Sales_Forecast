@@ -564,8 +564,7 @@
           baseWeight:configured.get(key)!==weight?`${Math.round(configured.get(key)*10000)/100}%`:''}));
         const ranking=renderForecastRankingTable({title:task.label,metrics,candidates,targetName:target.name,
           weightLabel:'当期权重',empty:'暂无可比较的候选车型'});
-        const purpose=task.purpose ? `<small>${esc(task.purpose)}</small>` : '';
-        sections.push(`<section class="forecast-score-detail" data-launch-score-task="${esc(taskKey)}" tabindex="-1"><div class="forecast-score-section-head"><div><h4>${esc(task.label)}</h4>${weightButton('launch.'+taskKey)}${purpose}</div><span>TOP ${scoreCandidateLimit}</span></div>${ranking}</section>`);
+        sections.push(`<section class="forecast-score-detail" data-launch-score-task="${esc(taskKey)}" tabindex="-1"><div class="forecast-score-section-head"><div><h4 title="${esc(task.purpose||'')}">${esc(task.label)}</h4>${weightButton('launch.'+taskKey)}</div><span>TOP ${scoreCandidateLimit}</span></div>${ranking}</section>`);
       }
       const ruleRows=[...rules.values()].map(({label,weights,rule,missing})=>`<tr><td><b>${esc(label)}</b></td><td>${weights.map(esc).join(' · ')}</td><td>${esc(rule)}</td><td>${esc(missing)}</td></tr>`).join('');
       node.innerHTML=`<div class="forecast-score-page">${sections.join('')}<section class="forecast-score-methodology"><div class="forecast-score-formula"><h3>评分规则与缺失处理</h3><span>有效项贡献分＋缺项中性分</span><strong>= 有效总分</strong></div><p data-score-explanation>当前阶段 · <b>${esc(stage)}</b>。逐日满分为当期权重之和。D4 起，D1、D2 权重逐步转给累计比例、累计形状和全程日环比，D21 后保持稳定。自动推荐要求当期有效权重覆盖率达到45%，分时为20%。有可比进度或比例实绩时，至少匹配一项相应实绩。分时优先匹配开售小时。</p><div class="forecast-score-rule-box"><p class="forecast-score-similarity-formula">比例相似度为 1 − |当前值 − 历史值| ÷ max（|当前值|，|历史值|，该指标最小阈值），结果限制在0–100%。</p><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>适用任务及当期权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div></div></section></div>`;
@@ -825,8 +824,8 @@
         const closedText='首销期已结束 · 按真实结果收口，不再分配预测余量';
         for(const key of ['progress','parameter']){
           const methodStatus=root.querySelector(`[data-forecast-method-status="${key}"]`);
-          if(methodStatus)methodStatus.textContent=closedText;
-          root.querySelectorAll(`[data-forecast-kpi-note^="${key}-"]`).forEach(node=>node.textContent='首销期完整真实累计');
+          if(methodStatus)methodStatus.textContent='实际累计';
+          root.querySelectorAll(`[data-forecast-kpi-note^="${key}-"]`).forEach(node=>node.textContent='');
         }
         if(bridgeNotice)bridgeNotice.textContent=closedText;
         if(progressSource){progressSource.classList.remove('warning');progressSource.textContent=closedText;}

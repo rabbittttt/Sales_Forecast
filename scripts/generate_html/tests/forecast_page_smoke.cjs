@@ -325,7 +325,8 @@ async function checkLayout(page, frame, {singleCampaign}) {
         const count = await modules.count();
         assert.equal(count, stage === 'launch' ? 2 : 1);
         assert(await groupHead.getByRole('heading', {name:'参数设置',exact:true}).isVisible());
-        assert.equal((await groupHead.locator(':scope > span').innerText()).trim(), count + '个参数模块');
+        assert.equal(await groupHead.locator('h4').getAttribute('aria-description'), count + '个参数模块');
+        assert.equal(await groupHead.locator('small, :scope > span').count(), 0);
         const calendar = common.locator('.forecast-calendar-group');
         const weights = common.locator('.forecast-weight-group');
         const batch = weights.locator('[data-bridge-control="weights"]');

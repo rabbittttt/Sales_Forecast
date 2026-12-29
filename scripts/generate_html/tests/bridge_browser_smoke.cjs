@@ -184,7 +184,9 @@ const templates=path.resolve(__dirname,'../templates');
      assert(c[method].every(row=>row.actual));assert.equal(c[method].reduce((s,r)=>s+r.daily_gross,0),total);
    }
    assert(await page.locator('[data-forecast-data-error]').evaluate(node=>node.hidden));
-   assert((await page.locator('[data-forecast-method-status="parameter"]').textContent()).includes('按真实结果收口'));
+   assert((await page.locator('[data-forecast-suggestion]').textContent()).includes('按真实结果收口'));
+   assert.deepEqual(await page.locator('[data-forecast-method-status]').allTextContents(),['实际累计','实际累计']);
+   assert.equal(await page.locator('[data-forecast-kpi-note]:not(:empty)').count(),0);
    assert.equal((await page.locator('[data-forecast-value="parameter-lock"]').textContent()).replaceAll(',',''),String(total*.8));
    return c;
  };

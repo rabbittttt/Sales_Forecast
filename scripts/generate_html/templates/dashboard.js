@@ -800,7 +800,7 @@
       const point=event.target;if(!point.matches?.('.forecast-evidence-line-scroll circle[aria-label]'))return;
       const svg=point.closest('svg');svg.querySelectorAll('circle[aria-label]').forEach(node=>node.setAttribute('tabindex',node===point?'0':'-1'));
       const readout=svg.closest('.forecast-evidence-line-scroll').nextElementSibling;
-      if(readout?.matches('[data-chart-readout]'))readout.textContent='← → 切换 · '+point.getAttribute('aria-label');
+      if(readout?.matches('[data-chart-readout]'))readout.textContent=point.getAttribute('aria-label');
     });
     document.addEventListener('keydown',event=>{
       if(!event.target.matches?.('.forecast-evidence-line-scroll circle[aria-label]')||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
@@ -1129,7 +1129,7 @@
       return paths+dots;
     }).join('');
     const ticks=rows.map((row,i)=>`<text x="${x(i)}" y="${H-25}" text-anchor="middle" font-size="11" fill="#606775">${esc(dates[i])}</text><text x="${x(i)}" y="${H-10}" text-anchor="middle" font-size="10" fill="#606775">${esc(periods[i])}</text>`).join('');
-    const legend=`<div class="legend forecast-chart-legend"><span><i style="background:#2859f5"></i>真实${esc(metric)}</span><span><i class="forecast-outline-key" style="border-color:${futureColor};background:#FFF7ED"></i>估算／预测${esc(metric)}</span>${rateFields.map(([,title,color])=>`<span><i class="line-key" style="border-color:${color}"></i>${title}</span>`).join('')}<span class="forecast-chart-key-note">实心为真实，虚线为估算／预测</span></div>`;
+    const legend=`<div class="legend forecast-chart-legend"><span><i style="background:#2859f5"></i>真实${esc(metric)}</span><span><i class="forecast-outline-key" style="border-color:${futureColor};background:#FFF7ED"></i>估算／预测${esc(metric)}</span>${rateFields.map(([,title,color])=>`<span><i class="line-key" style="border-color:${color}"></i>${title}</span>`).join('')}</div>`;
     const table=`<details class="forecast-ref-score-details forecast-result-values"><summary>查看图表数值</summary><div class="forecast-score-table"><table><thead><tr><th scope="col">周期／日期</th><th scope="col">状态</th><th scope="col">${esc(metric)}（单）</th>${showDaily?'<th scope="col">当日大定（单）</th>':''}${rateFields.map(([,title])=>`<th scope="col">${title}</th>`).join('')}</tr></thead><tbody>${rows.map((row,i)=>`<tr><th scope="row">${esc(label(row))}${row.date?` · ${esc(row.date)}`:''}</th><td>${stateLabel(row)}</td><td>${known(values[i])?fmt(values[i]):'—'}</td>${showDaily?`<td>${known(row.daily_gross)?fmt(row.daily_gross):'—'}</td>`:''}${rateFields.map(([field])=>`<td>${known(row[field])?(row[field]*100).toFixed(1)+'%':'—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>`;
     return `<div class="forecast-svg-scroll forecast-result-chart-scroll" style="--forecast-chart-width:${W}px" tabindex="0" role="region" aria-label="${esc(metric)}图表，可横向滚动"><svg class="forecast-decision-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(metric)}实际与预测，实心为真实、虚线为估算或预测">${grid}${bars}${lines}${ticks}</svg></div>${legend}${table}`;
   }
@@ -1226,7 +1226,7 @@
   function renderLifecycleBars(rows,valueKey,labelKey='label'){
     return renderForecastQuantityChart(rows,{valueKey,labelKey,metric:valueKey==='lock'?'周交车锁单':'当日小订'});
   }
-  function renderForecastEvidenceLines({series,labels,stageStart,ariaLabel,title='',note='',unit='rate',slope=false,hourly=false,extra='',lifecycle=false,table=false,rangeMax=null,ratePrecision=null,compact=false,readoutHint='横向滚动查看完整曲线；键盘 Tab 进入，← → 查看数值，Tab 离开。',empty='暂无可比较曲线'}){
+  function renderForecastEvidenceLines({series,labels,stageStart,ariaLabel,title='',note='',unit='rate',slope=false,hourly=false,extra='',lifecycle=false,table=false,rangeMax=null,ratePrecision=null,compact=false,readoutHint='',empty='暂无可比较曲线'}){
     const heading=title||note?`<div class="forecast-task-chart-title"><strong>${esc(title)}</strong>${note?`<details class="forecast-chart-notes"><summary>${note.includes('拉伸')?'周期对齐与拉伸说明':'口径与曲线说明'}</summary><p>${esc(note)}</p></details>`:''}</div>`:'';
     const usable=series.filter(item=>(item.values||[]).some(Number.isFinite));if(!usable.length||!labels.length)return `${heading}<div class="empty-image">${esc(empty)}</div>`;
     const format=value=>unit==='rate'?`${(value*100).toFixed(ratePrecision??(value<.1?1:0))}%`:Math.round(value).toLocaleString('zh-CN')+(lifecycle?'单':'');
@@ -1291,7 +1291,7 @@
     });
     const table = renderForecastRankingTable({title, metrics, candidates, empty, targetName});
     const scope = referenceScope ? `<small class="forecast-score-scope">${esc(referenceScope)}</small>` : '';
-    const ranking = `<section class="forecast-score-detail"><div class="forecast-score-section-head"><div><h4>${esc(title)}</h4>${weightGroup?weightButton(weightGroup):''}${scope}</div><span>TOP ${scoreCandidateLimit} · ${esc(orderLabel)}</span></div>${table}</section>`;
+    const ranking = `<section class="forecast-score-detail"><div class="forecast-score-section-head"><div><h4>${esc(title)}</h4>${weightGroup?weightButton(weightGroup):''}${scope}</div><span title="${esc(orderLabel)}">TOP ${scoreCandidateLimit}</span></div>${table}</section>`;
     const ruleRows = rules.map((rule, index) => `<tr><td><b>${esc(rule.label)}</b></td><td>${metrics[index].weight}</td><td>${esc(rule.rule)}</td><td>${esc(rule.missing || '任一侧缺失时不计分')}</td></tr>`).join('');
     const methodology = `<div class="forecast-score-formula">${methodologyHeading}${ruleLabel ? `<h4>${esc(ruleLabel)}</h4>` : ''}${weighted ? (smallVolume?'<span>有效项贡献分＋缺项中性分</span>':'<span>各项贡献分之和</span>') : '<span>有效单项相似度之和</span><i>÷</i><span>有效项数</span>'}<strong>= 有效总分</strong></div><p data-score-explanation>${esc(description)}${weighted && !smallVolume ? ' 车系、价格按配置权重封顶，其余有效项按比例分配剩余权重。' : ''} 自动推荐至少需 ${minimumEvidence} 项有效证据，证据不足的车型仍可人工选择。</p><div class="forecast-score-rule-box"><div class="forecast-score-table forecast-score-rule-table"><table><thead><tr><th>评分指标</th><th>权重</th><th>相似度计算规则</th><th>缺失处理</th></tr></thead><tbody>${ruleRows}</tbody></table></div></div>`;
     return {ranking, methodology};
