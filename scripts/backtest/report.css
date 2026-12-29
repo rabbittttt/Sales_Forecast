@@ -721,10 +721,10 @@ body.section-single .single-kpi-grid {grid-template-columns:repeat(2,minmax(0,1f
 #parameters>.rule-picker {height:auto;max-height:95dvh}
 #parameters .rule-picker .drawer-content label,.rule-base {display:flex;align-items:center;gap:10px;border:1px solid var(--line);padding:14px;border-radius:10px}
 .rule-base {margin:14px 0 10px;background:var(--surface-muted)}
-.rule-picker input {width:18px;height:18px;min-height:0;accent-color:var(--primary)}
-.rule-picker small {display:block;color:var(--muted);font-weight:400;margin-top:3px}
-.rule-picker label:has(:checked) {background:var(--primary-soft);border-color:var(--primary)}
-.rule-picker label:has(:disabled) {color:var(--muted)}
+.rule-picker select {min-width:0;flex:1}
+.rule-picker [role=status]:empty {display:none}
+.impact-context {display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:12px;color:var(--muted);font-size:13px}
+.impact-context strong {background:var(--primary-soft);color:var(--primary);border-radius:6px;padding:5px 10px;font-size:15px}
 @media(max-width:720px){
   .impacts :is(th,td):last-child {display:none}
   .impact-bar-col {min-width:clamp(112px,35vw,180px)}

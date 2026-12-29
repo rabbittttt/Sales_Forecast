@@ -7,11 +7,6 @@ const ComparisonLab=(()=>{
       levels:'上版 · 累计比例＋近期环比',adaptive:'上版 · 累计比例渐入'},
     small:{current:'现行评分',previous:'原小订评分'}
   };
-  function preset(stage,i){
-    if(stage==='launch'&&i===1)return {scoring:'previousLaunch'};
-    if(stage==='small'&&i===2)return {scoring:'previous'};
-    return stage==='launch'&&i===2?{scoring:'fixedEarly'}:{};
-  }
   const trialLabel=(stage,cfg)=>rules[stage]?.[cfg?.scoring]||'试算';
   const number=Number.isFinite;
   const quickDays=[1,3,7,14,21,28];
@@ -359,7 +354,7 @@ const ComparisonLab=(()=>{
       }).join('');
       const add=[1,2].find(i=>!s.configs[i]);
       const primary=s.active||ids[1]||1;
-      const shortcut=rules[visible()]&&data.inputs&&ids.length===1&&!s.drafts.some(Boolean)
+      const shortcut=savedPlans&&data.inputs
         ?'<button data-compare>对比评分规则</button>':'';
       const filter=s.searches.some(Boolean)?'<button data-validation aria-pressed="'+s.validation+'">'+(s.validation?'仅留出验证活动':'全部历史活动')+'</button>':'';
       const tools='<div class="comparison-tools"><span class="scope-label">'+escape(fleet?.caption(model)||'全部')+' · '+escape(focusRow?.method)+' · '+escape(s.column)+'</span>'+
@@ -399,11 +394,13 @@ const ComparisonLab=(()=>{
       const subtotals=labels.map((name,i)=>'<span class="'+tone(!i)+'">'+name+' '+counts[i]+' 场 · '+num(totals[i])+' 台</span>').join('');
       const chartLabel=a?'较 A 绝对误差变化':'净偏差';
       const barHeading='<div class="bar-axis"><span>'+labels[1]+'</span><span>0</span><span>'+labels[0]+'</span></div>';
-      return '<div class="impact-tools"><strong>'+title+'</strong>'+(comparable.length?subtotals:'')+
+      return '<div class="impact-context"><strong>统计时点　'+escape(s.column)+'</strong><span>'+
+        escape([label(visible()),data.metrics[focusRow?.metric],focusRow?.method].filter(Boolean).join(' · '))+'</span></div>'+
+        '<div class="impact-tools"><strong>'+title+'</strong>'+(comparable.length?subtotals:'')+
         '<div class="measure">'+buttons+'</div></div><div class="scroll impacts"><table><thead><tr><th>车型 / 活动</th>'+
         '<th class="impact-bar-col" aria-label="'+chartLabel+'">'+barHeading+'</th><th>'+(a?'误差减少':'净偏差')+' · 台</th>'+
         '<th>实绩 · 台</th>'+ids.map(i=>'<th>'+codes[i]+' 预测</th>').join('')+(a?'<th>'+codes[a]+' 净偏差</th>':'')+
-        '<th>准确率</th><th></th></tr></thead><tbody>'+
+        '<th>'+codes[a]+' 准确率</th><th></th></tr></thead><tbody>'+
         shown.map(({r,y,d,value})=>{
           const p=project(r);
           const issue=r.mismatch?'核对异常':r.pending?'待结算':!number(y)?'缺实绩':p.waiting?'待试算':!number(p.prediction)?'未出数':y===0?'实绩为零':null;
@@ -739,7 +736,8 @@ const ComparisonLab=(()=>{
     const fields=(config,stage)=>{
       const input=(name,title,v,min,max,step=1)=>'<label>'+escape(title)+'<input name="'+escape(name)+'" type="number" min="'+min+'" max="'+max+'" step="'+step+'" required value="'+escape(v)+'"></label>';
       const scores=[...replay.schemas].filter(([k])=>k.split('.')[0]===stage&&groupLabels[k]);
-      const options=rules[stage];
+      const legacy=rules[stage]?.[config.scoring];
+      const options=legacy&&config.scoring!=='current'?{current:rules[stage].current,[config.scoring]:legacy}:null;
       const scoring=options?'<label>参考车评分规则<select name="scoring">'+Object.entries(options).map(([key,title])=>
         '<option value="'+key+'" '+(config.scoring===key?'selected':'')+'>'+title+'</option>').join('')+'</select></label>':'';
       return scoring+'<label class="mode">参考车配比<select name="auto"><option value="auto">现行自动（70/30 或 80/20）</option><option value="fixed" '+(number(config.main)?'selected':'')+'>固定主辅权重</option></select></label>'+
@@ -1199,46 +1197,69 @@ const ComparisonLab=(()=>{
           if(tab===s.singleActive)s.singleActive=null;
           store();editor.close();detail();return;
         }
-        const j=jobs.get(visible()+tab);
-        if(j)j.cancelled=true;
-        jobs.delete(visible()+tab);
-        s.drafts[tab]=null;s.scored[tab].clear();s.searches[tab]=null;
-        if(!s.searches.some(Boolean))s.validation=false;
-        if(!integrated)s.singles[tab]=null;
-        s.configs[tab]=null;s.names[tab]='';s.unverified[tab]=false;if(tab===s.active)s.active=0;store();editor.close();redraw();
+        clearSlot(s,tab);
+        store();editor.close();redraw();
       }
     };
-    function compareRules(){
-      const stage=visible(),s=current();
-      if(!focusRow||!rules[stage]||!data.inputs||enabled(s).length>1||s.drafts.some(Boolean))return;
-      const launch=stage==='launch';
-      const options=launch?[1,2]:[2];
-      const early=launch&&!cohort.some(r=>r.day>=4);
+    function clearSlot(s,i){
+      const key=visible()+i,job=jobs.get(key);
+      if(job)job.cancelled=true;
+      jobs.delete(key);
+      s.drafts[i]=null;s.scored[i].clear();s.searches[i]=null;
+      if(!s.searches.some(Boolean))s.validation=false;
+      if(!integrated)s.singles[i]=null;
+      s.configs[i]=null;s.names[i]='';s.unverified[i]=false;
+      if(i===s.active)s.active=0;
+    }
+    async function compareRules(){
+      const stage=visible(),s=current(),row=focusRow,column=s.column;
+      if(!row||!savedPlans||!data.inputs)return;
       editor.classList.remove('seeking');
       editor.innerHTML='<form class="rule-picker"><div class="drawer-title"><h2 id="editTitle">对比评分规则</h2>'+
         '<button type="button" data-dismiss>关闭</button></div><div class="drawer-content">'+
-        '<p class="muted">'+escape([label(stage),focusRow.method,s.column].join(' · '))+'</p>'+
-        '<p class="rule-base">A　现行评分</p>'+options.map((i,index)=>{
-          const fixed=launch&&i===2;
-          return '<label><input type="checkbox" name="trial" value="'+i+'" '+(index?'':'checked')+(fixed&&early?' disabled':'')+'>'+
-            '<span>'+codes[i]+'　'+escape(trialLabel(stage,preset(stage,i)))+
-            (fixed?'<small>D4 起可能与现行评分不同'+(early?' · 当前时点与 A 一致':'')+'</small>':'')+'</span></label>';
-        }).join('')+'</div><div class="drawer-end"><div class="run-controls">'+
-        '<button type="button" data-dismiss>取消</button><button class="main" type="submit" data-start-rules>开始对比</button></div></div></form>';
-      const form=editor.querySelector('form');
-      const selected=()=>new FormData(form).getAll('trial').map(Number);
-      form.onchange=()=>{form.querySelector('[data-start-rules]').disabled=!selected().length};
+        '<p class="muted">'+escape([label(stage),data.metrics[row.metric],row.method,column,fleet?.caption(el('model')?.value||'')].filter(Boolean).join(' · '))+'</p>'+
+        '<p class="rule-base">A　现行正式方案</p>'+[1,2].map(i=>
+          '<label>'+codes[i]+'<select disabled name="plan'+codes[i]+'"><option>读取中…</option></select></label>').join('')+
+        '<p role="status"></p></div><div class="drawer-end"><div class="run-controls">'+
+        '<button type="button" data-dismiss>取消</button><button class="main" type="submit" data-start-rules disabled>开始对比</button></div></div></form>';
+      const form=editor.querySelector('form'),status=form.querySelector('[role=status]');
+      const start=form.querySelector('[data-start-rules]'),slots=[form.elements.planB,form.elements.planC];
+      editor.showModal();
+      let plans;
+      try{
+        const all=await savedPlans.list();
+        if(!editor.open||!form.isConnected)return;
+        plans=all.filter(p=>p.stage===stage&&p.metric===row.metric&&p.method===row.method&&p.label===column&&p.config);
+        if(!plans.length)status.textContent=all.length?'我的方案中暂无匹配当前目标、方法和时点的方案':'我的方案中暂无已保存方案';
+      }catch(error){
+        status.textContent=error.message||'读取我的方案失败';
+        plans=[];
+      }
+      for(const slot of slots){
+        slot.replaceChildren(new Option('从我的方案选择',''));
+        for(const p of plans)slot.add(new Option(p.name+(p.unverified?' · 验证未通过':''),p.id));
+        slot.disabled=!plans.length;
+      }
+      const selected=()=>slots.map(slot=>plans.find(p=>String(p.id)===slot.value));
+      form.onchange=()=>{
+        slots.forEach((slot,i)=>{
+          for(const opt of slot.options)opt.disabled=!!opt.value&&opt.value===slots[1-i].value;
+        });
+        start.disabled=!selected().some(Boolean);
+      };
       form.onsubmit=event=>{
         event.preventDefault();
         const trials=selected();
-        if(!trials.length||stage!==visible()||enabled(s).length>1)return;
+        if(!trials.some(Boolean)||trials[0]===trials[1]||visible()!==stage||s.column!==column||
+           focusRow?.metric!==row.metric||focusRow?.method!==row.method)return;
+        if([1,2].some(i=>s.configs[i]||s.drafts[i])&&!confirm('替换当前 B、C 试算及参数草稿？已保存的方案将保留。'))return;
         editor.close();
-        for(const i of trials)s.configs[i]=preset(stage,i);
-        s.common=true;
-        store();
-        for(const i of trials)run(i,'rules');
+        for(const i of [1,2])clearSlot(s,i);
+        s.validation=false;s.common=true;impactFilter='all';
+        trials.forEach((p,index)=>{
+          if(p)commit(index+1,structuredClone(p.config),null,'rules',p.name,!!p.unverified);
+        });
       };
-      editor.showModal();
     }
 
     async function edit(i,scope='global'){
@@ -1348,6 +1369,6 @@ const ComparisonLab=(()=>{
       selected:(r,column)=>current().selected===r.id&&current().column===column,
       after(){notify();if(isSingle()||!section())detail()}};
   }
-  return {create,relativeWeek,isQuick,isScoringPoint,paired,preset,diagnostics};
+  return {create,relativeWeek,isQuick,isScoringPoint,paired,diagnostics};
 })();
 if(typeof module==='object')module.exports=ComparisonLab;

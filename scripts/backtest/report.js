@@ -421,9 +421,9 @@
     return summary+'<section class="panel breakdown">'+viewTabs()+content+'</section>';
   }
   function viewTabs(){
-    return '<nav class="views" aria-label="分析维度">'+[['matrix','车型 × 时点'],['annual','品牌 × 年度'],['overview','车型影响'],['ledger','回放明细']].map(([id,label])=>
+    return '<nav class="views" aria-label="分析维度">'+[['matrix','车型 × 时点'],['overview','车型影响'],['annual','品牌 × 年度'],['ledger','回放明细']].map(([id,label])=>
       '<button data-view="'+id+'" aria-pressed="'+(activeSection===id)+'">'+label+'</button>').join('')+
-      '<small>'+(activeSection==='ledger'?'A 原始回放与当日留档':lab.activeCode()+' · '+escape(lab.column())+' · '+escape(data.metrics[metric.value]))+'</small></nav>';
+      (activeSection==='overview'?'':'<small>'+(activeSection==='ledger'?'A 原始回放与当日留档':lab.activeCode()+' · '+escape(lab.column())+' · '+escape(data.metrics[metric.value]))+'</small>')+'</nav>';
   }
   function unavailable(tools){
     lab.resetFocus();

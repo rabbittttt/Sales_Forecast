@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');
 const {test}=require('node:test');
-const {relativeWeek,paired,isQuick,isScoringPoint,preset,diagnostics}=require('../comparison.js');
+const {relativeWeek,paired,isQuick,isScoringPoint,diagnostics}=require('../comparison.js');
 
 test('relative weeks at year boundary, weekly origins independent of dates',()=>{
   assert.equal(relativeWeek('2025-12-31','2025-12-31'),1);
@@ -99,13 +99,7 @@ test('overlapping launch reuses ranks only with identical small-order evidence',
   assert.equal(calls,8);
 });
 
-test('rule presets preserve current defaults and separate the launch experiment from small and steady',()=>{
-  assert.deepEqual(preset('launch',0),{});
-  assert.deepEqual(preset('launch',1),{scoring:'previousLaunch'});
-  assert.deepEqual(preset('launch',2),{scoring:'fixedEarly'});
-  assert.deepEqual(preset('small',1),{});
-  assert.deepEqual(preset('small',2),{scoring:'previous'});
-  assert.deepEqual(preset('steady',2),{});
+test('saved plan comparisons cover key scoring points',()=>{
   for(const day of [1,2,3,4,6,7,13,14,20,21,27,28])assert.ok(isScoringPoint({stage:'launch',day}));
   assert.ok(isScoringPoint({stage:'small',preOpen:true,day:0}));
   assert.ok(!isScoringPoint({stage:'small',day:1,hourEnd:8}));

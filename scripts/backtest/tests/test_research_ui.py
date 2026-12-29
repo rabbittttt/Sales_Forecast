@@ -75,6 +75,10 @@ class ResearchUITests(unittest.TestCase):
         page.locator('[data-period=all]').click()
         self.assertEqual(page.locator('#case-table tbody tr').count(), 6)
         page.locator('[data-view=overview]').click()
+        self.assertEqual(page.locator('.views button').nth(1).get_attribute('data-view'), 'overview')
+        self.assertIn('D3 收盘', page.locator('.impact-context strong').inner_text())
+        self.assertIn('进度法', page.locator('.impact-context').inner_text())
+        self.assertIn('A 准确率', page.locator('.impacts thead').inner_text())
         self.assertEqual(page.locator('.impact-value').all_inner_texts(), ['-30', '+20', '0'])
         self.assertEqual(page.locator('.impact-bar i').count(), 2)
         self.assertIn('高估 1 场 · 20 台', page.locator('.impact-tools').inner_text())
@@ -224,7 +228,8 @@ class ResearchUITests(unittest.TestCase):
         page = self.search_page(fragile=True)
         page.select_option('#brand', '智界')
         page.locator('[data-compare]').click()
-        self.assertTrue(page.locator('[name=trial][value="2"]').is_disabled())
+        self.assertTrue(page.locator('[data-start-rules]').is_disabled())
+        self.assertNotIn('固定 D1/D2', page.locator('.rule-picker').inner_text())
         page.locator('#parameters .drawer-end [data-dismiss]').click()
         self.assertEqual(page.locator('[data-plan]').count(), 1)
         self.assertEqual(page.locator('.job').count(), 0)
@@ -290,6 +295,33 @@ class ResearchUITests(unittest.TestCase):
         page.locator('[data-validation]').click()
         self.assertEqual(page.locator('.matrix tbody').count(), 4)
 
+    def test_saved_plans_d3(self):
+        import json
+        for width in (1280, 390):
+            page = self.search_page()
+            page.set_viewport_size(dict(width=width, height=820))
+            plans = [dict(id=str(i), name=f'权重{i}', stage='launch', metric='gross', method='进度法',
+                          label='D3 收盘' if i != 3 else 'D4 收盘',
+                          config={'scores': {'launch.small_progress': {'tier': 50+i, 'price': 50-i}}})
+                     for i in (1, 2, 3)]
+            page.route('**/api/backtest', lambda route: route.fulfill(
+                content_type='application/json', body=json.dumps(dict(plans=plans))))
+            page.locator('[data-view=overview]').click()
+            self.assertTrue(page.locator('.impact-context strong').evaluate(
+                'el=>el.getBoundingClientRect().right<=innerWidth'))
+            page.locator('[data-compare]').click()
+            page.locator('[name=planC]:enabled').wait_for()
+            self.assertEqual(page.locator('[name=planC] option').count(), 3)
+            self.assertTrue(page.locator('.rule-picker').evaluate('el=>el.scrollWidth<=el.clientWidth+1'))
+            page.select_option('[name=planC]', '2')
+            self.assertTrue(page.locator('[name=planB] option[value="2"]').evaluate("el=>el.disabled"))
+            if width == 1280:
+                page.select_option('[name=planB]', '1')
+            page.locator('[data-start-rules]').click()
+            self.assertIn('权重2', page.locator('[data-plan="2"]').inner_text())
+            self.assertEqual(page.locator('[data-plan="1"]').count(), int(width == 1280))
+            self.assertIn('C 准确率', page.locator('.impacts thead').inner_text())
+
     def test_rules_compare_same_launch_samples_and_show_terminal_locks(self):
         page = self.page("""<select id="stage"><option>launch</option></select>
             <main id="results"></main><dialog id="parameters"></dialog>""")
@@ -300,6 +332,10 @@ class ResearchUITests(unittest.TestCase):
         page.evaluate("""()=>{
           // Force partial updates, including the first result after the empty trend.
           window.calculated=[];
+          window.SavedPlans={create:()=>({mount(){},button:()=>'',list:async()=>[70,80].map(main=>({
+            id:String(main),name:'权重'+main,stage:'launch',metric:'lock',method:'参数法',label:'D4 收盘',config:{main}
+          }))})};
+          window.PlanStorage={client:()=>null};
           let clock=0;
           performance.now=()=>clock+=3100;
           const rows=[3,4].map(day=>({id:String(day),activity:'v',stage:'launch',metric:'lock',
@@ -308,10 +344,10 @@ class ResearchUITests(unittest.TestCase):
           window.ComparisonReplay={
             pointKey:r=>r.id,metricKey:r=>'q',dateKey:r=>r.id,
             create:()=>({schemas:new Map(),async calculate(row,cfg){
-              if(cfg.scoring)window.calculated.push([cfg.scoring,row.id]);
+              if(cfg.main)window.calculated.push([cfg.main,row.id]);
               this.schemas.set('launch.lock',{defaults:{tier:1},labels:{tier:'车型'}});
-              return {q:{prediction:cfg.scoring==='previousLaunch'?110:cfg.scoring==='fixedEarly'?100:120,
-                referenceKey:cfg.scoring==='previousLaunch'?row.id:'A',series:[]}};
+              return {q:{prediction:cfg.main===70?110:cfg.main===80?100:120,
+                referenceKey:cfg.main===70?row.id:'A',series:[]}};
             }})
           };
           const el=id=>document.getElementById(id);
@@ -322,20 +358,20 @@ class ResearchUITests(unittest.TestCase):
             lab.after();
           };
           const fleet=Portfolio.create({escape:String,num:String,pct:n=>n+'%',delta:String,paired:ComparisonLab.paired});
-          const lab=ComparisonLab.create({data,rows,fleet,el,escape:String,num:String,pct:n=>n+'%',delta:String,
+          const lab=ComparisonLab.create({data,rows,fleet,setTarget:()=>{},el,escape:String,num:String,pct:n=>n+'%',delta:String,
             accuracy:()=>0,render,partial:()=>{}});
           render();
         }""")
         page.locator('[data-compare]').click()
         self.assertEqual(page.evaluate('calculated'), [])
-        self.assertFalse(page.locator('[name=trial][value="2"]').is_checked())
-        page.locator('[name=trial][value="2"]').check()
+        page.select_option('[name=planB]', '70')
+        page.select_option('[name=planC]', '80')
         page.locator('[data-start-rules]').click()
         page.wait_for_function("""()=>document.querySelectorAll('.job').length===2&&
           [...document.querySelectorAll('.job')].every(n=>n.innerText.includes('完成'))""")
         self.assertEqual(page.locator('[data-common]').get_attribute('aria-pressed'), 'true')
         # Source order is D3, D4. Both trials should start with the visible D4.
-        for scoring in ('previousLaunch', 'fixedEarly'):
+        for scoring in (70, 80):
             self.assertEqual(page.evaluate("s=>calculated.find(([key])=>key===s)?.[1]", scoring), '4')
         self.assertIn('当前列已算 1/1', page.locator('.job').first.inner_text())
         self.assertIn('WAPE 10%', page.locator('.stability div').nth(1).text_content())
@@ -346,19 +382,13 @@ class ResearchUITests(unittest.TestCase):
         self.assertIn('较前日换车 0%', page.locator('.stability div').nth(2).text_content())
         self.assertEqual(page.locator('.terminal-lock b').all_text_contents(), ['100','120','110','100'])
         page.locator('.comparison-tools [data-config]').first.click()
-        self.assertEqual(page.locator('[name=scoring]').input_value(), 'fixedEarly')
+        self.assertEqual(page.locator('[name=scoring]').count(), 0)
+        self.assertEqual(page.locator('[name=main]').input_value(), '80')
         self.assertEqual(page.locator('[data-group="launch.lock"][open]').count(), 1)
         page.locator('[data-trial="1"]').click()
-        self.assertEqual(page.locator('details[data-group]:not([open])').count(), 0)
-        page.locator('[data-trial="2"]').click()
-        page.select_option('[name=scoring]', 'previousLaunch')
-        self.assertFalse(page.locator('[data-group="launch.lock"]').is_visible())
-        page.select_option('[name=scoring]', 'fixedEarly')
-        self.assertTrue(page.locator('[data-group="launch.lock"]').is_visible())
-        page.locator('[data-default]').click()
-        self.assertEqual(page.locator('[name=scoring]').input_value(), 'current')
+        self.assertEqual(page.locator('[name=main]').input_value(), '70')
         page.locator('[data-dismiss]').click()
-        self.assertEqual(page.locator('[data-compare]').count(), 0)
+        self.assertEqual(page.locator('[data-compare]').count(), 1)
 
     def steady_page(self, *, integrated=False):
         page = self.page("""

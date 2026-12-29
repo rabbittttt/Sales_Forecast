@@ -203,7 +203,7 @@ const SavedPlans=(()=>{
         }
       };
     }
-    return {button,mount,open,close};
+    return {button,mount,open,close,list:async()=> (await request('list')).plans};
   }
   return {create,renderSample,scopeLabels};
 })();
