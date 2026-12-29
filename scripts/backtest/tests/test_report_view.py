@@ -152,3 +152,32 @@ class ReportViewTests(unittest.TestCase):
     def publish_other(self):
         self.path.write_bytes(b'new publication')
         return 'stale presentation'
+
+    def test_view_version_meta_and_ensure_view_current(self):
+        self.path.write_bytes(self.old.encode())
+        self.assertIsNone(report.read_view_version(self.path))
+        self.assertTrue(report.ensure_view_current(self.path))
+        current_digest = report.view_version()
+        self.assertEqual(report.read_view_version(self.path), current_digest)
+        saved_bytes = self.path.read_bytes()
+        self.assertFalse(report.ensure_view_current(self.path))
+        self.assertEqual(self.path.read_bytes(), saved_bytes)
+        with patch.object(report, 'view_version', return_value='0123456789abcdef'):
+            self.assertTrue(report.ensure_view_current(self.path))
+            self.assertEqual(report.read_view_version(self.path), '0123456789abcdef')
+
+    def test_report_job_refreshes_outdated_view_and_skips_missing_or_incompatible(self):
+        from report_job import ReportJob
+        missing_job = ReportJob(self.path.parent / 'missing.html')
+        self.assertFalse(missing_job.refresh_view_if_needed())
+        self.path.write_bytes(b'<html>broken</html>')
+        bad_job = ReportJob(self.path)
+        self.assertFalse(bad_job.refresh_view_if_needed())
+        self.assertEqual(self.path.read_bytes(), b'<html>broken</html>')
+        self.path.write_bytes(self.old.encode())
+        job = ReportJob(self.path)
+        job._file_key = ('stale',)
+        self.assertTrue(job.refresh_view_if_needed())
+        self.assertIsNone(job._file_key)
+        self.assertEqual(report.read_view_version(self.path), report.view_version())
+        self.assertFalse(job.refresh_view_if_needed())

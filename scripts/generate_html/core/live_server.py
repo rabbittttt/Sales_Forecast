@@ -122,19 +122,35 @@ def _input_changes(old: InputSnapshot, new: InputSnapshot) -> tuple[str, bool]:
     return "；".join(reasons), config_only
 
 
+class _WorkbookStabilizing(Exception):
+    pass
+
+
+def _is_workbook_in_progress(exc: BaseException) -> bool:
+    if isinstance(exc, PermissionError):
+        return True
+    if isinstance(exc, OSError):
+        return str(exc).startswith(("工作簿未写完整或格式异常：", "工作簿仍在写入："))
+    return False
+
+
 class LiveMonitor:
     def __init__(self, scan: Callable[[], InputSnapshot], build: Callable[[], bytes],
                  clock=time.monotonic, scan_interval=0.5,
                  output_file: Path | None = None, cache_files: tuple[Path, ...] = (), *,
                  probe=None, validate=None,
                  build_from_current_summary: Callable[[], bytes | None] | None = None,
-                 service_version: str = "", page_version: str = "", slices_dir: Path | None = None):
+                 service_version: str = "", page_version: str = "", slices_dir: Path | None = None,
+                 stabilize_timeout: float = 15.0):
         self.scan = scan
         self.build = build
         self.clock = clock
         self.scan_interval = scan_interval
         self.probe = probe
         self.validate = validate
+        self.stabilize_timeout = stabilize_timeout
+        self._stabilizing_since: float | None = None
+        self._stabilizing_message = ""
         self._observed = None
         self.output_file = output_file
         self.slices_dir = slices_dir
@@ -298,6 +314,30 @@ class LiveMonitor:
         try:
             self._tick()
         except Exception as exc:
+            if isinstance(exc, _WorkbookStabilizing):
+                now = self.clock()
+                message = str(exc)
+                if self._stabilizing_since is None:
+                    self._stabilizing_since = now
+                if now - self._stabilizing_since < self.stabilize_timeout:
+                    retry = min(2.0, self.scan_interval) if self.probe else self.scan_interval
+                    self._next_scan = now + retry
+                    first_notice = self._state != "stabilizing" or self._stabilizing_message != message
+                    self._stabilizing_message = message
+                    if self._history is not None:
+                        self._finish_history("等待文件稳定")
+                    self._set_state("stabilizing", reason=message)
+                    if first_notice:
+                        LOGGER.info("输入工作簿正在写入，等待文件稳定后自动重试：%s", message)
+                    return
+                retry = min(5, self.scan_interval) if self.probe else self.scan_interval
+                self._next_scan = now + retry
+                if self._history is None:
+                    self._begin_history(message)
+                self._finish_history(f"失败 | 异常=OSError {message}")
+                self._set_state("error", message)
+                LOGGER.error("动态更新失败，保留上次成功页面，下一轮重新检查：%s", message)
+                return
             # A new commit bypasses this delay even after a failed build.
             retry = min(5, self.scan_interval) if self.probe else self.scan_interval
             self._next_scan = self.clock() + retry
@@ -345,17 +385,26 @@ class LiveMonitor:
             if pair_changed:
                 reason = "销量汇总文件变化，重新核对 Excel 和数据库"
         if current == self._applied and not pair_changed:
+            self._stabilizing_since = None
+            self._stabilizing_message = ""
             if restored or self._state != "ready":
                 self._begin_history(reason or "重试检查通过，输入未变化", current=current, restored=restored)
                 self._history.excel = self._history.sqlite = self._history.html = "复用"
                 self._finish_history("复用上次页面")
             self._set_state("ready", reason=reason)
             return
+        if self.validate:
+            try:
+                self.validate(current, self._applied)
+            except OSError as exc:
+                if _is_workbook_in_progress(exc):
+                    raise _WorkbookStabilizing(str(exc)) from exc
+                raise
+        self._stabilizing_since = None
+        self._stabilizing_message = ""
         if self._history is None:
             self._begin_history(reason or self._refresh_reason, previous=self._last_snapshot, current=current)
         self._set_state("building", reason=reason)
-        if self.validate:
-            self.validate(current, self._applied)
         content = None
         if self._applied is None and self._build_from_current_summary is not None and not self._startup_summary_checked:
             LOGGER.info("检查现有销量汇总，尝试生成当前版本页面")

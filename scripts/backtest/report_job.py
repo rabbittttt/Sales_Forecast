@@ -153,7 +153,27 @@ class ReportJob:
             raise ValueError('当前报告暂不支持保存方案')
         return self.plans.request(data, scope, info)
 
+    def refresh_view_if_needed(self) -> bool:
+        with self.lock:
+            if self.closed or self.process or not self.report.is_file():
+                return False
+        import report
+        try:
+            updated = report.ensure_view_current(self.report)
+        except (ValueError, OSError) as exc:
+            LOGGER.warning('预测回测视图自动刷新跳过，沿用现有报告：%s', exc)
+            return False
+        if updated:
+            with self.lock:
+                self._file_key = None
+            LOGGER.info('预测回测视图模板已变化，已自动刷新报告页面：%s', self.report)
+        return updated
+
     def run_daily(self, stop, monitor):
+        try:
+            self.refresh_view_if_needed()
+        except Exception:
+            LOGGER.exception('预测回测启动视图刷新失败，沿用现有报告')
         while not stop.is_set():
             try:
                 if monitor.status()['state'] == 'ready':

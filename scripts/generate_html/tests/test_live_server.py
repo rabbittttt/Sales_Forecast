@@ -122,15 +122,23 @@ class InputSnapshotTests(TestCase):
         monitor, build = self.live()
         source = self.orders / "订单.xlsx"
         source.write_bytes(b"PK")
-        with self.assertLogs(live_server.LOGGER, level="ERROR"):
+        with self.assertLogs(live_server.LOGGER, level="INFO") as logs:
             monitor.tick()
+        self.assertFalse(any(record.levelname == "ERROR" for record in logs.records))
+        self.assertEqual(monitor.status()["state"], "stabilizing")
+        self.assertEqual(monitor.status()["error"], "")
         self.assertEqual(monitor.page()[0], b"first")
         self.assertTrue(monitor.status()["previous_result"])
         build.assert_called_once()
+        source.write_bytes(b"PK\x03\x04")
+        with self.assertNoLogs(live_server.LOGGER, level="INFO"):
+            monitor.tick()
+        self.assertEqual(monitor.status()["state"], "stabilizing")
         Workbook().save(source)
         build.return_value = b"new orders"
         monitor.tick()
         self.assertEqual(monitor.page()[0], b"new orders")
+        self.assertEqual(monitor.status()["state"], "ready")
         self.assertEqual(build.call_count, 2)
         (self.orders / "~$订单.xlsx").touch()
         (self.references / FORECAST_SUMMARY_NAME).touch()
@@ -170,10 +178,44 @@ class InputSnapshotTests(TestCase):
             metadata = refresh.forecast_page_metadata(None, self.orders, {})
         self.assertEqual(metadata["source_count"], 2)
         orders.write_bytes(b"")
-        with self.assertLogs(live_server.LOGGER, "ERROR"):
+        with self.assertLogs(live_server.LOGGER, "INFO") as logs:
             monitor.tick()
+        self.assertFalse(any(record.levelname == "ERROR" for record in logs.records))
+        self.assertEqual(monitor.status()["state"], "stabilizing")
         self.assertTrue(monitor.status()["previous_result"])
         self.assertEqual(build.call_count, 3)
+
+    def test_persistent_incomplete_excel_escalates_to_error_after_stabilize_timeout(self):
+        from openpyxl import Workbook
+        self.enterContext(patch.dict(os.environ, {
+            "ORDER_SOURCE_MODE": "excel", "SALES_FORECAST_DATA_DIR": str(self.root / "data"),
+            "VEHICLE_CONFIG_CAMPAIGN_DB": ""}))
+        clock = FakeClock()
+        build = Mock(side_effect=[b"first", b"recovered"])
+        watch = InputProbe(self.orders, (), self.project)
+        monitor = LiveMonitor(self.scan, build, clock=clock, probe=watch,
+                              validate=check_workbooks, scan_interval=60, stabilize_timeout=15.0)
+        monitor.tick()
+        self.assertEqual(monitor.status()["state"], "ready")
+        source = self.orders / "订单.xlsx"
+        source.write_bytes(b"PK")
+        with self.assertLogs(live_server.LOGGER, level="INFO") as logs:
+            monitor.tick()
+        self.assertFalse(any(record.levelname == "ERROR" for record in logs.records))
+        self.assertEqual(monitor.status()["state"], "stabilizing")
+        clock.advance(5.0)
+        with self.assertNoLogs(live_server.LOGGER, level="INFO"):
+            monitor.tick()
+        self.assertEqual(monitor.status()["state"], "stabilizing")
+        clock.advance(11.0)
+        with self.assertLogs(live_server.LOGGER, level="ERROR"):
+            monitor.tick()
+        self.assertEqual(monitor.status()["state"], "error")
+        self.assertTrue(monitor.status()["previous_result"])
+        Workbook().save(source)
+        monitor.tick()
+        self.assertEqual(monitor.status()["state"], "ready")
+        self.assertEqual(monitor.page()[0], b"recovered")
 
     def test_same_length_and_timestamp_replacement_still_wakes_forecast(self):
         from zipfile import ZipFile, ZIP_STORED

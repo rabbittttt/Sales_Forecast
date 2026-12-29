@@ -219,7 +219,7 @@ def render_view(meta, appendix, payload, legacy_brands=None):
     meta = meta.replace('收盘日序 all', '全周期逐日收盘 · 平销逐周起报')
     source = Path(__file__).parent
     brand_map = study.json_text(legacy_brands or {}).replace('<', r'\u003c')
-    return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>预测研究 · 整体回测</title>
+    return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="{VIEW_META}" content="{view_version()}"><title>预测研究 · 整体回测</title>
     <meta name="viewport" content="width=device-width,initial-scale=1"><style>{(source/'report.css').read_text(encoding='utf-8')}{(source/'car_insights.css').read_text(encoding='utf-8')}{(source/'saved_plans.css').read_text(encoding='utf-8')}</style></head>
     <body class="report-page"><h1>预测研究</h1>
     <div class="report-toolbar">
@@ -257,11 +257,55 @@ def render_view(meta, appendix, payload, legacy_brands=None):
     {(source/'report.js').read_text(encoding='utf-8')}</script></body></html>"""
 
 
-def refresh_view():
+VIEW_META = 'forecast-report-view'
+VIEW_FILES = (
+    'report.py', 'report.css', 'car_insights.css', 'saved_plans.css',
+    'car_insights.js', 'weight_search.js', 'saved_plans.js', 'plan_storage.js',
+    'comparison.js', 'portfolio.js', 'report.js', 'lab_engine.py', 'lab_replay.js',
+)
+
+
+def view_version() -> str:
+    """Digest of all embedded report UI/search assets and engine version."""
+    import study
+    source = Path(__file__).parent
+    files_hash = study.digest([source / name for name in VIEW_FILES])
+    return sha256((files_hash + ':' + study.version()).encode('utf-8')).hexdigest()[:16]
+
+
+def read_view_version(path: Path) -> str | None:
+    """Read the embedded view digest from the report head without loading payloads."""
+    try:
+        with path.open('rb') as handle:
+            header = handle.read(4096).decode('utf-8', errors='ignore')
+    except OSError:
+        return None
+    match = re.search(rf'<meta name="{VIEW_META}" content="([0-9a-f]+)">', header)
+    return match[1] if match else None
+
+
+def ensure_view_current(report_path: Path | None = None) -> bool:
+    """Refresh an existing report shell if presentation or search assets changed."""
+    target = report_path or REPORT
+    if not target.is_file():
+        return False
+    expected = view_version()
+    if read_view_version(target) == expected:
+        return False
+    from core.build_lock import file_lock
+    with file_lock(target.parent / '.backtest-stage.lock'):
+        if not target.is_file() or read_view_version(target) == expected:
+            return False
+        refresh_view(target)
+        return True
+
+
+def refresh_view(report_path: Path | None = None):
     """Rebuild the private index only. Its batch links and model outputs stay frozen."""
-    if REPORT.resolve(strict=True) != REPORT:
+    target = report_path or REPORT
+    if target.resolve(strict=True) != target:
         raise ValueError('回测报告路径重定向，已停止刷新')
-    original, chunks, fingerprint = read_shell(REPORT)
+    original, chunks, fingerprint = read_shell(target)
     front, marker, rest = original.partition(DATA_TAG)
     payload, closing, _ = rest.partition('</script>')
     header, details, content = front.partition('<details><summary>口径与样本</summary>')
@@ -292,7 +336,7 @@ def refresh_view():
         appendix = re.sub(r'<details><summary>原分时点汇总与敏感度</summary>.*?</details>\s*',
                           '', appendix, count=1, flags=re.S)
     # Refresh the HTTP shell as well, retaining its frozen chunk indices.
-    online = REPORT.parent / batch[1] / 'online.html'
+    online = target.parent / batch[1] / 'online.html'
     compact = None
     if online.resolve() == online and online.is_file() and isinstance(data.get('inputs'), dict):
         shell = online.read_text(encoding='utf-8')
@@ -305,11 +349,11 @@ def refresh_view():
     stamp = re.search(r'<!--forecast-run [^ ]+ -->', header)
     if stamp:
         html = html.replace('<head>', '<head>' + stamp[0], 1)
-    with tempfile.NamedTemporaryFile(dir=REPORT.parent, delete=False) as handle:
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as handle:
         temporary = Path(handle.name)
     try:
         if chunks:
-            with REPORT.open('rb') as source:
+            with target.open('rb') as source:
                 def blocks():
                     for start, length in chunks:
                         source.seek(start)
@@ -318,7 +362,7 @@ def refresh_view():
         else:
             temporary.write_bytes(html.encode('utf-8'))
         current = sha256()
-        with REPORT.open('rb') as source:
+        with target.open('rb') as source:
             for block in iter(lambda: source.read(1024 * 1024), b''):
                 current.update(block)
         if current.digest() != fingerprint:
@@ -330,7 +374,7 @@ def refresh_view():
             with tempfile.NamedTemporaryFile(dir=online.parent, delete=False) as part:
                 part.write(dynamic_html.encode('utf-8'))
             Path(part.name).replace(online)
-        temporary.replace(REPORT)
+        temporary.replace(target)
     finally:
         temporary.unlink(missing_ok=True)
 
