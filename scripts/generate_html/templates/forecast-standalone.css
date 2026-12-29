@@ -778,7 +778,7 @@ body.forecast-app .module-bar #moduleNav button[aria-current="page"] {
   background:var(--primary-soft); color:var(--primary-strong);
 }
 body.forecast-app .module-bar #moduleNav button[aria-current="page"] {
-  font-weight:700; border-bottom-color:var(--primary);
+  font-weight:700; border-bottom-color:transparent;
 }
 body.forecast-app #moduleNav button .module-icon {opacity:.8}
 body.forecast-app #moduleNav button[aria-current="page"] .module-icon {opacity:1}
