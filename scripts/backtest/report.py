@@ -222,15 +222,17 @@ def render_view(meta, appendix, payload, legacy_brands=None):
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>预测研究 · 整体回测</title>
     <meta name="viewport" content="width=device-width,initial-scale=1"><style>{(source/'report.css').read_text(encoding='utf-8')}{(source/'car_insights.css').read_text(encoding='utf-8')}{(source/'saved_plans.css').read_text(encoding='utf-8')}</style></head>
     <body class="report-page"><h1>预测研究</h1>
-    <nav id="stage-tabs" aria-label="预测阶段"></nav>
-    <div class="mobile-filter-bar"><button type="button" id="filterToggle" aria-expanded="false" aria-controls="filters"><span id="filterSummary"></span><em class="filter-toggle-caret">展开筛选</em></button></div>
-    <section id="filters">
-      <label hidden>阶段<select id="stage"></select></label><label>目标<select id="metric"></select></label>
-      <label>方法<select id="method"></select></label><label>时点范围<select id="point"></select></label>
-      <label>年度<select id="year"></select></label><label>品牌<select id="brand"></select></label>
-      <label>车型或活动<select id="model"></select></label>
-    </section>
-    <div class="report-status"><strong>预测准确率</strong><p class="report-meta">{meta}</p><button type="button" id="basisToggle" class="basis-trigger" hidden>ⓘ 口径说明</button></div>
+    <div class="report-toolbar">
+      <nav id="stage-tabs" aria-label="预测阶段"></nav>
+      <div class="mobile-filter-bar"><button type="button" id="filterToggle" aria-expanded="false" aria-controls="filters"><span id="filterSummary"></span><em class="filter-toggle-caret">展开筛选</em></button></div>
+      <section id="filters">
+        <label hidden>阶段<select id="stage"></select></label><label>目标<select id="metric"></select></label>
+        <label>方法<select id="method"></select></label><label>时点范围<select id="point"></select></label>
+        <label>年度<select id="year"></select></label><label>品牌<select id="brand"></select></label>
+        <label>车型或活动<select id="model"></select></label>
+      </section>
+      <div class="report-status"><strong>预测准确率</strong><p class="report-meta">{meta}</p><button type="button" id="basisToggle" class="basis-trigger" hidden>ⓘ 口径说明</button></div>
+    </div>
     <main id="results"></main>
     <details id="case-list"><summary>逐活动明细</summary>
       <div id="case-filters"><label>偏差方向<select id="direction"><option value="">全部</option><option value="低准确">低准确（&lt;50%）</option><option>高估</option><option>低估</option><option>准确</option><option value="正常">正常（±10% 内）</option><option>未出数</option><option>待结算</option><option>缺实绩</option><option>核对异常</option></select></label>

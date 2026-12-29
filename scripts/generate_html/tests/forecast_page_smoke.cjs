@@ -91,6 +91,11 @@ async function checkResearchNav({page,frame},origin) {
       await embedded.locator('body.section-matrix').waitFor();
       if (width === 1440) {
         const stageBox = await embedded.locator('#stage-tabs').boundingBox();
+        for (const selector of ['#filters', '.report-status']) {
+          const box = await embedded.locator(selector).boundingBox();
+          assert(box.x >= stageBox.x + stageBox.width && box.y >= stageBox.y &&
+            box.y + box.height <= stageBox.y + stageBox.height + 1, selector + ' should fit beside stage tabs');
+        }
         assert(stageBox && Math.abs(stageBox.y + stageBox.height - navBox.y - 121) < 0.5, 'expected stage tabs divider aligned to 121px');
       }
       await view('matrix').waitFor();

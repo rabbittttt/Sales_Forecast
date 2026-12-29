@@ -95,6 +95,11 @@ dialog details {margin-top:14px}
 }
 @media(max-width:840px) {
   :root {--navigation-gutter:12px; --dashboard-gap:12px}
+  .panel>h2 {font-size:13px}
+  td,th {padding:8px 9px}
+  button[data-entry] {min-height:40px}
+}
+@media(max-width:960px) {
   .mobile-filter-bar {display:flex; padding:6px var(--navigation-gutter); background:var(--card); border-bottom:1px solid var(--line)}
   #filterToggle {
     display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; min-height:36px;
@@ -104,14 +109,10 @@ dialog details {margin-top:14px}
   #filterSummary {min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
   .filter-toggle-caret {font-style:normal; color:var(--primary-strong); font-weight:600; flex:none}
   body.report-page:not(.filters-expanded) #filters {display:none}
-  .report-page #filters,#case-filters {
-    grid-template-columns:repeat(2,minmax(0,1fr)); padding-block:8px;
-  }
-  #case-filters {padding-block:0}
+  .report-page #filters {grid-template-columns:repeat(2,minmax(0,1fr)); padding-block:8px}
   .report-page #filters label:has(#model) {grid-column:1/-1}
-  .panel>h2 {font-size:13px}
-  td,th {padding:8px 9px}
-  button[data-entry] {min-height:40px}
+  .report-page #filters:has(label[hidden] #method) label:has(#model) {grid-column:auto}
+  .report-toolbar .report-meta {flex:1; min-width:0}
 }
 @media(max-width:640px) {
   :root {--control-height:44px; --type-table:12px}
@@ -122,7 +123,9 @@ dialog details {margin-top:14px}
 }
 
 /* One column per issue time, with the two launch methods grouped under it. */
-.report-page #filters:has(label[hidden] #method) {grid-template-columns:1fr 1.2fr 1.35fr 1.9fr}
+@media(min-width:961px) {
+  .report-page #filters:has(label[hidden] #method) {grid-template-columns:1fr 1.2fr 1.35fr 1.9fr}
+}
 .heat-title,.heat-tools,.measure,.legend,.legend span,.range {display:flex; align-items:center}
 .heat-title,.heat-tools,.legend {flex-wrap:wrap; gap:8px 16px}
 .heat-title small {font-weight:400}
@@ -165,8 +168,7 @@ dialog details {margin-top:14px}
 .heat.missing {--fill:var(--surface-muted);--text:var(--muted);font-weight:400;font-size:var(--type-note)}
 .heat-foot {margin:8px 0 0}
 @media(max-width:840px) {
-  .report-page #filters:has(label[hidden] #method),#case-filters {grid-template-columns:repeat(2,minmax(0,1fr))}
-  .report-page #filters:has(label[hidden] #method) label:has(#model) {grid-column:auto}
+  #case-filters {grid-template-columns:repeat(2,minmax(0,1fr)); padding-block:0}
   .heat-tools {gap:6px; justify-content:space-between}
   .heat-title {gap:3px 12px}
   .heat-title small {font-size:11px}
@@ -401,30 +403,54 @@ dialog details {margin-top:14px}
 }
 .acc-pill.missing {font-weight:400}
 
-/* Compact inline filter strip in integrated desktop mode */
-@media(min-width:841px){
+/* The stage selector stays visible independently of the expanded mobile filters. */
+.report-toolbar {display:contents}
+.report-toolbar .report-status strong {display:none}
+html:has(.report-toolbar) {scroll-padding-top:calc(var(--navigation-height,56px) + 1px)}
+@media(max-width:960px) {
+  #stage-tabs {position:sticky; top:0; z-index:5}
+}
+@media(min-width:961px) {
+  .report-toolbar {
+    position:sticky; top:0; z-index:5; display:grid;
+    grid-template-columns:auto minmax(0,1fr); grid-template-rows:34px 23px;
+    --filter-gutter:var(--navigation-gutter); background:var(--card);
+  }
+  .report-toolbar #stage-tabs {
+    grid-row:1 / 3; flex-wrap:nowrap;
+  }
+  .report-toolbar #stage-tabs button {height:100%}
   body.integrated.report-page #filters {
-    display:flex; flex-wrap:wrap; align-items:center; gap:8px;
-    min-height:44px; padding:6px var(--navigation-gutter);
-    border-bottom:1px solid var(--line);
+    display:flex; align-items:end; justify-content:flex-end; gap:8px; min-height:0; padding:0 var(--filter-gutter) 0 0;
   }
   body.integrated.report-page #filters label {
-    display:inline-flex; align-items:center; gap:6px; flex:none;
-    height:32px; padding:0 6px 0 10px; border:1px solid var(--control-line);
+    display:inline-flex; align-items:center; gap:6px;
+    height:30px; padding:0 6px 0 10px; border:1px solid var(--control-line);
     border-radius:9px; background:var(--card); color:var(--muted); font-size:12px; white-space:nowrap;
   }
   body.integrated.report-page #filters label[hidden] {display:none}
   body.integrated.report-page #filters select {
-    width:auto; min-width:64px; min-height:28px; height:28px; padding:0 4px 0 2px;
+    width:auto; min-height:28px; height:28px; padding:0 4px 0 2px;
     border:0; background:transparent; color:var(--ink); font-size:12.5px; font-weight:600;
   }
   body.integrated.report-page #filters select:hover {background:transparent}
-  body.integrated.report-page .report-status {
-    min-height:28px; padding:3px var(--navigation-gutter) 4px;
-    border-bottom:1px solid var(--line); background:var(--surface-muted);
+  .report-toolbar .report-status {
+    padding:0 var(--filter-gutter) 0 0; flex-wrap:nowrap; justify-content:flex-end;
+    min-width:0; border-bottom:1px solid var(--line);
   }
-  body.integrated.report-page .report-status strong {display:none}
-  body.integrated.report-page .report-status .report-meta {margin:0 auto 0 0; font-size:11.5px}
+  .report-toolbar .report-meta {
+    margin:0; padding:0; flex:0 1 auto; font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  .report-toolbar .basis-trigger {min-height:20px; padding:0 4px; font-size:11px; background:transparent; border:0; color:var(--primary-strong)}
+}
+@media(min-width:961px) and (max-width:1260px) {
+  .report-toolbar {--filter-gutter:12px}
+  .report-toolbar .report-meta {font-size:11px}
+  .report-toolbar #stage-tabs {padding:0 12px; gap:4px}
+  .report-toolbar #stage-tabs button {padding:0 8px}
+  body.integrated.report-page #filters {gap:4px}
+  body.integrated.report-page #filters label {padding:0 2px 0 5px; gap:2px}
+  body.integrated.report-page #filters select {field-sizing:content; padding:0}
 }
 @media(max-width:840px){
   body.integrated.report-page .report-status .basis-trigger {margin-left:auto; min-height:24px; padding:1px 8px; font-size:11px}
