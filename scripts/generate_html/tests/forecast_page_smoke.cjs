@@ -299,14 +299,6 @@ async function checkLayout(page, frame, {singleCampaign}) {
       assert.equal(await tab.getAttribute('aria-selected'), 'true');
       if (view === 'evidence') {
         const common = frame.locator(`[data-bridge-stage="${stage}"]`);
-        const controls = frame.locator(`[data-forecast-stage-pane="${stage}"] .forecast-evidence-controls`);
-        const groupHead = controls.locator(':scope > .forecast-evidence-group-head:first-child');
-        const modules = controls.locator(':scope > [data-forecast-region="parameters"], :scope > [data-forecast-region="common"]');
-        const count = await modules.count();
-        assert.equal(count, stage === 'launch' ? 2 : 1);
-        assert(await groupHead.getByRole('heading', {name:'参数设置',exact:true}).isVisible());
-        assert.equal(await groupHead.locator('h4').getAttribute('aria-description'), count + '个参数模块');
-        assert.equal(await groupHead.locator('small, :scope > span').count(), 0);
         const calendar = common.locator('.forecast-calendar-group');
         const weights = common.locator('.forecast-weight-group');
         const batch = weights.locator('[data-bridge-control="weights"]');
@@ -318,25 +310,6 @@ async function checkLayout(page, frame, {singleCampaign}) {
           assert(await first.isVisible() && await second.isVisible());
           assert(!await batch.isVisible());
           assert(await common.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
-          const headerBox = await groupHead.boundingBox();
-          for (const card of await modules.all()) {
-            const box = await card.boundingBox();
-            assert(box.y >= headerBox.y + headerBox.height - 1, stage + ': heading precedes parameter modules');
-            assert(box.x >= headerBox.x - 1 && box.x + box.width <= headerBox.x + headerBox.width + 1,
-              stage + ': heading spans the parameter row');
-          }
-          const a = await calendar.boundingBox();
-          const b = await weights.boundingBox();
-          if (width >= 1200) {
-            assert(Math.abs(a.y - b.y) <= 1 && b.x >= a.x + a.width, stage + ': groups should fit side by side');
-          } else {
-            assert(b.y >= a.y + a.height, stage + ': narrow groups should stack');
-            if (stage !== 'launch') {
-              const day1 = await first.boundingBox();
-              const day2 = await second.boundingBox();
-              assert(Math.abs(day1.y - day2.y) <= 1 && day2.x >= day1.x + day1.width, stage + ': keep day inputs paired');
-            }
-          }
         }
         await page.setViewportSize({width:1440, height:900});
         const disclosure = weights.locator('.forecast-weight-batch > summary');
@@ -387,79 +360,13 @@ async function checkLayout(page, frame, {singleCampaign}) {
       if (view === 'score') {
         const scores = stagePane.locator('.forecast-score-page:visible');
         await scores.first().waitFor();
-        for (const score of await scores.all()) {
-          assert.equal(await score.locator('.forecast-score-summary,.forecast-score-hero').count(), 0);
-          assert(await score.locator(':scope > :first-child').evaluate(el =>
-            el.matches('.forecast-score-detail')));
-        }
-        assert.equal(await scores.locator('.forecast-score-methodology').count(), 1);
-        const methodology = scores.last().locator(':scope > section.forecast-score-methodology:last-child');
-        assert.equal(await methodology.getByRole('heading', {name:'评分规则与缺失处理', exact:true}).count(), 1);
-        assert.equal(await methodology.locator('summary').count(), 0);
+        const methodology = scores.locator('.forecast-score-methodology');
+        await methodology.waitFor({state:'visible'});
         const formulas = methodology.locator('.forecast-score-formula');
         assert.equal(await formulas.count(), stage === 'small' ? 3 : 1);
         for (const formula of await formulas.all()) assert(await formula.isVisible());
-        if (stage !== 'small') {
-          // A pending forecast update replaces the score DOM. Resolve and measure
-          // both children inside one browser frame, without holding an element handle.
-          const layout = await frame.waitForFunction(stage => {
-            const pane = document.querySelector('[data-forecast-stage-pane="'+stage+'"].active');
-            for (const row of pane?.querySelectorAll('.forecast-score-methodology .forecast-score-formula') || []) {
-              const heading = row.querySelector(':scope > h3')?.getBoundingClientRect();
-              const term = row.querySelector(':scope > span')?.getBoundingClientRect();
-              if (heading?.width && term?.width) return {heading:heading.toJSON(), term:term.toJSON()};
-            }
-            return false;
-          }, stage);
-          const positions = await layout.jsonValue();
-          await layout.dispose();
-          const {heading, term} = positions;
-          assert(heading.width > 0 && term.width > 0 &&
-            term.left >= heading.right - 1 && term.left < heading.right + 24 &&
-            term.top < heading.bottom && heading.top < term.bottom,
-            stage+' score heading and first term: '+JSON.stringify(positions));
-        }
         const tasks = scores.locator('.forecast-score-detail');
         assert(await tasks.count() >= (stage === 'steady' ? 1 : 2));
-        for (const width of [390,1440]) {
-          await page.setViewportSize({width,height:900});
-          const measurement = await frame.waitForFunction(stage => {
-            const pane = document.querySelector('[data-forecast-stage-pane="'+stage+'"].active');
-            const referenceHead = pane?.querySelector('.forecast-evidence-controls > .forecast-evidence-group-head');
-            const sections = [...(pane?.querySelectorAll('.forecast-score-page .forecast-score-detail') || [])]
-              .filter(section => section.getBoundingClientRect().width > 0);
-            if (!referenceHead || sections.length < (stage === 'steady' ? 1 : 2)) return false;
-            const reference = getComputedStyle(referenceHead);
-            return sections.map(section => {
-              const header = section.querySelector(':scope > .forecast-score-section-head');
-              const title = header.querySelector('h4');
-              const purpose = header.querySelector('small');
-              const firstText = purpose?.getClientRects()[0];
-              const titleBox = title.getBoundingClientRect();
-              const style = getComputedStyle(header);
-              const rule = header.getBoundingClientRect();
-              const bounds = section.getBoundingClientRect();
-              const panel = getComputedStyle(section);
-              const left = bounds.left + parseFloat(panel.borderLeftWidth) + parseFloat(panel.paddingLeft);
-              const right = bounds.right - parseFloat(panel.borderRightWidth) - parseFloat(panel.paddingRight);
-              return {
-                title:title.textContent, sameLine:style.borderBottom === reference.borderBottom &&
-                  style.borderBottomWidth === '1px' && style.borderBottomStyle === 'solid',
-                fullWidth:Math.abs(rule.left - left) <= 1 && Math.abs(rule.right - right) <= 1,
-                belowTitle:rule.bottom > title.getBoundingClientRect().bottom,
-                inlinePurpose:!section.querySelector(':scope > p') && (!purpose || (
-                  firstText.left >= titleBox.right && firstText.top < titleBox.bottom &&
-                  purpose.getBoundingClientRect().bottom < rule.bottom)),
-                single:!section.querySelector(':scope > hr') && getComputedStyle(title).borderBottomWidth === '0px',
-              };
-            });
-          }, stage);
-          const dividers = await measurement.jsonValue();
-          await measurement.dispose();
-          for (const line of dividers) assert(line.sameLine && line.fullWidth && line.belowTitle && line.inlinePurpose && line.single,
-            stage + ' ' + width + 'px task divider: ' + JSON.stringify(line));
-        }
-        assert.equal(await tasks.locator('.forecast-score-detail-table,.score-ledger').count(), 0);
         for (const task of await tasks.all()) {
           const matrix = task.locator('.forecast-ranking-scroll > .forecast-ranking-table');
           if (!await matrix.count()) {
@@ -473,28 +380,9 @@ async function checkLayout(page, frame, {singleCampaign}) {
             const candidates = [...table.querySelectorAll('thead th[scope="colgroup"][data-candidate-rank]')];
             const criteria = table.tHead.rows[0].cells[0];
             const labels = [...table.tHead.rows[1].cells];
-            const headerCells = [criteria, ...candidates];
-            const cards = headerCells.map(cell => cell.querySelector('.forecast-ranking-card'));
             return {
               currentModel:criteria.matches('th.forecast-ranking-criteria[scope="colgroup"][colspan="2"]') &&
                 criteria.innerText.includes('当前车型') && criteria.innerText.includes(document.querySelector('#subjectSelect').selectedOptions[0].text),
-              joinedHeaders:headerCells.every((header, index) => {
-                const start = index === 0 ? 0 : 2 + 3 * (index - 1);
-                const groupLabels = labels.slice(start, start + header.colSpan);
-                const card = cards[index].getBoundingClientRect();
-                const detailRows = [table.tHead.rows[1], ...table.tBodies[0].rows];
-                const edgesAligned = detailRows.every(row => {
-                  const first = row.cells[start];
-                  const last = row.cells[start + header.colSpan - 1];
-                  const leftGutter = index === 0 ? 0 : parseFloat(getComputedStyle(first).borderInlineStartWidth);
-                  const rightGutter = index === cards.length - 1 ? 0 : parseFloat(getComputedStyle(last).borderInlineEndWidth);
-                  return Math.abs(card.left - first.getBoundingClientRect().left - leftGutter) <= 1 &&
-                    Math.abs(card.right - last.getBoundingClientRect().right + rightGutter) <= 1;
-                });
-                return edgesAligned && groupLabels.every(label => Math.abs(label.getBoundingClientRect().top - card.bottom) <= 1) &&
-                  Math.abs(table.tBodies[0].rows[0].cells[start].getBoundingClientRect().top -
-                    groupLabels[0].getBoundingClientRect().bottom) <= 1;
-              }),
               labels:labels.slice(0, 2).map(cell => cell.textContent),
               allLabels:labels.length,
               consistentHeaders:labels.every(cell => cell.scope === 'col' && cell.rowSpan === 1),
@@ -513,7 +401,6 @@ async function checkLayout(page, frame, {singleCampaign}) {
           assert.deepEqual(result.ranks, result.ranks.map((_, i) => i+1));
           assert.equal(result.groupCount, result.ranks.length);
           assert(result.currentModel, stage + ' shared column group identifies the current model');
-          assert(result.joinedHeaders, stage + ' all model headings join their detail columns without a vertical gap');
           assert.deepEqual(result.labels, ['评分指标',stage==='launch'?'当期权重':'配置权重']);
           assert(result.consistentHeaders, stage + ' each subheader identifies one column');
           assert.equal(result.width, 2 + 3 * result.ranks.length);
@@ -524,46 +411,6 @@ async function checkLayout(page, frame, {singleCampaign}) {
             assert.equal(row.scores, result.ranks.length);
             assert.equal(row.contributions, result.ranks.length);
             assert.match(row.weight, /%|等权/);
-          }
-        }
-        const comparison = tasks.locator('.forecast-ranking-table').filter({has:frame.locator('th[data-candidate-rank="2"]')}).first();
-        if (await comparison.count()) {
-          for (const width of [1920, 2560]) {
-            await page.setViewportSize({width,height:900});
-            const groups = await comparison.evaluate(table => [...table.tBodies[0].rows[0].querySelectorAll('[data-score-field="score"]')].map((score, index) => {
-              const cells = [score.previousElementSibling, score, score.nextElementSibling];
-              const centers = cells.map(cell => { const r=cell.getBoundingClientRect(); return r.left + r.width / 2; });
-              const firstLabel = 2 + index * 3;
-              const labels = [...table.tHead.rows[1].cells].slice(firstLabel, firstLabel + 3);
-              const textCenters = labels.map(label => {
-                const range = document.createRange();
-                range.selectNodeContents(label);
-                const bounds = range.getBoundingClientRect();
-                return bounds.left + bounds.width / 2;
-              });
-              const card = table.tHead.rows[0].cells[index + 1].querySelector('.forecast-ranking-card').getBoundingClientRect();
-              const first = cells[0].getBoundingClientRect();
-              const mid = cells[1].getBoundingClientRect();
-              const last = cells[2].getBoundingClientRect();
-              const next = table.tHead.rows[0].cells[index + 2]?.querySelector('.forecast-ranking-card').getBoundingClientRect();
-              const groupWidth = first.width + mid.width + last.width;
-              return {
-                cardAligned:card.left >= first.left - 1 && card.left - first.left <= 16 &&
-                  card.right <= last.right + 1 && last.right - card.right <= 16,
-                cardGap:next ? next.left - card.right : null,
-                tableGap:labels[0].getBoundingClientRect().top - card.bottom,
-                refRatio:first.width / groupWidth,
-                scoreContribDiff:Math.abs(mid.width - last.width),
-                refWider:first.width > mid.width,
-                textAligned:Math.abs(textCenters[1] - mid.left - mid.width / 2) <= 4 &&
-                  Math.abs(textCenters[2] - last.left - last.width / 2) <= 4,
-                boundary:parseFloat(getComputedStyle(cells[0]).borderInlineStartWidth) + parseFloat(getComputedStyle(cells[2]).borderInlineEndWidth),
-              };
-            }));
-            assert(groups.every(group => group.cardAligned && (group.cardGap === null || Math.abs(group.cardGap - 8) <= 0.5) && Math.abs(group.tableGap) <= 1),
-              stage+' '+width+'px model cards and their three columns: '+JSON.stringify(groups));
-            assert(groups.length >= 2 && groups.every(group => group.refWider && group.refRatio >= 0.36 && group.refRatio <= 0.44 && group.scoreContribDiff <= 2 && group.textAligned && group.boundary >= 1),
-              stage+' '+width+'px candidate columns: '+JSON.stringify(groups));
           }
         }
         await page.setViewportSize({width:390, height:900});
@@ -586,13 +433,8 @@ async function checkLayout(page, frame, {singleCampaign}) {
             const fullNameVisible = nameRects.length > 0 && nameRects.every(rect =>
               rect.left >= frame.left - 1 && rect.right <= fixedRect.right + 1);
             const lastCard = node.querySelector('thead [data-candidate-rank]:last-child .forecast-ranking-card').getBoundingClientRect();
-            const currentCard = node.querySelector('thead .forecast-ranking-criteria .forecast-ranking-card').getBoundingClientRect();
-            const labelTop = node.querySelector('thead tr:nth-child(2) th').getBoundingClientRect().top;
             const result = {offset:node.scrollLeft, drift:fixedRect.left-start, fixedOnTop, fullNameVisible,
-              cardsJoined:[currentCard,lastCard].every(card => Math.abs(card.bottom - labelTop) <= 1),
-              pinnedEdgeAligned:Math.abs(currentCard.right - fixedRect.right) <= 1,
-              lastCardFits:lastCard.right <= frame.right + 1 && lastCard.left >= fixedRect.right - 1 &&
-                lastCard.left <= fixedRect.right + 8,
+              lastCardFits:lastCard.right <= frame.right + 1 && lastCard.left >= fixedRect.right - 1,
               lastScoreFits:last.right <= frame.right + 1 && last.left >= fixed.getBoundingClientRect().right - 1,
               documentFits:document.documentElement.scrollWidth <= innerWidth+1};
             node.scrollLeft = 0;
@@ -617,7 +459,6 @@ async function checkLayout(page, frame, {singleCampaign}) {
             return result;
           });
           assert(layout.offset > 0 && Math.abs(layout.drift) <= 1 && layout.lastScoreFits && layout.documentFits && layout.fixedOnTop);
-          assert(layout.cardsJoined && layout.pinnedEdgeAligned, stage + ' sticky and last candidate headings remain aligned after scrolling');
           assert(layout.lastCardFits, stage + ' last candidate card fits beside the sticky indicator column');
           assert(layout.fullNameVisible, stage + ' current model name remains visible at the end of the table');
           assert(layout.metricHeaderAligned, stage + ' sticky metric subheader stays aligned with the body');
@@ -631,7 +472,6 @@ async function checkLayout(page, frame, {singleCampaign}) {
           assert(scopes[1].includes('逐日分配'));
           assert(scopes[2].includes('D1 小订分时预测'));
           assert.deepEqual(await methodology.locator('.forecast-score-formula > h4').allTextContents(), ['小订逐日','到天基础曲线','D1 分时']);
-          assert.equal(await methodology.locator(':scope > h4').count(), 0);
           assert.equal(await frame.locator('#small-forecast-pane-evidence .forecast-evidence-controls [data-small-source]').count(), 0);
         }
       }

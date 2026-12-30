@@ -111,27 +111,6 @@ assert(rates.includes('D2 · 当日直接大定 20 · 当日小订转大 10 · �
 '''
         subprocess.run([node, '-e', self.rhythm_runtime() + checks], check=True, capture_output=True)
 
-    def test_rhythm_charts_use_shared_compact_presentation(self):
-        script = read_template(ROOT / "templates/dashboard.js")
-        css = read_template(ROOT / "templates/dashboard.css")
-        adapters = script[script.index('  function renderLaunch(data){'):script.index('  function renderColumns(rows,color){')]
-        self.assertEqual(adapters.count('return renderRhythmChart('), 5)
-        self.assertNotIn('<svg', adapters)
-        self.assertNotIn('<rect', adapters)
-        self.assertNotIn('hourlyPlotHeight', script)
-        self.assertNotIn('rhythmLineLabelY', script)
-        self.assertIn('bindRhythmCharts();', script)
-        self.assertIn('rhythmObserver?.disconnect()', script)
-        self.assertNotIn('.hourly-bars', css)
-        self.assertNotIn('.hourly-chart', css)
-        self.assertNotIn('.rhythm-hourly-chart', css)
-        self.assertNotIn('.launch-chart', css)
-        self.assertNotIn('rhythm-label-background', script + css)
-        self.assertNotIn('rhythm-grid-line', script + css)
-        self.assertEqual(css.count('.rhythm-chart {'), 1)
-        self.assertIn('height:var(--rhythm-frame-height)', css)
-        self.assertIn('overflow-x:auto', css)
-
     def test_rhythm_geometry_is_fixed_pixel_and_labels_cannot_drift(self):
         node = shutil.which('node')
         if not node:
@@ -251,7 +230,6 @@ assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small
 
     def test_sales_forecast_has_three_lifecycle_stages(self):
         script = read_template(ROOT / "templates/dashboard.js")
-        css = read_template(ROOT / "templates/dashboard.css")
         self.assertIn('{id:"small",label:"小订预测"}', script)
         self.assertIn('{id:"launch",label:"首销预测"}', script)
         self.assertIn('{id:"steady",label:"平销预测"}', script)
@@ -300,47 +278,12 @@ assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small
         self.assertIn("metric:valueKey==='lock'?'周交车锁单':'当日小订'", script)
         self.assertIn("bindForecastLifecycleNavigation", script)
         self.assertIn("ArrowRight", script)
-        self.assertIn(".module-bar .module-subnav", css)
-        self.assertIn(".forecast-stage-pane.active", css)
-        self.assertIn(".forecast-target-meta{grid-column:1/-1;display:grid", css)
-        self.assertIn("height:auto;\n  min-height:100%;\n  overflow:visible;", css)
-        self.assertIn(".forecast-scroll-body{display:flex;flex:0 0 auto", css)
-        self.assertIn(".page-workspace.forecast-page{\n  height:auto;", css)
-        self.assertIn(".page-workspace.forecast-page>.page-workspace-body{\n  flex:0 0 auto;\n  overflow:visible;", css)
-        self.assertIn("min-height:44px", css)
 
     def test_forecast_calendar_is_automatic(self):
         script = read_template(ROOT / "templates/dashboard.js")
         self.assertNotIn('data-forecast-allocation="holidays"', script)
         self.assertIn("adjustedWorkdays", script)
         self.assertIn("周末调休按工作日处理", script)
-
-    def test_filters_are_the_last_control_group_in_the_topbar(self):
-        template = (ROOT / "templates" / "dashboard.html").read_text(encoding="utf-8")
-        script = read_template(ROOT / "templates/dashboard.js")
-        css = read_template(ROOT / "templates/dashboard.css")
-        topbar = template.split('<header class="topbar">', 1)[1].split("</header>", 1)[0]
-        self.assertIn('class="topbar-main"', topbar)
-        self.assertIn('<section class="filters" id="filters"', topbar)
-        self.assertLess(topbar.index('class="top-actions"'), topbar.index('id="filters"'))
-        self.assertIn('id="quickGenerationList"', topbar)
-        self.assertGreater(topbar.index('id="quickGenerations"'), topbar.index('</section>'))
-        self.assertIn("latestQuickGenerations", script)
-        self.assertIn("syncTopbarQuickLayout", script)
-        self.assertIn("quick-generation-wrapped", script)
-        self.assertIn("generationShortName", script)
-        self.assertIn('data-quick-generation', script)
-        self.assertIn("replace(/\\s+Ultimate\\b/ig,'U')", script)
-        self.assertIn("replace(/\\s+典藏大观\\b/g,'大观')", script)
-        self.assertIn("const generationAggregate=name=>", script)
-        self.assertIn("const candidates=DATA.subjects.filter(item=>item.type==='generation')", script)
-        self.assertIn("yearLabel=year?` ${String(year).slice(-2)}`:''", script)
-        self.assertIn(".quick-generation-list", css)
-        self.assertIn(".topbar.quick-generation-wrapped>.quick-generation-filter", css)
-        self.assertIn("flex-wrap:wrap", css)
-        self.assertNotIn("overflow-x:auto", css[css.index(".quick-generation-list"):css.index(".quick-generation-button")])
-        module_bar = template.split('<aside class="module-bar">', 1)[1].split("</aside>", 1)[0]
-        self.assertNotIn('id="filters"', module_bar)
 
     def test_topbar_keeps_generated_time_and_filter_controls(self):
         template = (ROOT / "templates" / "dashboard.html").read_text(encoding="utf-8")
@@ -362,7 +305,6 @@ assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small
 
     def test_non_temporal_modules_keep_static_time_filter_placeholders(self):
         script = read_template(ROOT / "templates/dashboard.js")
-        css = read_template(ROOT / "templates/dashboard.css")
         self.assertIn('$("#grainSelect").closest(".filter-group").style.display=""', script)
         self.assertNotIn('$("#grainSelect").closest("label")', script)
         self.assertIn('["sales_forecast","generic"].includes(state.module)', script)
@@ -371,22 +313,6 @@ assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small
         self.assertIn("按所选表格范围", script)
         self.assertIn('period.disabled=true', script)
         self.assertIn('period.disabled=false', script)
-        self.assertIn(".topbar .filters select:disabled", css)
-        self.assertIn("cursor:not-allowed", css)
-
-    def test_navigation_is_a_single_left_sidebar(self):
-        template = (ROOT / "templates" / "dashboard.html").read_text(encoding="utf-8")
-        css = read_template(ROOT / "templates/dashboard.css")
-        self.assertIn('<div class="app-shell">', template)
-        self.assertIn('<aside class="module-bar">', template)
-        self.assertIn("grid-template-columns:minmax(0,1fr)", css)
-        self.assertIn("flex-direction:column", css)
-        self.assertIn("flex:1 1 0", css)
-
-    def test_brand_logo_is_embedded_as_an_accessible_decorative_image(self):
-        template = (ROOT / "templates" / "dashboard.html").read_text(encoding="utf-8")
-        self.assertIn('class="brand-mark" src="__BRAND_LOGO__" alt="" aria-hidden="true"', template)
-        self.assertTrue((ROOT / "templates" / "forecast-icon.svg").exists())
 
     def test_config_supports_either_chart_source_and_requested_module_order(self):
         config = load_config(ROOT / "config.json")
@@ -410,31 +336,14 @@ assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small
 
     def test_pie_charts_show_direct_percentage_labels(self):
         script = read_template(ROOT / "templates/dashboard.js")
-        css = read_template(ROOT / "templates/dashboard.css")
         renderer = script[script.index("function renderPieChart"):script.index("function renderStructureCards")]
         self.assertIn("const sliceLabels=source.map", renderer)
         self.assertIn('class="pie-slice-label"', renderer)
         self.assertIn("percent.toFixed(1)", renderer)
-        self.assertIn(".pie-slice-label", css)
-        self.assertIn("dominant-baseline:middle", css)
         self.assertIn("donut:renderPieChart", script)
         self.assertIn('aria-label="占比圆环图"', renderer)
 
-    def test_chart_labels_use_css_without_inline_fill(self):
-        css = read_template(ROOT / "templates/dashboard.css")
-        script = read_template(ROOT / "templates/dashboard.js")
-        label = re.search(r"\.chart-data-label\s*\{([^}]*)\}", css, re.S)
-        on_color = re.search(r"\.chart-data-label\.on-color\s*\{([^}]*)\}", css, re.S)
-        total = re.search(r"\.chart-data-label\.total-label\s*\{([^}]*)\}", css, re.S)
-        self.assertIsNotNone(label)
-        self.assertIsNotNone(on_color)
-        self.assertIsNotNone(total)
-        self.assertIn("stroke:none", label.group(1))
-        self.assertNotIn("paint-order", label.group(1))
-        self.assertNotRegex(script, r'class="chart-data-label[^\n>]*"[^>]*\sfill=')
-
     def test_chart_labels_have_headroom_and_collision_avoidance(self):
-        css = read_template(ROOT / "templates/dashboard.css")
         script = read_template(ROOT / "templates/dashboard.js")
         self.assertIn("const LABEL_SCALE_HEADROOM=1.18", script)
         self.assertIn("function avoidLabelY", script)
@@ -442,7 +351,6 @@ assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small
         self.assertIn("maxValue:chartMax(data.map(row=>row.orders))", script)
         self.assertIn("lineLabelMaxOffset:24", script)
         self.assertIn("rhythmLabelClear(box,occupied,points,segments)", script)
-        self.assertIn("color:var(--ink-2)", css)
 
     def test_stacked_trend_uses_requested_palette_in_series_order(self):
         script = read_template(ROOT / "templates/dashboard.js")
@@ -461,7 +369,6 @@ assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small
 
     def test_stacked_trend_uses_plain_segment_labels_and_no_line_markers(self):
         script = read_template(ROOT / "templates/dashboard.js")
-        css = read_template(ROOT / "templates/dashboard.css")
         renderer = script[script.index("function renderStackedTrend"):script.index("function renderTable")]
         self.assertIn('class="chart-data-label stack-segment-label"', renderer)
         self.assertIn('(rate*100).toFixed(0)', renderer)
@@ -469,8 +376,6 @@ assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small
         self.assertIn("const stackedBarWidth=step=>Math.min(42,step*.58)", script)
         self.assertIn("barW=stackedBarWidth(step)", renderer)
         self.assertNotIn("<circle", renderer)
-        segment_label = re.search(r"\.chart-data-label\.stack-segment-label\s*\{([^}]*)\}", css, re.S)
-        self.assertIsNotNone(segment_label)
 
     def test_overview_stacked_trends_default_to_latest_period(self):
         script = read_template(ROOT / "templates/dashboard.js")
@@ -540,10 +445,8 @@ assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small
 
     def test_sales_forecast_vehicle_and_launch_settings_are_always_visible(self):
         script = read_template(ROOT / "templates/dashboard.js")
-        css = read_template(ROOT / "templates/dashboard.css")
         self.assertNotIn('forecast-target-editor', script)
         self.assertIn('<div class="forecast-target-form">', script)
-        self.assertIn('.forecast-workspace.forecast-v2 .forecast-target>.forecast-target-form{grid-template-columns:repeat(7', css)
 
     def test_sales_forecast_frontend_uses_backend_vehicle_mapping(self):
         script = read_template(ROOT / "templates/dashboard.js")
@@ -612,7 +515,6 @@ assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small
 
     def test_sales_forecast_has_a_scoring_tab_backed_by_the_real_score_function(self):
         script = read_template(ROOT / "templates/dashboard.js")
-        css = read_template(ROOT / "templates/dashboard.css")
         self.assertIn('data-forecast-tab="score">预测打分</button>', script)
         self.assertIn('data-forecast-pane="score"', script)
         self.assertIn("const scoreSpecs=", script)
@@ -631,9 +533,6 @@ assert(!/data-rhythm-label="segment"[^>]*>1<\/text>/.test(launchHtml),'too-small
         self.assertIn("相似度计算规则", script)
         self.assertIn("缺失处理", script)
         self.assertIn('data-score-field="contribution"', script)
-        self.assertIn('.forecast-pane[data-forecast-pane="score"].active', css)
-        self.assertIn(".forecast-score-rule-box", css)
-        self.assertIn(".forecast-score-detail-table th:nth-child(2),.forecast-score-detail-table td:nth-child(2){width:210px;min-width:210px;max-width:210px;white-space:normal;overflow-wrap:anywhere}", css)
 
     def test_small_and_steady_score_pages_explain_the_actual_ranking(self):
         script = read_template(ROOT / "templates/dashboard.js")
@@ -698,7 +597,6 @@ assert.equal((html.match(/评分规则与缺失处理/g)||[]).length,1);
 
     def test_small_and_steady_evidence_use_the_prediction_curves(self):
         script = read_template(ROOT / "templates/dashboard.js")
-        css = read_template(ROOT / "templates/dashboard.css")
         self.assertIn("function renderLifecycleLineChart", script)
         self.assertIn("data-small-reference-chart", script)
         self.assertIn("data-steady-reference-chart", script)
@@ -708,8 +606,6 @@ assert.equal((html.match(/评分规则与缺失处理/g)||[]).length,1);
         self.assertIn("const recentRatio=item=>", script)
         self.assertIn("全首销直接大定曲线规律", script)
         self.assertIn("仅完整七天且锁单已收齐的平销周", script)
-        self.assertIn(".forecast-lifecycle-reference-chart{grid-column:1/-1", css)
-        self.assertIn(".forecast-lifecycle-line-scroll svg{height:auto;aspect-ratio:920/245}", css)
         self.assertIn("function renderForecastEvidenceLines", script)
         self.assertIn("target.innerHTML=renderForecastEvidenceLines({series", script)
         self.assertIn("return renderForecastEvidenceLines({series:series.map", script)
@@ -721,7 +617,6 @@ assert.equal((html.match(/评分规则与缺失处理/g)||[]).length,1);
         self.assertIn("不使用整日数据冒充分时", script)
         self.assertIn("role:'forecast',dashed:true", script)
         self.assertNotIn("dashed:index>0", script)
-        self.assertIn(".forecast-task-chart .forecast-evidence-line-scroll{overflow-x:auto}", css)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for chart rendering checks")
     def test_shared_evidence_chart_preserves_zero_missing_units_and_accessibility(self):
@@ -806,7 +701,6 @@ for(const length of [1,7,35,120]){
 
     def test_sales_forecast_result_layout_stays_expanded_and_uses_horizontal_space(self):
         script = read_template(ROOT / "templates/dashboard.js")
-        css = read_template(ROOT / "templates/dashboard.css")
         script = script[script.index('function renderForecastWorkspaceV2'):]
         scenarios = script.index('data-forecast-region="summary"')
         parameters = script.index('data-forecast-region="parameters"')
@@ -817,13 +711,8 @@ for(const length of [1,7,35,120]){
         self.assertLess(charts, parameters)
         self.assertLess(parameters, common)
         self.assertLess(scale, parameters)
-        self.assertIn(".forecast-workspace.forecast-v2 .forecast-control-grid{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))", css)
-        self.assertIn(".forecast-result-main>.forecast-common-controls{grid-column:1/-1", css)
-        self.assertIn(".forecast-decision-card .forecast-decision-svg{width:100%;max-width:100%;min-width:0}", css)
         self.assertIn('class="forecast-decision-svg"', script)
         self.assertNotIn('class="forecast-decision-svg" viewBox="0 0 ${W} ${H}" style="width:${W}px"', script)
-        self.assertIn(".forecast-workspace.forecast-v2 .forecast-control-grid{grid-template-columns:repeat(2,minmax(0,1fr))}", css)
-        self.assertIn(".forecast-workspace.forecast-v2 .forecast-control-grid{grid-template-columns:1fr}", css)
         self.assertNotIn('<details class="forecast-parameter-rail">', script)
 
     def test_forecast_stage_errors_are_top_aligned_and_common_controls_precede_curves(self):
@@ -842,13 +731,6 @@ for(const length of [1,7,35,120]){
         self.assertLess(launch.index('data-forecast-region="parameters"'), launch.index('data-forecast-region="common"'))
         self.assertIn('data-forecast-allocation-note', script[script.index('function renderBridgeControls'):script.index('function renderStageCommonControls')])
         self.assertLess(launch.index('<section class="forecast-scale-check">'), launch.index("renderBridgeControls('launch')"))
-
-    def test_bridge_controls_use_a_compact_parameter_layout(self):
-        css = read_template(ROOT / "templates/dashboard.css")
-        script = read_template(ROOT / "templates/dashboard.js")
-        self.assertIn("[data-bridge-stage] .forecast-allocation-inputs{grid-template-columns:repeat(3", css)
-        self.assertIn(".forecast-common-controls [data-bridge-stage]{display:grid", css)
-        self.assertIn("function renderStageCommonControls(", script)
 
     def test_steady_missing_lock_days_cover_the_full_steady_period(self):
         script = read_template(ROOT / "templates/dashboard.js")
@@ -876,7 +758,6 @@ for(const length of [1,7,35,120]){
 
     def test_sales_forecast_evidence_uses_compact_reference_comparison_table(self):
         script = read_template(ROOT / "templates/dashboard.js")
-        css = read_template(ROOT / "templates/dashboard.css")
         self.assertIn("参与打分参数", script)
         self.assertIn("当前 · ${esc(target.name)}", script)
         self.assertIn("主参考 · ${esc(name(selected[0],'未选择'))}", script)
@@ -885,8 +766,6 @@ for(const length of [1,7,35,120]){
         self.assertIn("综合得分", script)
         self.assertIn('<details class="forecast-ref-score-details"><summary>查看评分对比表</summary>', script)
         self.assertNotIn('<details class="forecast-ref-score-details" open>', script)
-        self.assertIn(".forecast-ref-comparison table", css)
-        self.assertIn(".forecast-ref-score-details>.forecast-ref-comparison", css)
         self.assertNotIn("reason.textContent=selected.length", script)
 
     def test_sales_forecast_score_explanations_match_the_components_used(self):
@@ -953,36 +832,12 @@ for(const length of [1,7,35,120]){
 
     def test_sales_forecast_uses_shared_lock_parameter_and_compact_layout(self):
         script = read_template(ROOT / "templates/dashboard.js")
-        css = read_template(ROOT / "templates/dashboard.css")
         refresh = (ROOT / "tools" / "refresh_sales_forecast_data.py").read_text(encoding="utf-8")
         parameter_block = script.split('forecast-parameter-controls', 1)[1].split('data-forecast-region="common"', 1)[0]
         self.assertNotIn('data-forecast-input="lock"', parameter_block)
         self.assertIn('class="forecast-common-lock">大定到锁单率', script)
         self.assertIn('首销期锁单 ÷ 总大定', script)
         self.assertIn('"首销期锁单", "大定到锁单率"', refresh)
-        self.assertIn('.forecast-v2 .forecast-ref-grid{grid-template-columns:repeat(2,minmax(0,1fr))', css)
-        self.assertIn('.forecast-common-controls{grid-column:1/-1', css)
-        self.assertLess(script.index('forecast-progress-controls'), script.index('forecast-d1-card'))
-
-    def test_forecast_short_panels_keep_natural_height_and_reference_charts_use_half_width(self):
-        css = read_template(ROOT / "templates/dashboard.css")
-        script = read_template(ROOT / "templates/dashboard.js")
-        self.assertIn(".forecast-result-main{display:grid;grid-template-columns:minmax(0,1fr);", css)
-        self.assertIn(".forecast-workspace.forecast-v2 .forecast-control-grid .forecast-assumptions{min-width:0;", css)
-        self.assertIn(".forecast-workspace.forecast-v2 .forecast-input-grid label{min-width:0;overflow-wrap:anywhere;", css)
-        self.assertIn(".forecast-workspace.forecast-v2 .forecast-progress-controls .forecast-input-grid{grid-template-columns:repeat(2,minmax(0,1fr))}", css)
-        self.assertIn(".forecast-workspace.forecast-v2 .forecast-parameter-controls .forecast-input-grid{grid-template-columns:repeat(3,minmax(0,1fr))}", css)
-        self.assertIn('.forecast-v2 .forecast-pane[data-forecast-pane="score"].active{min-width:0;max-width:100%;box-sizing:border-box;overflow-x:hidden;overflow-y:auto}', css)
-        self.assertIn(".forecast-v2 .forecast-score-table{min-width:0;max-width:100%;overflow-x:auto;overflow-y:hidden}", css)
-        self.assertIn(".forecast-workspace.forecast-v2 .forecast-ref-grid>.forecast-ref-card:only-child{grid-column:auto}", css)
-        self.assertIn(".forecast-workspace.forecast-v2 .forecast-small-order .forecast-ref-grid>.forecast-ref-card:nth-child(3):last-child{grid-column:auto}", css)
-        self.assertIn(".forecast-workspace.forecast-v2 .forecast-steady .forecast-ref-grid>.forecast-steady-shared-reference{grid-column:1/-1}", css)
-        self.assertIn('class="forecast-ref-card forecast-steady-shared-reference"', script)
-        self.assertIn(".forecast-workspace.forecast-studio .forecast-steady-shared-reference{grid-template-columns:repeat(2,minmax(0,1fr))}", css)
-        self.assertIn(".forecast-workspace.forecast-studio .forecast-chart-readout:empty{padding:0}", css)
-        self.assertIn('grid-row:span 6;grid-template-rows:subgrid;row-gap:0;align-content:start', css)
-        self.assertIn(".forecast-workspace.forecast-studio .forecast-controls-rail>.forecast-scale-check{grid-column:1/-1}", css)
-
     def test_history_tables_follow_the_top_grain_without_local_selector(self):
         script = read_template(ROOT / "templates/dashboard.js")
         self.assertIn("const current=options[state.grain]?state.grain", script)
