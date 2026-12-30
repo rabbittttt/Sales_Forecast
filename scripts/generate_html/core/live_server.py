@@ -141,11 +141,13 @@ class LiveMonitor:
                  probe=None, validate=None,
                  build_from_current_summary: Callable[[], bytes | None] | None = None,
                  service_version: str = "", page_version: str = "", slices_dir: Path | None = None,
-                 stabilize_timeout: float = 15.0):
+                 stabilize_timeout: float = 15.0, stable_seconds: float = 0):
         self.scan = scan
         self.build = build
         self.clock = clock
         self.scan_interval = scan_interval
+        self.stable_seconds = stable_seconds
+        self._pending_change = None
         self.probe = probe
         self.validate = validate
         self.stabilize_timeout = stabilize_timeout
@@ -314,6 +316,7 @@ class LiveMonitor:
         try:
             self._tick()
         except Exception as exc:
+            self._pending_change = None
             if isinstance(exc, _WorkbookStabilizing):
                 now = self.clock()
                 message = str(exc)
@@ -377,14 +380,17 @@ class LiveMonitor:
             reason = self._check_restart(current, reason)
         # A user can edit or remove one output even when the inputs have not changed.
         pair_changed = False
+        actual = None
         if current == self._applied and not restored and self.cache_files:
             try:
-                pair_changed = self._cache_artifacts() != self._applied_artifacts
+                actual = self._cache_artifacts()
+                pair_changed = actual != self._applied_artifacts
             except OSError:
                 pair_changed = True
             if pair_changed:
                 reason = "销量汇总文件变化，重新核对 Excel 和数据库"
         if current == self._applied and not pair_changed:
+            self._pending_change = None
             self._stabilizing_since = None
             self._stabilizing_message = ""
             if restored or self._state != "ready":
@@ -393,6 +399,18 @@ class LiveMonitor:
                 self._finish_history("复用上次页面")
             self._set_state("ready", reason=reason)
             return
+        # Cold starts are immediate. For later updates require two matching
+        # observations, including the identities of any replaced outputs.
+        if self.stable_seconds and (self._applied is not None or self._pending_change is not None):
+            key = (current, actual)
+            if self._pending_change is None or self._pending_change[0] != key:
+                self._pending_change = (key, self.clock())
+            _, since = self._pending_change
+            if self.clock() - since < self.stable_seconds:
+                self._next_scan = since + self.stable_seconds
+                self._set_state("waiting", reason=reason or "等待输入稳定")
+                return
+            self._pending_change = None
         if self.validate:
             try:
                 self.validate(current, self._applied)
@@ -423,9 +441,13 @@ class LiveMonitor:
         if after != current:
             self._finish_history("生成期间输入变化，放弃本次页面")
             next_reason = "生成期间：" + _input_changes(current, after)[0]
-            self._next_scan = 0
+            if self.stable_seconds:
+                self._pending_change = ((after, None), finished)
+                self._next_scan = finished + self.stable_seconds
+            else:
+                self._next_scan = 0
             self._set_state("waiting", reason=next_reason)
-            LOGGER.info("生成期间输入再次变化，立即按最新输入重算")
+            LOGGER.info("生成期间输入再次变化，本次结果不发布")
             return
         published_at = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
         if self.slices_dir is not None:
@@ -462,7 +484,9 @@ class LiveMonitor:
             if on_first_ready is not None and self.status()["state"] == "ready":
                 on_first_ready()
                 on_first_ready = None
-            if self._state != "waiting":
+            if self.probe is None:
+                stop.wait(max(0, self._next_scan - self.clock()))
+            elif self._state != "waiting" or self.stable_seconds:
                 stop.wait(min(0.5, self.scan_interval))
 
 
@@ -874,7 +898,7 @@ class ForecastHandler(BaseHTTPRequestHandler):
                     '<meta name="viewport" content="width=device-width, initial-scale=1">'
                     '<title>销量预测</title><body style="margin:24px;font:14px system-ui;color:#34435a">'
                     f'<main role="status">{message}</main>'
-                    '<script>setTimeout(()=>location.reload(),1000)</script></body></html>'
+                    '<script>setTimeout(()=>location.reload(),15000)</script></body></html>'
                 ).encode("utf-8")
                 self._send(waiting, "text/html; charset=utf-8", status=200, head=head)
                 return

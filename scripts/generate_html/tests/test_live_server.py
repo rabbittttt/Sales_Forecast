@@ -494,6 +494,43 @@ class LiveMonitorTests(TestCase):
             self.build.assert_called_once_with()
             reuse.assert_called_once_with()
 
+    def test_minute_scans_wait_for_a_stable_snapshot_and_reset_on_change(self):
+        self.monitor = LiveMonitor(self.scan, self.build, clock=self.clock,
+                                   scan_interval=60, stable_seconds=60)
+        old = self.publish_initial()
+        scans = self.scan.call_count
+        self.current = snapshot(files=(("orders.xlsx", 2, 12),))
+        self.tick_after(59)
+        self.assertEqual(self.scan.call_count, scans)
+        self.tick_after(1)
+        self.current = snapshot(files=(("orders.xlsx", 3, 13),))
+        self.tick_after(60)
+        self.tick_after(59)
+        self.assertEqual(self.monitor.page(), old)
+        self.build.assert_called_once()
+        self.tick_after(1)
+        self.assertEqual(self.build.call_count, 2)
+        self.tick_after(60)
+        self.assertEqual(self.build.call_count, 2)
+
+    def test_change_while_building_waits_another_minute(self):
+        self.monitor = LiveMonitor(self.scan, self.build, clock=self.clock,
+                                   scan_interval=60, stable_seconds=60)
+        old = self.publish_initial()
+        self.current = snapshot(files=(("orders.xlsx", 2, 12),))
+        self.tick_after(60)
+        def replace_input():
+            self.current = snapshot(files=(("orders.xlsx", 4, 14),))
+            return b"stale"
+        self.build.side_effect = replace_input
+        self.tick_after(60)
+        self.build.side_effect = None
+        self.tick_after(59)
+        self.assertEqual(self.monitor.page(), old)
+        self.assertEqual(self.build.call_count, 2)
+        self.tick_after(1)
+        self.assertEqual(self.build.call_count, 3)
+
     def test_probe_bypasses_deep_scan_timer_and_coalesces_changes(self):
         signal = [1]
         self.monitor = LiveMonitor(self.scan, self.build, clock=self.clock, scan_interval=60,
@@ -798,7 +835,7 @@ class ForecastHTTPTests(TestCase):
         status, _, waiting = self.get("/")
         self.assertEqual(status, 200)
         self.assertIn("正在生成销量预测", waiting.decode("utf-8"))
-        self.assertIn(b"setTimeout(()=>location.reload(),1000)", waiting)
+        self.assertIn(b"setTimeout(()=>location.reload(),15000)", waiting)
         self.assertEqual(self.get("/healthz")[0], 200)
         self.assertFalse(json.loads(self.get("/healthz")[2])["ready"])
         self.assertEqual(self.get("/readyz")[0], 503)
@@ -819,7 +856,7 @@ class ForecastHTTPTests(TestCase):
 
         self.assertEqual(status, 200)
         self.assertIn("销量预测生成失败", body.decode("utf-8"))
-        self.assertIn(b"setTimeout(()=>location.reload(),1000)", body)
+        self.assertIn(b"setTimeout(()=>location.reload(),15000)", body)
         self.assertNotIn(b"fixture backend path", body)
 
     def test_previous_page_remains_available_until_the_new_version_publishes(self):
@@ -1052,7 +1089,7 @@ assert.equal(current.reloads,1);
         self.run_client("""
 const current = client(reply('published'));
 await flush();
-assert.equal(current.interval,1000);
+assert.equal(current.interval,15000);
 for (const revision of ['published','',null]) {
   current.queue.push(reply(revision));
   await current.poll();

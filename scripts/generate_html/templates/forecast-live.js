@@ -149,7 +149,7 @@
       checking = false;
     }
   }
-  setInterval(checkForUpdate, 1000);
+  setInterval(checkForUpdate, 15000);
   document.addEventListener("visibilitychange", checkForUpdate);
   checkForUpdate();
 })();
