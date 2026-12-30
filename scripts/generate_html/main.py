@@ -31,6 +31,7 @@ from core.campaign_source import campaign_batch, preferred_source, published_pat
 from core.model_identity import FORECAST_SOURCE_PATH
 from core.renderer import render_dashboard, forecast_manifest
 from core.score_weights import read_weights
+from core.order_source import summary_excel
 from core.summary_sqlite import SummaryDatabaseError, open_workbook
 from core.validation import validate_manifest
 from modules.registry import MODULES
@@ -164,7 +165,7 @@ def refresh_sales_forecast_data(config: dict[str, Any], input_dir: Path | None =
 
 @contextmanager
 def current_forecast_snapshot(input_dir, summary_path, as_of_date, *, reuse_only):
-    """Pin the published database, its Excel export and this run's inputs to one batch."""
+    """Verify the database against the selected inputs and, in Excel mode, its paired workbook."""
     from tools.refresh_sales_forecast_data import (
         DEFAULT_SOURCE, SUMMARY_FORMAT_ERRORS, audit_final_forecast,
         forecast_database_signature, publication_lock, resolve_source_path,
@@ -176,7 +177,7 @@ def current_forecast_snapshot(input_dir, summary_path, as_of_date, *, reuse_only
             with publication_lock(summary_path):
                 source = resolve_source_path(preferred_source(DEFAULT_SOURCE))
                 signature = forecast_database_signature(source, source, input_dir, as_of_date)
-                workbook = resources.enter_context(open_workbook(database, source_path=summary_path, signature=signature))
+                workbook = resources.enter_context(open_workbook(database, source_path=summary_excel(summary_path), signature=signature))
             active = resources.enter_context(summary_scope(summary_path, workbook))
             if not active.get("visible"):
                 raise SummaryDatabaseError("销量汇总数据库缺少当前预测表")

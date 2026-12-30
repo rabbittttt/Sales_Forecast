@@ -157,6 +157,7 @@ class LiveMonitor:
         self.output_file = output_file
         self.slices_dir = slices_dir
         self.cache_files = cache_files
+        self._db_only = len(cache_files) == 1 and cache_files[0].suffix == ".sqlite3"
         self._build_from_current_summary = build_from_current_summary
         self._startup_summary_checked = False
         self._last_snapshot = None
@@ -280,6 +281,8 @@ class LiveMonitor:
                 self._history.changes(previous, current)
 
     def _finish_history(self, result):
+        if self._db_only:
+            self._history.excel = "按需导出，本次未写入"
         self._history.finish(result)
         self._history = None
 
@@ -388,7 +391,7 @@ class LiveMonitor:
             except OSError:
                 pair_changed = True
             if pair_changed:
-                reason = "销量汇总文件变化，重新核对 Excel 和数据库"
+                reason = "销量汇总数据库变化，重新核对" if self._db_only else "销量汇总文件变化，重新核对 Excel 和数据库"
         if current == self._applied and not pair_changed:
             self._pending_change = None
             self._stabilizing_since = None

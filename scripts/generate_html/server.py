@@ -30,6 +30,7 @@ from core.live_inputs import check_workbooks
 from core.live_versions import pin_version, prune_published_versions
 from core.release import page_revision, runtime_revision
 from core.renderer import FORECAST_PAGE_NAME
+from core.order_source import summary_excel
 from core.score_weights import weights_path
 from core.summary_temp import cleanup_stale_refreshes
 
@@ -96,10 +97,12 @@ def main() -> int:
     instance_id = hashlib.sha256(f"{PROJECT_ROOT}|{live_dir}|{service_version}|{args.public_prefix}".encode("utf-8")).hexdigest()
 
     def scan():
-        cleanup_stale_refreshes(forecast_summary_path(PROJECT_ROOT))
+        if excel is not None:
+            cleanup_stale_refreshes(excel)
         return scan_inputs(input_dir)
 
-    artifacts = (forecast_summary_path(PROJECT_ROOT), forecast_database_path(PROJECT_ROOT))
+    excel = summary_excel(forecast_summary_path(PROJECT_ROOT))
+    artifacts = ((excel,) if excel else ()) + (forecast_database_path(PROJECT_ROOT),)
     monitor = LiveMonitor(scan,
                           lambda: build_page(input_dir, live_dir),
                           output_file=live_dir / FORECAST_PAGE_NAME, slices_dir=live_dir.parent / "daily-slices",
@@ -145,13 +148,13 @@ def main() -> int:
         from records import preserve
         def keep_inputs(day, content):
             from core.summary_sqlite import open_workbook
-            with open_workbook(forecast_database_path(), source_path=forecast_summary_path()) as book:
+            with open_workbook(forecast_database_path(), source_path=summary_excel(forecast_summary_path())) as book:
                 preserve(monitor.slices_dir, day, content, book.signature, page_version)
         monitor.keep_inputs = keep_inputs
     with server, pin_version(live_dir):
         LOGGER.info("订单输入=%s；参考整理表目录=%s；车型资料目录=%s", input_dir,
                     forecast_reference_directory(PROJECT_ROOT), model_information_directory(PROJECT_ROOT))
-        LOGGER.info("共享汇总=%s；动态网页=%s；共享导入库=%s", forecast_summary_path(PROJECT_ROOT),
+        LOGGER.info("共享汇总=%s；动态网页=%s；共享导入库=%s", excel or "Excel 按需导出",
                     live_dir / FORECAST_PAGE_NAME, import_db)
         LOGGER.info("销量汇总数据库=%s", forecast_database_path(PROJECT_ROOT))
         LOGGER.info("汇总刷新缓存=%s；服务日志=%s", excel_cache_directory(PROJECT_ROOT), log_dir / "live_server.log")

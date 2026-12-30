@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / 'scripts' / 'generate_html'))
 
 from core.build_lock import file_lock
 from core.data_paths import assert_output_is_private, forecast_database_path, forecast_summary_path
+from core.order_source import summary_excel
 from core.summary_sqlite import open_workbook
 from core.summary_temp import publication_lock
 from replay import DAY, LAUNCH_DAILY, Edition, as_date, checkpoints, quantity, steady_periods
@@ -67,10 +68,10 @@ def score(case, truth, predictions):
 
 
 def load_edition():
-    """Pin one verified XLSX/SQLite pair without locking the publisher during replay."""
+    """Pin one verified sales summary without locking the publisher during replay."""
     summary = forecast_summary_path()
     with publication_lock(summary):
-        book = open_workbook(forecast_database_path(), source_path=summary)
+        book = open_workbook(forecast_database_path(), source_path=summary_excel(summary))
         snapshot_at = datetime.now().isoformat(timespec='microseconds')
     # open_workbook already detached the SQLite backup from the published file.
     with book:

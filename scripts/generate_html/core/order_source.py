@@ -27,6 +27,11 @@ def mode():
     return value
 
 
+def summary_excel(path):
+    """Only Excel mode binds a published SQLite edition to an XLSX file."""
+    return path if mode() == "excel" else None
+
+
 def database_path(directory):
     base = Path(directory).resolve().parent.parent
     configured = os.getenv("ORDER_PREPROCESS_DB", "").strip()

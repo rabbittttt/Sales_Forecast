@@ -17,11 +17,12 @@ HERE = Path(__file__).resolve().parent
 
 def current_versions():
     from core.data_paths import forecast_database_path, forecast_summary_path
+    from core.order_source import summary_excel
     from core.summary_sqlite import open_workbook
     from core.summary_temp import publication_lock
     import study
     summary = forecast_summary_path()
-    with publication_lock(summary), open_workbook(forecast_database_path(), source_path=summary) as book:
+    with publication_lock(summary), open_workbook(forecast_database_path(), source_path=summary_excel(summary)) as book:
         signature = book.signature
     return signature, study.version()
 

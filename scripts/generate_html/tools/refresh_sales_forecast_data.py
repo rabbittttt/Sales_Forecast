@@ -47,6 +47,7 @@ from core.forecast_summary import PUBLIC_SHEET_ORDER, SMALL_HOURLY_SHEET, LAUNCH
 from core.excel import WorkbookItem, _source_date_range, grain_from_sheet, load_data_workbook, compact_diagnostic_ranges, reset_conflict_diagnostics
 from core.campaign_source import (campaign_sheet_names, campaign_batch, check_current_edition,
                                   edition_signature, is_edition, open_source, published_path)
+from core.order_source import summary_excel
 from core.summary_temp import cleanup_stale_refreshes, publication_lock, stage_excel
 from core.discovery import subjects_from_sources
 from core.forecast_reports import PublishedReport, fill_rows
@@ -993,7 +994,9 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
     write_rows(workbook, "累计直接大定占比", ["传播名", *day_headers], cumulative_direct_share_rows, "CumulativeDirectShare", set(day_headers))
     write_rows(workbook, "每日直接大定占比", ["传播名", *day_headers], daily_direct_share_rows, "DailyDirectShare", set(day_headers))
 
-    output.parent.mkdir(parents=True, exist_ok=True)
+    direct = database is not None and summary_excel(output) is None
+    if not direct:
+        output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(f".{output.stem}.{uuid4().hex}.refreshing{output.suffix}")
     # summary_scope reads the in-memory workbook. Keep the temporary name for
     # source attribution but do not create a file until all checks have passed.
@@ -1020,25 +1023,35 @@ def _build_secondary(source, output, mapping_path, orders_dir, as_of_date, datab
         append_schedule_dates(workbook, mapping)
     reorder_summary_sheets(workbook)
     sheet_count = len(workbook.sheetnames)
-    resources.enter_context(stage_excel(output, temporary, workbook))
+    if not direct:
+        resources.enter_context(stage_excel(output, temporary, workbook))
     if database is not None:
         from core.summary_sqlite import publish_workbook
         staged_db = database.with_name(f".{database.stem}.{uuid4().hex}.sqlite3")
         resources.callback(staged_db.unlink, missing_ok=True)
         metadata = forecast_page_metadata(workbook, orders_dir, inventory)
-        publish_workbook(staged_db, workbook, source_path=temporary, signature=signature, metadata=metadata)
+        if direct:
+            metadata["export_layout"] = {
+                sheet.title: {"freeze": sheet.freeze_panes,
+                              "percent": [c.column for c in sheet[2] if "%" in c.number_format] if sheet.max_row >= 2 else []}
+                for sheet in workbook.worksheets}
+        publish_workbook(staged_db, workbook, source_path=None if direct else temporary,
+                         signature=signature, metadata=metadata)
         with publication_lock(output):
             if signature != forecast_database_signature(source, mapping_path, orders_dir, as_of_date):
                 raise ValueError("生成期间订单输入已变化，请重新刷新")
             check_current_edition(source)
-            publish_summary_pair(temporary, output, staged_db, database, resources)
+            if direct:
+                os.replace(staged_db, database)
+            else:
+                publish_summary_pair(temporary, output, staged_db, database, resources)
     else:
         replace_summary(temporary, output)
     timings['最终保存'] = perf_counter() - stage_started
     LOGGER.info('[销量汇总耗时] %s | 总计 %.2fs',
                 ' | '.join(f'{name} {seconds:.2f}s' for name, seconds in timings.items()),
                 perf_counter() - started)
-    LOGGER.info("刷新完成：%s（%d个传播名、%d天、%d个Sheet）", output, len(models), day_count, sheet_count)
+    LOGGER.info("刷新完成：%s（%d个传播名、%d天、%d个Sheet）", database if direct else output, len(models), day_count, sheet_count)
 
 
 def append_schedule_dates(book, mapping):
@@ -1155,7 +1168,7 @@ def forecast_page_metadata(workbook, directory, inventory):
 
 
 def forecast_database_signature(source, mapping, directory, as_of_date):
-    facts = [forecast_signature(source, mapping, directory, as_of_date), str(directory.resolve())]
+    facts = [forecast_signature(source, mapping, directory, as_of_date), str(directory.resolve()), summary_excel("excel") or "sqlite"]
     for path in subject_files(directory):
         if isinstance(path, PublishedReport):
             facts.append(path.identity)
@@ -2242,6 +2255,7 @@ def output_is_current(source: Path, output: Path, mapping: Path) -> bool:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="汇总小订、首销、平销历史及当前真实订单")
+    parser.add_argument("--export-excel", action="store_true", help="仅从已发布的销量汇总数据库导出 Excel")
     parser.add_argument("--orders", type=Path, default=DEFAULT_ORDERS, help="当前订单Excel目录")
     parser.add_argument("--as-of-date", default="", help="复盘日期YYYY-MM-DD，默认运行当天")
     parser.add_argument("--source", type=Path, default=published_path(), help="小订与首销数据库、历史发布快照或原始工作簿")
@@ -2280,13 +2294,16 @@ def main() -> int:
     configure_refresh_logging(args.debug)
     try:
         args.output = assert_summary_output(args.output)
+        if getattr(args, "export_excel", False):
+            export_excel(args.output)
+            return 0
         args.source = resolve_source_path(args.source)
         if args.mapping == DEFAULT_MAPPING:
             args.mapping = args.source  # One integrated source, including custom --source.
         args.mapping = resolve_mapping_path(args.mapping)
         LOGGER.debug("原始历史文件: %s", args.source)
         LOGGER.debug("车型基本信息: %s", args.mapping)
-        LOGGER.debug("二次处理输出: %s", args.output)
+        LOGGER.debug("汇总目标: %s", args.output)
         with campaign_batch(args.source, getattr(args, "campaign_revision", None)):
             return refresh_selected(args)
     except Exception:
@@ -2294,12 +2311,45 @@ def main() -> int:
         return 1
 
 
+def export_excel(output):
+    """Export one verified SQLite snapshot without opening any upstream reports."""
+    from core.summary_sqlite import open_workbook
+    output = assert_summary_output(output)
+    shared = forecast_summary_path(PROJECT_ROOT)
+    if output.suffix.lower() != ".xlsx":
+        raise ValueError("导出文件必须为 .xlsx")
+    if output == shared and summary_excel(shared) is not None:
+        raise ValueError("excel 模式已自动发布共享 Excel，请使用 --output 导出到其他位置")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    temporary = output.with_name(f".{output.stem}.{uuid4().hex}.refreshing.xlsx")
+    with publication_lock(shared):
+        snapshot = open_workbook(forecast_database_path(PROJECT_ROOT), source_path=summary_excel(shared))
+    with snapshot as batch:
+        layout = batch.metadata.get("export_layout", {})
+        book = Workbook()
+        try:
+            book.remove(book.active)
+            for source in batch.worksheets:
+                sheet = book.create_sheet(source.title)
+                for row in source.iter_rows(values_only=True):
+                    sheet.append(row)
+                info = layout.get(source.title, {})
+                style_sheet(sheet, {sheet.cell(1, col).value for col in info.get("percent", [])})
+                fit_summary_columns(sheet)
+                sheet.freeze_panes = info.get("freeze", "C2")
+            with stage_excel(output, temporary, book):
+                replace_summary(temporary, output)
+        finally:
+            book.close()
+    LOGGER.info("已从销量汇总数据库导出 Excel：%s", output)
+
+
 def refresh_selected(args):
-    if args.output == forecast_summary_path(PROJECT_ROOT):
+    if summary_excel(args.output) is not None and args.output == forecast_summary_path(PROJECT_ROOT):
         cleanup_stale_refreshes(args.output)
     ensure_mapping(args.mapping, args.source)
     if not args.force and reuse_summary(args):
-        LOGGER.info("销量数据汇总已是最新，跳过刷新：%s", args.output)
+        LOGGER.info("销量数据汇总已是最新，跳过刷新：%s", summary_excel(args.output) or forecast_database_path(PROJECT_ROOT))
         LOGGER.info("[二级代际排查] 复用已有汇总，未重新解析选配表。运行刷新工具加 --force 可重新排查。")
         return 0
     build_secondary(args.source, args.output, args.mapping, args.orders, args.as_of_date)
@@ -2315,7 +2365,7 @@ def reuse_summary(args):
             resources.enter_context(publication_lock(args.output))
             signature = forecast_database_signature(args.source, args.mapping, args.orders, args.as_of_date)
             try:
-                with open_workbook(database, source_path=args.output, signature=signature) as book:
+                with open_workbook(database, source_path=summary_excel(args.output), signature=signature) as book:
                     audit_final_forecast(book, audit_day)
                     return True
             except FileNotFoundError:
@@ -2326,6 +2376,8 @@ def reuse_summary(args):
                 return False
             except (*SUMMARY_FORMAT_ERRORS, sqlite3.DatabaseError) as exc:
                 LOGGER.info("销量数据库需更新：%s", exc)
+            if summary_excel(args.output) is None:
+                return False
         if not summary_is_current(args.source, args.output, args.mapping, args.orders, args.as_of_date):
             return False
         # read_only defers cell parsing. A readable workbook header does not

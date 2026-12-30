@@ -42,6 +42,7 @@ class CampaignScheduleTests(TestCase):
 
 class DatabaseRefreshTests(TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ, ORDER_SOURCE_MODE="excel"))
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.enterContext(patch.dict(os.environ, {"SALES_FORECAST_DATA_DIR": str(root / "private")}))
         output = root / "orders" / forecast_summary_path().name
@@ -58,6 +59,55 @@ class DatabaseRefreshTests(TestCase):
 
     def refresh(self):
         self.assertEqual(refresh.refresh_selected(self.args), 0)
+
+    def test_strict_database_publishes_without_an_excel_file(self):
+        from tests.test_published_reports import PublishedForecastTests
+        reports = PublishedForecastTests()
+        self.addCleanup(reports.doCleanups)
+        reports.setUp()
+        reports.seed()
+        os.environ["ORDER_SOURCE_MODE"] = "database"
+        self.args.orders = reports.orders
+        with patch.object(Workbook, "save", side_effect=AssertionError("unexpected Excel write")):
+            self.refresh()
+        self.assertFalse(self.args.output.exists())
+        with open_workbook(forecast_database_path(), source_path=None) as db:
+            master = refresh.table_records(db, "车型基本信息")[0]
+            self.assertEqual((master["首销期留存大定"], master["首销期锁单"]), (117, 65))
+
+    def test_direct_publication_and_on_demand_export(self):
+        output = self.args.output
+        with patch.dict(os.environ, ORDER_SOURCE_MODE="auto"):
+            with patch.object(Workbook, "save", side_effect=AssertionError("unexpected Excel write")):
+                self.refresh()
+            self.assertFalse(output.exists())
+            original = self.database.read_bytes()
+            with open_workbook(self.database, source_path=None) as db:
+                self.assertEqual(len(db.source_sha256), 64)
+                tables = {sheet.title: list(sheet.iter_rows(values_only=True)) for sheet in db.worksheets}
+            refresh.export_excel(output)
+            book = load_workbook(output, data_only=True)
+            try:
+                self.assertEqual(list(tables), book.sheetnames)
+                for sheet in book:
+                    for row, expected in zip(sheet.values, tables[sheet.title], strict=True):
+                        for actual, value in zip(row, expected, strict=True):
+                            if isinstance(value, float):
+                                self.assertAlmostEqual(actual, value)
+                            else:
+                                self.assertEqual(actual, None if value == "" else value, sheet.title)
+                self.assertEqual(book["小订累计完成度"].freeze_panes, "C2")
+            finally:
+                book.close()
+            output.write_bytes(b"stale")
+            with patch.object(refresh, "build_secondary", side_effect=AssertionError("unexpected rebuild")):
+                self.refresh()
+            self.assertEqual(original, self.database.read_bytes())
+            self.database.write_bytes(b"invalid")
+            self.refresh()
+            self.assertEqual(output.read_bytes(), b"stale")
+            with open_workbook(self.database, source_path=None):
+                pass
 
     def test_custom_export_preserves_private_database_and_shared_build_reuses_both(self):
         self.assertFalse(self.database.exists())

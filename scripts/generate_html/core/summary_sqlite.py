@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import namedtuple
-from contextlib import closing
+from contextlib import closing, ExitStack
 from datetime import date, datetime, time, timedelta
 from io import BytesIO
 import hashlib
@@ -57,16 +57,20 @@ def _columns(headers):
 
 
 def _pack(cells):
-    # Use the saved data-only values, including Excel's own rounding and date types.
+    # Match data-only XLSX conventions for blank text, numeric precision and midnight dates.
     values, tags = list(cells), {}
     for index, value in enumerate(values):
-        if isinstance(value, bool):
+        if value == "":
+            values[index] = None
+        elif isinstance(value, float):
+            values[index] = float(format(value, ".16g"))
+        elif isinstance(value, bool):
             values[index], tags[index] = int(value), "bool"
         elif isinstance(value, datetime):
             values[index] = value.date().isoformat() if value.time() == time() else value.isoformat()
             tags[index] = "datetime"
         elif isinstance(value, date):
-            values[index], tags[index] = value.isoformat(), "date"
+            values[index], tags[index] = value.isoformat(), "datetime"
         elif isinstance(value, time):
             values[index], tags[index] = value.isoformat(), "time"
         elif isinstance(value, timedelta):
@@ -108,7 +112,7 @@ def _verify_contents(db, expected):
         for row in db.execute(f"SELECT * FROM {_quote(entry[0])} ORDER BY _excel_row"):
             _hash_row(digest, row)
     if digest.hexdigest() != expected:
-        raise SummaryDatabaseError("销量汇总数据库的业务数据与 Excel 不一致")
+        raise SummaryDatabaseError("销量汇总数据库的业务数据与 Excel 或批次校验值不一致")
 
 
 def _write_sheet(db, sheet, digest):
@@ -140,12 +144,11 @@ def _write_sheet(db, sheet, digest):
 
 
 def publish_workbook(database, workbook, *, source_path, signature, metadata):
-    """Publish one closed SQLite file; source_path is the same batch's saved XLSX."""
+    """Publish in-memory business tables directly, or verify the saved Excel pair."""
     database = Path(database)
     database.parent.mkdir(parents=True, exist_ok=True)
-    # The published XLSX bytes are the only source for business columns and rows.
-    saved = Path(source_path).read_bytes()
-    source_hash = hashlib.sha256(saved).hexdigest()
+    saved = Path(source_path).read_bytes() if source_path is not None else None
+    source_hash = hashlib.sha256(saved).hexdigest() if saved is not None else None
     with tempfile.NamedTemporaryFile(dir=database.parent, prefix="." + database.name + ".",
                                      suffix=".tmp", delete=False) as handle:
         temporary = Path(handle.name)
@@ -155,9 +158,13 @@ def publish_workbook(database, workbook, *, source_path, signature, metadata):
             db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
             db.execute("CREATE TABLE _forecast_sheets (name TEXT PRIMARY KEY, headers TEXT, types TEXT, rows INTEGER)")
             digest = hashlib.sha256()
-            with BytesIO(saved) as stream, closing(load_workbook(stream, read_only=True, data_only=True)) as excel:
-                if excel.sheetnames != workbook.sheetnames:
-                    raise SummaryExcelChanged("销量汇总工作表已变化，请重新刷新")
+            with ExitStack() as resources:
+                excel = workbook
+                if saved is not None:
+                    stream = resources.enter_context(BytesIO(saved))
+                    excel = resources.enter_context(closing(load_workbook(stream, read_only=True, data_only=True)))
+                    if excel.sheetnames != workbook.sheetnames:
+                        raise SummaryExcelChanged("销量汇总工作表已变化，请重新刷新")
                 for sheet in excel.worksheets:
                     _write_sheet(db, sheet, digest)
             _verify_contents(db, digest.hexdigest())
@@ -166,7 +173,7 @@ def publish_workbook(database, workbook, *, source_path, signature, metadata):
             payload = json.dumps(metadata, ensure_ascii=False, allow_nan=False)
             db.execute("INSERT INTO _forecast_edition VALUES (?, ?, ?, ?, ?)",
                        (source_hash, signature, payload, hashlib.sha256(payload.encode()).hexdigest(), digest.hexdigest()))
-        if _digest(source_path) != source_hash:
+        if source_path is not None and _digest(source_path) != source_hash:
             raise SummaryExcelChanged("建立数据库期间销量汇总已变化，请重新刷新")
         os.replace(temporary, database)
     finally:
@@ -252,14 +259,14 @@ def open_workbook(database, *, source_path, signature=None):
             raise SummaryDatabaseError("销量汇总数据库完整性校验失败")
         edition = db.execute("SELECT source_sha256, signature, metadata, metadata_sha256, contents_sha256 "
                              "FROM _forecast_edition").fetchone()
-        if edition and edition[0] != _digest(source_path):
+        if edition and source_path is not None and edition[0] != _digest(source_path):
             raise SummaryExcelChanged("销量汇总数据库与当前 Excel 不匹配")
         if not edition or (signature is not None and edition[1] != signature):
             raise SummaryDatabaseError("销量汇总数据库与当前 Excel 或刷新批次不匹配")
         payload = edition[2]
         if not isinstance(payload, str) or hashlib.sha256(payload.encode()).hexdigest() != edition[3]:
             raise SummaryDatabaseError("销量汇总数据库的页面元数据校验失败")
-        book = _Workbook(db, json.loads(payload), edition[1], edition[0])
+        book = _Workbook(db, json.loads(payload), edition[1], edition[0] or edition[4])
         _verify_contents(db, edition[4])
         return book
     except SummaryDatabaseError:

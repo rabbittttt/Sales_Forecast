@@ -22,7 +22,7 @@ from report_job import report_info, current_versions
 class SnapshotTests(TestCase):
     def setUp(self):
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
-        self.enterContext(patch.dict(os.environ, SHARED_DATA_ROOT=str(root / 'shared'),
+        self.enterContext(patch.dict(os.environ, ORDER_SOURCE_MODE="excel", SHARED_DATA_ROOT=str(root / 'shared'),
                                      SALES_FORECAST_DATA_DIR=str(root / 'private')))
         self.enterContext(patch.object(run, 'OUTPUTS', root))
         self.enterContext(patch.object(run.study, 'STORE', root / 'cache'))
@@ -49,6 +49,12 @@ class SnapshotTests(TestCase):
         book.save(self.source)
         publish_workbook(run.forecast_database_path(), book, source_path=self.source,
                          signature=signature, metadata={})
+
+    def test_database_only_replay_has_no_excel_dependency(self):
+        self.source.unlink()
+        with patch.dict(os.environ, ORDER_SOURCE_MODE="auto"):
+            self.assertEqual(run.load_edition().signature, "first")
+            self.assertEqual(current_versions()[0], "first")
 
     def test_refresh_during_replay_keeps_truth_comparison_and_both_reports_together(self):
         start_hash = hashlib.sha256(self.source.read_bytes()).hexdigest()
