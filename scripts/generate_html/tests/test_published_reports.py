@@ -174,3 +174,61 @@ class PublishedForecastTests(TestCase):
             self.db.execute("DROP VIEW op2_contract")
         with self.assertRaises(SourceError):
             forecast_source_files(self.orders)
+
+    def test_auto_probe_ignores_covered_order_excels_and_watches_fallbacks(self):
+        self.seed()
+        probe = InputProbe(self.orders, ())
+        covered = self.orders / ORDER_FILES[0]
+        archive = self.orders / ORDER_FILES[0].replace(".xlsx", "_2021-2025.xlsx")
+        alias = self.orders / "鸿蒙智行首销订单节奏.xlsx"
+        unpublished = self.orders / ORDER_FILES[4]
+        auxiliary = self.orders / "辅助输入.xlsx"
+
+        # 1. Covered families, year archive, and alias do not wake InputProbe in auto mode.
+        baseline = probe()
+        for path, payload in ((covered, b"v1"), (archive, b"a1"), (alias, b"l1")):
+            path.write_bytes(payload)
+        self.assertEqual(probe(), baseline)
+        for path, payload in ((covered, b"v2-longer"), (archive, b"a2-longer"), (alias, b"l2-longer")):
+            path.write_bytes(payload)
+        self.assertEqual(probe(), baseline)
+
+        # 2. Unpublished order family changes wake InputProbe in auto mode.
+        unpublished.write_bytes(b"u1")
+        after_unpublished = probe()
+        self.assertNotEqual(after_unpublished, baseline)
+        unpublished.write_bytes(b"u2-longer")
+        after_unpublished_edit = probe()
+        self.assertNotEqual(after_unpublished_edit, after_unpublished)
+
+        # 3. Non-order auxiliary workbook changes wake InputProbe in auto mode.
+        auxiliary.write_bytes(b"x1")
+        after_aux = probe()
+        self.assertNotEqual(after_aux, after_unpublished_edit)
+        auxiliary.write_bytes(b"x2-longer")
+        after_aux_edit = probe()
+        self.assertNotEqual(after_aux_edit, after_aux)
+
+        # 4. Removing a published family from op2_head wakes probe and resumes watching its Excel.
+        with self.db:
+            self.db.execute("DELETE FROM op2_head WHERE report_id=1")
+        after_drop = probe()
+        self.assertNotEqual(after_drop, after_aux_edit)
+        covered.write_bytes(b"v3-much-longer")
+        after_fallback_edit = probe()
+        self.assertNotEqual(after_fallback_edit, after_drop)
+
+        # 5. database (sqlite) mode ignores unpublished order Excel, still watches auxiliary.
+        with patch.dict(os.environ, {"ORDER_SOURCE_MODE": "database"}):
+            db_base = probe()
+            unpublished.write_bytes(b"u3-much-longer")
+            self.assertEqual(probe(), db_base)
+            auxiliary.write_bytes(b"x3-much-longer")
+            self.assertNotEqual(probe(), db_base)
+
+        # 6. auto mode handles busy/broken database without raising.
+        self.db.close()
+        probe.order_db.write_bytes(b"broken")
+        broken_snap = probe()
+        self.assertIsInstance(broken_snap, tuple)
+        self.assertEqual(broken_snap[3][-1], "busy")

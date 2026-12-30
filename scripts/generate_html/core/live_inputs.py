@@ -11,7 +11,7 @@ from core.campaign_source import LEGACY_NAME, published_path
 from core.data_paths import (FORECAST_SUMMARY_NAME, PROJECT_ROOT, forecast_reference_directory,
                              model_information_directory, subject_only_workbook)
 from core.order_reports import catalog
-from core.order_source import database_path, is_order_file, mode
+from core.order_source import ORDER_FILES, database_path, family, mode
 from core.score_weights import weights_path
 
 
@@ -47,12 +47,12 @@ def _database(path, query):
         return stamp, _stat(Path(str(path) + "-wal")), "busy"
 
 
-def _directory(path, suffixes, *, skip_orders=False):
+def _directory(path, suffixes, *, skip_families=()):
     try:
         with os.scandir(path) as entries:
             return sorted((entry.name, _stat(entry)) for entry in entries
                           if not entry.name.startswith((".", "~$"))
-                          and not (skip_orders and is_order_file(entry.name))
+                          and not (skip_families and family(entry.name) in skip_families)
                           and entry.name not in (FORECAST_SUMMARY_NAME, LEGACY_NAME)
                           and entry.name.lower().endswith(suffixes))
     except FileNotFoundError:
@@ -62,7 +62,8 @@ def _directory(path, suffixes, *, skip_orders=False):
 class InputProbe:
     """Monitor source locations, not generated copies of database workbooks."""
     def __init__(self, orders, artifacts, project=PROJECT_ROOT):
-        self.folders = sorted({orders.resolve(), forecast_reference_directory(project).resolve(),
+        self.orders = orders.resolve()
+        self.folders = sorted({self.orders, forecast_reference_directory(project).resolve(),
                                model_information_directory(project).resolve()})
         self.artifacts = artifacts
         self.order_db = database_path(orders)
@@ -77,13 +78,20 @@ class InputProbe:
         selected = mode()
         if selected != "excel":
             orders = _database(self.order_db, None)
+        if selected == "database":
+            skip_families = set(ORDER_FILES)
+        elif selected == "auto" and orders and orders[-1] != "busy":
+            skip_families = {name for name, _, _ in orders}
+        else:
+            skip_families = ()
         try:
             config = (self.root / "config.json").read_bytes()
         except FileNotFoundError:
             config = None
         return (date.today(), config, campaign, orders,
                 _database(self.weights, "SELECT MAX(revision) FROM weights"),
-                [_directory(root, ".xlsx", skip_orders=selected == "database") for root in self.folders],
+                [_directory(root, ".xlsx", skip_families=skip_families if root == self.orders else ())
+                 for root in self.folders],
                 [_stat(path) for path in self.artifacts],
                 _stat(self.root.parents[1] / "requirements.txt"),
                 [_directory(self.root / name, ".py") for name in ("", "core", "modules", "tools")],
