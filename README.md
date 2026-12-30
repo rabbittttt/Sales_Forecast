@@ -205,7 +205,6 @@
 | 用途 | 默认位置 | 覆盖方式 |
 | --- | --- | --- |
 | 预处理订单库（只读） | `../工作台数据/database/order-preprocess/order-preprocess.sqlite3` | 从订单输入目录向上两级定位数据根。可用 `ORDER_PREPROCESS_DB` 指定库文件，相对路径也以该数据根为基准 |
-| 订单工作簿缓存 | 预测持久根下的 `.order-source/` | 供静态、动态和汇总刷新复用，按文件版本分目录，停服后可删除并重建 |
 | 订单 Excel | `../工作台数据/shared/订单汇总/` | `SHARED_DATA_ROOT` 指定共享根，生成器的 `--input` 指定本次订单输入目录 |
 | 小订与首销 | `../工作台数据/database/vehicle-config/campaigns/campaigns.sqlite3` | 只读车型配置中已发布的数据。首次使用前在车型配置完成发布。设置 `PLANHUB_DATA_ROOT` 可更换数据根，`VEHICLE_CONFIG_CAMPAIGN_DB` 可直接指定数据库路径。历史重放可用 `--source` 指定工作簿或已发布 JSON，或用 `VEHICLE_CONFIG_CAMPAIGN_SNAPSHOT` 指定快照。生成器的 `--input` 只切换订单输入 |
 | 车型资料 | `../工作台数据/shared/车型信息/` | 跟随共享根，已维护的车型属性优先取整理表 |
@@ -226,17 +225,17 @@ Excel 和 SQLite 同批生成。业务表、列、行顺序和单元格取值保
 
 静态生成、动态监控和销量汇总刷新共用 `ORDER_SOURCE_MODE`。修改环境变量后重启服务。
 
-- `auto`（默认）逐份报表优先读库。库不存在或目录中缺少该报表时才使用对应 Excel。各报表允许来自不同运行。
-- `sqlite` 对预处理的八类订单报表只读库。计算依赖当期小订、大定、锁单选配比例、小订退订及首销期订单节奏五份结果，缺少其中任何一份都会报错。选配金、SKU 收敛度和订单 7 级转化可参与车型识别。其他来源仍按上表读取。
+- `auto`（默认）逐份报表优先读库。库不存在或目录中缺少该报表时才使用对应 Excel。各报表允许来自不同运行。库异常或旧库不回退。
+- `database`（显式选择，`sqlite` 同义）对预处理的八类订单报表只读库。计算依赖当期小订、大定、锁单选配比例、小订退订及首销期订单节奏五份结果，缺少其中任何一份都会报错。选配金、SKU 收敛度和订单 7 级转化可参与车型识别。其他来源仍按上表读取。
 - `excel` 只从订单输入目录选取工作簿，不访问预处理订单库。
 
 库存在但读取失败时停止本次刷新，动态页面保留上次成功结果并自动重试。只读订单库、车型配置发布库与预测项目生成的 `sales-summary.sqlite3` 各自独立。
 
-订单库结构自动识别，沿用同一个文件路径和上述三种选择方式。
+订单库只支持契约 2.0。旧单元格库停止刷新，不再转换工作簿。
 
 - 业务表接口从 `op2_current` 识别各报表的 `report_id` 和 `revision`，按发布版本直接查询预测使用的指标，不生成中间订单 Excel。库中已发布的报表使用本版覆盖的业务周期，不再拼入同类历史 Excel。遇到不支持的接口版本、发布指针异常、预期数量不符或生成期间版本变化，放弃本次刷新。
 - 三类选配读取日度数量，大定和锁单另取周量及版本、动力拆分。首销按阶段读取实际日、小时和累计数量。退订日量取小订退 `small_cancel`，小订分时取原小订日的下单量。总退订数不代替小订退。汇总和近 28 天不参与逐日、逐周累加。选配金、SKU 和七级转化仅读取主体清单。这三类 Excel 为空文件或格式损坏时，记录警告并跳过，文件恢复后自动重新识别车型。销量计算所需工作簿损坏时仍阻止发布。
-- 旧七表库沿用工作簿缓存。按 `file_name` 取 `saved_at` 最新的一份，覆盖写时须更新保存时间。旧库与纯 Excel 保留按完整文件名独立读取历史分册的规则。
+- 只有 Excel 输入按完整文件名独立读取同类历史分册。
 
 默认整理表文件名缺失时，生成器在同目录筛选含“小订”或“首销”的工作簿，优先含“数据整理”的文件；临时文件、副本、修正前版本、订单报表、映射与二次处理文件均排除。只采用筛选后的唯一候选，并在日志记录文件名；无候选或存在多个候选时报告错误。
 
@@ -292,7 +291,8 @@ Excel 和 SQLite 同批生成。业务表、列、行顺序和单元格取值保
 cd scripts/generate_html
 ..\..\..\.venv\Scripts\python.exe -m compileall -q core modules tools main.py
 Get-ChildItem templates -Filter '*.js' | ForEach-Object { node --check $_.FullName; if ($LASTEXITCODE) { throw $_.Name } }
-..\..\..\.venv\Scripts\python.exe -m unittest discover -s tests
+# 旧业务用例用自造 Excel。数据库专测会独立清除或设置来源。
+..\..\..\.venv\Scripts\python.exe -c "import os,unittest; os.environ['ORDER_SOURCE_MODE']='excel'; unittest.main(module=None,argv=['unittest','discover','-s','tests'])"
 ..\..\..\.venv\Scripts\python.exe main.py --no-open --check
 ```
 

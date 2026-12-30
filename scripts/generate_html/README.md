@@ -2,6 +2,6 @@
 
 在本目录运行 `..\..\..\.venv\Scripts\python.exe main.py --no-open` 生成静态页面。动态服务由项目根目录的「运行动态销量预测.bat」启动。订单预处理 SQLite、共享工作簿、派生汇总、页面、日志和缓存的默认位置与参数见[项目路径表](../../README.md#输入与输出)。
 
-订单报表可通过 `ORDER_SOURCE_MODE` 选择 `auto`、`sqlite` 或 `excel`。静态、动态和手动刷新遵循相同的[取数规则](../../README.md#订单结果来源)。
+订单报表默认使用 `ORDER_SOURCE_MODE=auto`，逐份优先只读契约 2.0（缺库或未发布某报表时使用对应 Excel，库异常不回退）。可显式选择 `database`（`sqlite` 同义）或 `excel`。静态、动态和手动刷新遵循相同的[取数规则](../../README.md#订单结果来源)。
 
 预测计算、阶段契约和验证入口见[维护指南](README_AI.md)。预测公式的历史说明见[业务索引](../../docs/原预测功能说明.md#阅读目录)。

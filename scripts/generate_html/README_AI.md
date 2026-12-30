@@ -69,7 +69,8 @@ class XxxModule:
 ```powershell
 ..\..\..\.venv\Scripts\python.exe -m compileall -q core modules tools main.py
 Get-ChildItem templates -Filter '*.js' | ForEach-Object { node --check $_.FullName; if ($LASTEXITCODE) { throw $_.Name } }
-..\..\..\.venv\Scripts\python.exe -m unittest discover -s tests
+# 旧业务用例用自造 Excel。数据库专测会独立清除或设置来源。
+..\..\..\.venv\Scripts\python.exe -c "import os,unittest; os.environ['ORDER_SOURCE_MODE']='excel'; unittest.main(module=None,argv=['unittest','discover','-s','tests'])"
 ..\..\..\.venv\Scripts\python.exe main.py --no-open --check
 ```
 

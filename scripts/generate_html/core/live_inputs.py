@@ -10,7 +10,8 @@ from zipfile import BadZipFile, ZipFile
 from core.campaign_source import LEGACY_NAME, published_path
 from core.data_paths import (FORECAST_SUMMARY_NAME, PROJECT_ROOT, forecast_reference_directory,
                              model_information_directory, subject_only_workbook)
-from core.order_source import database_path, mode
+from core.order_reports import catalog
+from core.order_source import database_path, is_order_file, mode
 from core.score_weights import weights_path
 
 
@@ -39,19 +40,19 @@ def _database(path, query):
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.1)) as db:
             if query is None:
                 db.execute("BEGIN")
-                if db.execute("SELECT 1 FROM sqlite_schema WHERE name='op2_contract'").fetchone():
-                    return tuple(db.execute("SELECT file_name,report_id,revision FROM op2_current ORDER BY file_name"))
-                query = "SELECT file_name,run_id,file_id,saved_at FROM run_file"
+                return tuple(sorted((name, row["report_id"], row["revision"])
+                                    for name, row in catalog(db).items()))
             return stamp, tuple(db.execute(query))
-    except sqlite3.Error:
+    except (sqlite3.Error, ValueError, TypeError, KeyError):
         return stamp, _stat(Path(str(path) + "-wal")), "busy"
 
 
-def _directory(path, suffixes):
+def _directory(path, suffixes, *, skip_orders=False):
     try:
         with os.scandir(path) as entries:
             return sorted((entry.name, _stat(entry)) for entry in entries
                           if not entry.name.startswith((".", "~$"))
+                          and not (skip_orders and is_order_file(entry.name))
                           and entry.name not in (FORECAST_SUMMARY_NAME, LEGACY_NAME)
                           and entry.name.lower().endswith(suffixes))
     except FileNotFoundError:
@@ -73,7 +74,8 @@ class InputProbe:
         campaign = (_stat(self.campaigns) if self.campaigns.suffix.lower() == ".json" else
                     _database(self.campaigns, "SELECT published_revision FROM draft WHERE id=1"))
         orders = None
-        if mode() != "excel":
+        selected = mode()
+        if selected != "excel":
             orders = _database(self.order_db, None)
         try:
             config = (self.root / "config.json").read_bytes()
@@ -81,7 +83,7 @@ class InputProbe:
             config = None
         return (date.today(), config, campaign, orders,
                 _database(self.weights, "SELECT MAX(revision) FROM weights"),
-                [_directory(root, ".xlsx") for root in self.folders],
+                [_directory(root, ".xlsx", skip_orders=selected == "database") for root in self.folders],
                 [_stat(path) for path in self.artifacts],
                 _stat(self.root.parents[1] / "requirements.txt"),
                 [_directory(self.root / name, ".py") for name in ("", "core", "modules", "tools")],

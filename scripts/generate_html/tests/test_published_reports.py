@@ -113,11 +113,10 @@ class PublishedForecastTests(TestCase):
         fixture = fixtures.SourceBackfillEndToEndTests()
         self.addCleanup(fixture.doCleanups)
         os.environ["ORDER_SOURCE_MODE"] = "sqlite"
-        with patch("core.order_source._materialize", side_effect=AssertionError):
-            result = fixture.build(daily=False, hourly=True)
-            fixture.assert_complete(result)
-            master = table_records(result, MASTER_SHEET)[0]
-            self.assertEqual((master["首销期留存大定"], master["首销期锁单"]), (117, 65))
+        result = fixture.build(daily=False, hourly=True)
+        fixture.assert_complete(result)
+        master = table_records(result, MASTER_SHEET)[0]
+        self.assertEqual((master["首销期留存大定"], master["首销期锁单"]), (117, 65))
         self.assertFalse(any(self.orders.iterdir()))
         self.assertFalse((Path(os.environ["SALES_FORECAST_DATA_DIR"])/".order-source").exists())
 

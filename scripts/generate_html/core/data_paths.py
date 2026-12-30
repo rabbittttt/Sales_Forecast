@@ -41,9 +41,8 @@ def orders_input_directory(project_root: Path = PROJECT_ROOT) -> Path:
 
 
 def forecast_source_files(directory: Path, project_root: Path = PROJECT_ROOT) -> list[Path | PublishedReport]:
-    """Resolve once per inventory, in filename order even across different cache directories."""
-    cache = assert_output_is_private(project_output_directory(project_root) / ".order-source", project_root)
-    paths = resolve_files(directory, required=FORECAST_ORDER_NAMES, cache_dir=cache)
+    """Pin required forecast inputs and any available subject-only reports."""
+    paths = resolve_files(directory, required=FORECAST_ORDER_NAMES)
     if not paths and not directory.is_dir():
         raise FileNotFoundError(f"输入目录不存在: {directory}")
     return sorted(paths, key=lambda path: path.name.casefold())
