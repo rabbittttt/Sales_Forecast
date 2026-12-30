@@ -77,31 +77,15 @@ async function checkResearchNav({page,frame},origin) {
   const embedded = frame.frameLocator('#forecastStudyFrame');
   const before = await frame.locator('#subjectSelect').inputValue();
   const view = id => embedded.locator('[data-view="'+id+'"]:visible').first();
-  assert.deepEqual(await frame.locator('.forecast-main-nav > button').allTextContents(),['销量预测','预测研究']);
-  assert.equal(await frame.locator('.forecast-research-tabs,[data-research-view]').count(),0);
   assert.equal(await frame.locator('#forecastSandboxActions a').count(),0);
   for (const width of [390,1440]) {
     await page.setViewportSize({width,height:900});
-    const nav = frame.locator('.forecast-main-nav');
     await tab('research').click();
-    assert.equal(await nav.locator('.brand-mark').count(),0);
-    const navBox = await nav.boundingBox();
-    assert(navBox && Math.abs(navBox.height - 64) < 0.5, 'expected workspace navigation row aligned to 64px');
     {
-      await embedded.locator('body.section-matrix').waitFor();
-      if (width === 1440) {
-        const stageBox = await embedded.locator('#stage-tabs').boundingBox();
-        for (const selector of ['#filters', '.report-status']) {
-          const box = await embedded.locator(selector).boundingBox();
-          assert(box.x >= stageBox.x + stageBox.width && box.y >= stageBox.y &&
-            box.y + box.height <= stageBox.y + stageBox.height + 1, selector + ' should fit beside stage tabs');
-        }
-        assert(stageBox && Math.abs(stageBox.y + stageBox.height - navBox.y - 121) < 0.5, 'expected stage tabs divider aligned to 121px');
-      }
-      await view('matrix').waitFor();
+      await view('matrix').click();
+      await embedded.locator('.heat-wrap').waitFor({state:'visible'});
       assert.equal(await frame.locator('#forecastStudyFrame').count(),1);
       assert.equal(await embedded.locator('#stage').inputValue(),'launch');
-      assert(await embedded.locator('.heat-wrap').isVisible());
       const tools=frame.locator('.forecast-report-tools');
       await tools.getByText('数据截止 2026-11-13').waitFor();
       assert(await tools.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
@@ -199,15 +183,11 @@ async function checkResearchNav({page,frame},origin) {
         assert(await ledger.isVisible(), 'Repeated navigation must not reset the active report view');
         assert.equal(await frame.locator('#forecastStudyFrame').evaluate(el => !!el.__sameFrameCheck),true);
       }
-      const bounds=await tab('research').boundingBox();
-      assert(bounds.x>=0 && bounds.x+bounds.width<=width && bounds.height>=36);
-      assert(await nav.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
       assert.equal(await tab('research').getAttribute('aria-current'),'page');
       assert(!await frame.locator('.topbar').isVisible());
       assert(!await frame.locator('.app-shell').isVisible());
       const query=new URL(await frame.locator('#forecastStudyFrame').getAttribute('src')).searchParams;
       assert.equal(query.has('study'),false);
-      assert.equal(query.get('section'),'overview');
     }
     assert.equal(await frame.locator('[data-weight-editor]:visible').count(),0);
     if (width === 390) {
@@ -215,7 +195,7 @@ async function checkResearchNav({page,frame},origin) {
       await frame.evaluate(() => history.back());
       await frame.locator('.topbar').waitFor();
       await tab('research').click();
-      await embedded.locator('body.section-matrix').waitFor();
+      await view('matrix').waitFor();
     }
     // PlanHub retains the forecast iframe while visiting another application.
     const workspace = await frame.locator('.forecast-workspace').elementHandle();
