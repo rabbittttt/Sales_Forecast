@@ -351,13 +351,13 @@
     if(!list.length)return unavailable('');
     const methods=production[stage.value].filter(m=>list.some(r=>r.method===m));
     const {columns,range,progress}=timeColumns(list,steady,target);
-    const activities=new Map();
-    for(const r of list){
-      const key=r.activity||r.model;
-      if(!activities.has(key))activities.set(key,{model:r.model,start:r.start||'',days:cycleDays(r),cells:new Map()});
-      const label=r.label;
-      activities.get(key).cells.set(label+'|'+r.method,r);
-    }
+      const activities=new Map();
+      for(const r of list){
+        const key=r.activity||r.model;
+        if(!activities.has(key))activities.set(key,{key,model:r.model,start:r.start||'',days:cycleDays(r),cells:new Map()});
+        const label=r.label;
+        activities.get(key).cells.set(label+'|'+r.method,r);
+      }
     const groups=[...activities.values()].sort((a,b)=>
       b.start.localeCompare(a.start)||a.model.localeCompare(b.model,'zh-CN',{numeric:true}));
     // Keep the launch method rows in the same order across all date windows.
@@ -374,6 +374,33 @@
       const span=stacked?1:methods.length;
       const seen=new Set();
       let scored=0,displayed=0;
+      const allCarRows=new Map();
+      for(const r of byMetric()){
+        if(!byModel(r)||!withMethod(r)||!fleet.visible(r)||!lab.inValidation(r))continue;
+        const k=(r.activity||r.model)+'|'+r.method;
+        if(!allCarRows.has(k))allCarRows.set(k,[]);
+        allCarRows.get(k).push(r);
+      }
+      function overallCell(g,m){
+        const pool=allCarRows.get(g.key+'|'+m)||[];
+        let n=0,total=0,absErr=0,signedErr=0,jump=null;
+        for(const rawRow of pool){
+          if(!jump||['D3 收盘','W1'].includes(rawRow.label))jump=rawRow;
+          const p=lab.project(rawRow);
+          if(p.mismatch||p.pending||p.skip||!Number.isFinite(p.actual)||!Number.isFinite(p.prediction))continue;
+          n++;total+=p.actual;absErr+=Math.abs(p.prediction-p.actual);signedErr+=p.prediction-p.actual;
+        }
+        if(!n||!jump)return '<td class="overall-col gap" title="全时点暂无可比记录">—</td>';
+        const acc=total?Math.max(0,Math.round(1000-1000*absErr/total)/10):null;
+        const avgBias=Math.round(signedErr/n);
+        const value=measure==='error'?delta(avgBias):acc!=null?pct(acc):'实绩为零';
+        const tone=measure==='error'?(avgBias>0?'over':avgBias<0?'under':'exact'):acc!=null?bands[acc>=95?4:acc>=85?3:acc>=70?2:acc>=50?1:0][0]:'missing';
+        const hint=[g.model,m+' · 全时点整体（不区分时点）','可比时点 '+n+' / '+pool.length,
+          '加权准确率 '+pct(acc),'平均偏差 '+delta(avgBias)+' 台','点击进入单车分析'].join('\n');
+        return '<td class="overall-col"><button class="heat overall '+tone+'" data-entry="'+escape(jump.id)+
+          '" data-column="'+escape(jump.label)+'" title="'+escape(hint)+'" aria-label="'+escape(hint)+'">'+value+
+          '<small>'+n+'点</small></button></td>';
+      }
       function cell(g,c,m){
         const {row,reason}=lookup(g,c,m);
         if(row&&!fleet.visible(row))return heatCell(null,'不在所选年度或品牌范围内',progress,c.label);
@@ -392,8 +419,8 @@
         const axis='<th scope="'+(stacked?'rowgroup':'row')+'" class="axis" rowspan="'+(stacked?2:1)+'">'+escape(g.model)+
           (!steady&&g.days?'<small>'+g.days+' 天</small>':'')+'</th>';
         if(stacked)return '<tbody>'+methods.map((m,i)=>'<tr>'+(i?'':axis)+'<th class="method-axis" scope="row">'+escape(m)+'</th>'+
-          columns.map(c=>cell(g,c,m)).join('')+'</tr>').join('')+'</tbody>';
-        return '<tbody><tr>'+axis+columns.map(c=>methods.map(m=>cell(g,c,m)).join('')).join('')+'</tr></tbody>';
+          overallCell(g,m)+columns.map(c=>cell(g,c,m)).join('')+'</tr>').join('')+'</tbody>';
+        return '<tbody><tr>'+axis+methods.map(m=>overallCell(g,m)).join('')+columns.map(c=>methods.map(m=>cell(g,c,m)).join('')).join('')+'</tr></tbody>';
       }).join('');
       const legend=measure==='error'?[['under','低估'],['exact','准确'],['over','高估']]:[...bands,['missing','未出数']];
       const tools='<div class="heat-tools"><div class="legend">'+legend.map(([tone,label])=>
@@ -401,8 +428,10 @@
         '<div class="measure">'+[['accuracy','准确率'],['error','偏差（台）']].map(([id,label])=>
           '<button data-measure="'+id+'" aria-pressed="'+(measure===id)+'">'+label+'</button>').join('')+'</div></div>';
       const head='<thead><tr><th class="axis" rowspan="'+span+'">车型 / 活动</th>'+(stacked?'<th class="method-axis">方法</th>':'')+
+        '<th class="overall-col" colspan="'+span+'" scope="colgroup" rowspan="'+(span===1?1:1)+'">全时点整体</th>'+
         columns.map(c=>'<th colspan="'+span+'" scope="colgroup" data-col="'+escape(c.label)+'"'+(c.before?' class="closing"':'')+'>'+escape(c.label)+'</th>').join('')+'</tr>'+
-        (span===1?'':'<tr>'+columns.map(c=>methods.map(m=>'<th scope="col" data-col="'+escape(c.label)+'">'+escape(m)+'</th>').join('')).join('')+'</tr>')+'</thead>';
+        (span===1?'':'<tr>'+methods.map(m=>'<th class="overall-col" scope="col">'+escape(m)+'</th>').join('')+
+          columns.map(c=>methods.map(m=>'<th scope="col" data-col="'+escape(c.label)+'">'+escape(m)+'</th>').join('')).join('')+'</tr>')+'</thead>';
       const title=stage.value==='small'?'小订预测':escape(data.stages[stage.value]+' · '+data.metrics[metric.value])+
         (stage.value==='launch'&&methods.length===1?' · '+escape(methods[0]):'');
       const info=displayed+' 个活动　'+columns.length+' 个'+(steady?'起报周':'时点')+'　有效记录 '+scored+' / '+seen.size;

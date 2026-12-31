@@ -76,7 +76,22 @@ const ComparisonLab=(()=>{
   function create({data,rows,el,escape,num,pct,delta,accuracy,render,partial,openSection,integrated,fleet,setTarget,focusModel='',fullRow=r=>r,section=()=>'',orderLabels=(a,b)=>a.localeCompare(b,'zh-CN',{numeric:true})}){
     const {pointKey,metricKey,dateKey}=ComparisonReplay;
     const replay=ComparisonReplay.create(data.inputs);
-    const states={},jobs=new Map(),cache=new Map(),pending=new Map();
+    const states={},jobs=new Map(),singleJobs=new Map(),cache=new Map(),pending=new Map();
+    const normModel=s=>String(s||'').toLowerCase().replace(/[\s款]+/g,'');
+    const modelLookup=new Map();
+    for(const row of rows){
+      if(!row.model)continue;
+      const key=normModel(row.model);
+      if(row.start)modelLookup.set(key+'|'+row.start,row.model);
+      if(!modelLookup.has(key))modelLookup.set(key,row.model);
+    }
+    function prettyRef(token){
+      if(typeof token==='string'&&/^(?:small|launch|steady)\|/.test(token)){
+        const [,name,alt,start]=token.split('|');
+        return modelLookup.get(normModel(name)+'|'+(start||''))||modelLookup.get(normModel(name))||modelLookup.get(normModel(alt))||name;
+      }
+      return String(token??'').trim();
+    }
     const isSingle=()=>section()==='single'||document.body.classList.contains('section-single');
     const label=stage=>data.stages[stage];
     const partition=typeof PlanStorage==='undefined'?'':PlanStorage.session;
@@ -122,6 +137,19 @@ const ComparisonLab=(()=>{
     function removePreview(s,i,r){
       if(!preview(s,i,r))return;
       delete s.singles[i][pointKey(r)];
+      if(!Object.keys(s.singles[i]).length)s.singles[i]=null;
+    }
+    function removeCarPreview(s,i,r){
+      const id=r.stage+i,job=singleJobs.get(id);
+      if(job&&job.activity===(r.activity||r.model)){
+        job.cancelled=true;
+        singleJobs.delete(id);
+      }
+      if(!s.singles[i])return;
+      const carKey=r.activity||r.model;
+      for(const v of rows){
+        if(v.stage===r.stage&&(v.activity||v.model)===carKey)delete s.singles[i][pointKey(v)];
+      }
       if(!Object.keys(s.singles[i]).length)s.singles[i]=null;
     }
     const enabled=s=>codes.map((_,i)=>i).filter(i=>s.configs[i]);
@@ -477,11 +505,68 @@ const ComparisonLab=(()=>{
       if(!selected)return;
       const {stage}=selected,s=state(stage),id=stage+i,config=s.configs[i];
       if(scope==='single'){
-        (s.singles[i]??={})[pointKey(selected)]=drafts[i];
+        const prevJob=singleJobs.get(id);
+        if(prevJob&&prevJob.activity===(selected.activity||selected.model)){
+          prevJob.cancelled=true;singleJobs.delete(id);
+        }
+        (s.singles[i]??={})[pointKey(selected)]=structuredClone(drafts[i]);
         if(integrated)s.singleActive=i;
         store();detail();
         if(integrated)openSection?.('single');
         else el('single')?.scrollIntoView({block:'nearest'});
+        return;
+      }
+      if(scope==='single-quick'||scope==='single-all'){
+        const carKey=selected.activity||selected.model;
+        const selectedKey=pointKey(selected);
+        const rawList=rows.filter(v=>v.stage===stage&&(v.activity||v.model)===carKey&&!v.skip);
+        const filtered=scope==='single-quick'?rawList.filter(v=>pointKey(v)===selectedKey||isQuick(v)):rawList;
+        const unique=new Map();
+        for(const v of filtered){
+          const pk=pointKey(v);
+          if(!unique.has(pk))unique.set(pk,v);
+        }
+        const items=[...unique.values()].sort((a,b)=>{
+          const af=pointKey(a)===selectedKey?0:1,bf=pointKey(b)===selectedKey?0:1;
+          return af-bf||orderLabels(a.label,b.label);
+        });
+        if(!items.length)return;
+        const prevJob=singleJobs.get(id);
+        if(prevJob){prevJob.cancelled=true;singleJobs.delete(id);}
+        const cfg=structuredClone(drafts[i]);
+        s.singles[i]??={};
+        for(const v of items)s.singles[i][pointKey(v)]=cfg;
+        if(integrated)s.singleActive=i;
+        store();
+        const job={i,stage,activity:carKey,total:items.length,done:0,cancelled:false,finished:false};
+        singleJobs.set(id,job);
+        detail();
+        if(integrated)openSection?.('single');
+        (async()=>{
+          let lastDraw=performance.now();
+          for(let idx=0;idx<items.length;idx++){
+            const v=items[idx];
+            if(job.cancelled)break;
+            const isCur=pointKey(v)===selectedKey;
+            const cached=cache.has(address(v,cfg));
+            await calculate(v,cfg,isCur);
+            if(job.cancelled)break;
+            job.done++;
+            const badge=el('single-job-status');
+            if(badge?.firstChild)badge.firstChild.textContent='本车试算 '+codes[i]+' '+job.done+'/'+job.total+' ';
+            const sameView=visible()===stage&&focusRow&&(focusRow.activity||focusRow.model)===carKey;
+            if(sameView&&(idx===0||performance.now()-lastDraw>1200)){
+              lastDraw=performance.now();
+              detail();
+            }
+            if(!cached)await new Promise(resolve=>setTimeout(resolve,0));
+          }
+          job.finished=true;
+          if(singleJobs.get(id)===job){
+            singleJobs.delete(id);
+            if(visible()===stage&&focusRow&&(focusRow.activity||focusRow.model)===carKey)detail();
+          }
+        })();
         return;
       }
       if(!config||i===0)return;
@@ -599,6 +684,50 @@ const ComparisonLab=(()=>{
     function carRows(r){
       return rows.filter(v=>v.stage===r.stage&&v.metric===r.metric&&v.method===r.method&&inValidation(v)&&(!fleet||fleet.visible(v)));
     }
+    function shortRefs(rawKey){
+      if(!rawKey)return '';
+      try{
+        const groups=JSON.parse(rawKey);
+        if(!Array.isArray(groups)||!groups.length||!Array.isArray(groups[0]))return '';
+        return [...new Set(groups[0].filter(Boolean).map(prettyRef))].slice(0,2).join(' / ');
+      }catch{return ''}
+    }
+    function carOverallHtml(cutoffsList,planIds,s){
+      const predFor=(c,i)=>{
+        if(!i)return amount(c,0);
+        const trial=preview(s,i,c);
+        return trial?cache.get(address(c,trial))?.[metricKey(c)]?.prediction:amount(c,i);
+      };
+      const agg=(list,i)=>{
+        let n=0,total=0,absErr=0,bias=0;
+        for(const c of list){
+          if(c.pending||c.skip||c.mismatch||!number(c.actual))continue;
+          const p=predFor(c,i);
+          if(!number(p))continue;
+          n++;total+=c.actual;absErr+=Math.abs(p-c.actual);bias+=p-c.actual;
+        }
+        const acc=total?Math.max(0,Math.round(1000-1000*absErr/total)/10):null;
+        return {n,total,acc,avgBias:n?Math.round(bias/n):null};
+      };
+      const allA=agg(cutoffsList,0);
+      const keyA=agg(cutoffsList.filter(isQuick),0);
+      if(!allA.n)return '<div id="car-overall" class="car-overall-bar"><strong>本车全时点整体</strong><span class="muted">暂无可比已结算时点</span></div>';
+      const parts=['<span class="overall-plan">'+dot(0)+' <b>'+pct(allA.acc)+'</b><small>全 '+allA.n+' 时点 · 均偏 '+delta(allA.avgBias)+' 台</small></span>'];
+      if(keyA.n&&keyA.n!==allA.n){
+        parts.push('<span class="overall-sep">关键 '+keyA.n+' 时点 <b>'+pct(keyA.acc)+'</b></span>');
+      }
+      for(const i of planIds){
+        if(!i)continue;
+        const pairedList=cutoffsList.filter(c=>!c.pending&&!c.skip&&!c.mismatch&&number(c.actual)&&number(predFor(c,0))&&number(predFor(c,i)));
+        if(!pairedList.length)continue;
+        const pi=agg(pairedList,i),pa=agg(pairedList,0);
+        const gain=number(pi.acc)&&number(pa.acc)?Math.round((pi.acc-pa.acc)*10)/10:null;
+        parts.push('<span class="overall-plan">'+dot(i)+' <b>'+pct(pi.acc)+'</b>'+
+          (gain===null?'':' <small class="'+(gain>0?'improved':gain<0?'worse':'')+'">'+delta(gain,'pp')+'</small>')+
+          '<small>已算 '+pi.n+'/'+allA.n+'（同批 A '+pct(pa.acc)+'）</small></span>');
+      }
+      return '<div id="car-overall" class="car-overall-bar"><strong>本车全时点整体</strong><div class="overall-items">'+parts.join('')+'</div></div>';
+    }
     async function detail(){
       const token=++chartToken,r=focusRow,host=el('single');
       observer?.disconnect();
@@ -628,6 +757,10 @@ const ComparisonLab=(()=>{
         const prediction=trial?cache.get(address(c,trial))?.[metricKey(c)]?.prediction:amount(c,active);
         return pct(accuracy({...c,prediction}));
       };
+      const activeJob=[...singleJobs.values()].find(j=>j.stage===r.stage&&j.activity===activeCarKey&&!j.finished);
+      const jobBadge=activeJob
+        ?'<span id="single-job-status" class="single-job">本车试算 '+codes[activeJob.i]+' '+activeJob.done+'/'+activeJob.total+' <button type="button" data-cancel-single="'+activeJob.i+'">停止</button></span>'
+        :'';
       const accTone=score=>score==null?'missing':score>=95?'best':score>=85?'good':score>=70?'fair':score>=50?'poor':'crit';
       const workbenchControls=integrated?
         '<div class="single-workbench-bar">'+
@@ -635,17 +768,19 @@ const ComparisonLab=(()=>{
             '<button type="button" data-car-step="-1" title="上一款">‹ 上一款</button>'+
             '<select data-single-car aria-label="切换车型">'+carList.map(c=>'<option value="'+escape(c.key)+'"'+(c.key===activeCarKey?' selected':'')+'>'+escape(c.model)+'</option>').join('')+'</select>'+
             '<button type="button" data-car-step="1" title="下一款">下一款 ›</button>'+
+            jobBadge+
           '</div>'+
           '<div class="single-actions">'+
-            '<button type="button" data-config="'+(active||1)+'" data-config-scope="single">本车试算</button>'+
+            '<button type="button" data-config="'+(active||1)+'" data-config-scope="single" class="main">本车试算</button>'+
             (isTrial(active)?'<button data-discard="'+active+'">撤销本车试算</button><button data-promote="'+active+'">'+
               (s.configs[active]?'替换 '+codes[active]+' 并':'')+'验证全系</button>':'')+
-            '<button type="button" data-entry="'+escape(r.id)+'" class="main">原始回放</button>'+
+            '<button type="button" data-entry="'+escape(r.id)+'">原始回放</button>'+
           '</div>'+
         '</div>'+
+        carOverallHtml(cutoffs,ids,s)+
         (cutoffs.length>1?'<div class="cutoff-row"><span class="cutoff-label">切换截点</span><div class="cutoff-strip">'+
           cutoffs.map(c=>{
-            return '<button type="button" class="cutoff-pill" data-single-entry="'+escape(c.id)+'" aria-pressed="'+(c.id===r.id)+'">'+
+            return '<button type="button" class="cutoff-pill'+(isQuick(c)?' key-point':'')+'" data-single-entry="'+escape(c.id)+'" aria-pressed="'+(c.id===r.id)+'">'+
               '<strong>'+escape(c.label)+'</strong><span>'+cutoffAccuracy(c)+'</span></button>';
           }).join('')+'</div></div>':''):'';
       host.innerHTML='<h2 class="heat-title">单车方案对比<small>'+escape(r.model)+'　'+escape(ts)+'　'+escape(r.method)+'</small>'+
@@ -653,7 +788,7 @@ const ComparisonLab=(()=>{
         workbenchControls+
         '<div class="single-grid">'+
         '<div><div class="actual-total">'+escape(data.metrics[r.metric])+' · 实绩　<b>'+(!settled?(r.pending?'待结算':'缺实绩'):num(r.actual)+' 台')+
-        '</b></div><div id="plan-table"></div><p id="plan-note" class="muted"></p></div>'+
+        '</b></div><div id="plan-table"></div><div id="plan-refs"></div><p id="plan-note" class="muted"></p></div>'+
         '<div id="plan-curve"><p class="muted">正在读取同一截点的预测曲线…</p></div></div>';
       revealCutoff();
       const table=()=>{
@@ -664,15 +799,26 @@ const ComparisonLab=(()=>{
             codes.map((code,i)=>{
               if(!configs[i])return '<button type="button" class="single-kpi-card add" data-config="'+i+
                 '" data-config-scope="single">＋ 添加方案 '+code+'</button>';
-              const q=!i?amount(r,0):local(i)?.[metricKey(r)]?.prediction;
+              const entry=!i?null:local(i)?.[metricKey(r)];
+              const q=!i?amount(r,0):entry?.prediction;
               const score=accuracy({...r,prediction:q});
               const biasVal=settled&&number(q)?q-r.actual:null;
               const pp=i&&number(score)&&number(baseScore)?Math.round((score-baseScore)*10)/10:null;
+              const refStr=shortRefs(!i?r.referenceKey:entry?.referenceKey);
+              let badge='';
+              if(i&&local(i)){
+                const refChanged=Boolean(entry?.referenceKey&&r.referenceKey&&entry.referenceKey!==r.referenceKey);
+                const sameTotal=number(q)&&number(amount(r,0))&&q===amount(r,0);
+                if(refChanged)badge='<span class="kpi-ref-badge swapped">已换参考车</span>';
+                else if(sameTotal&&entry?.referenceKey)badge='<span class="kpi-ref-badge same">同 A · 未换车</span>';
+                else if(sameTotal)badge='<span class="kpi-ref-badge same">总量同 A</span>';
+              }
+              const refLine=(badge||refStr)?'<span class="kpi-refs">'+badge+(refStr?' <b>'+escape(refStr)+'</b>':'')+'</span>':'';
               return '<button type="button" class="single-kpi-card plan'+(i===active?' current':'')+'" aria-pressed="'+(i===active)+'" data-plan="'+i+'">'+
                 '<div class="kpi-top"><span>'+dot(i)+(isTrial(i)?' · 单车':' · '+(i?trialLabel(r.stage,configs[i]):'现行'))+'</span>'+
                 '<em class="acc-pill '+accTone(score)+'">'+(!i||r.skip||local(i)?pct(score):'试算中')+'</em></div>'+
                 '<strong>'+(!i||r.skip||local(i)?num(q):'试算中')+' <small>台</small></strong>'+
-                '<em class="kpi-bias">偏差 '+delta(biasVal)+' 台'+(pp===null?'':' · '+(pp>=0?'+':'')+pp+'pp')+'</em></button>';
+                '<em class="kpi-bias">偏差 '+delta(biasVal)+' 台'+(pp===null?'':' · '+(pp>=0?'+':'')+pp+'pp')+'</em>'+refLine+'</button>';
             }).join('');
           el('plan-table').innerHTML='<div class="single-kpi-grid">'+cards+'</div>';
           return;
@@ -698,6 +844,8 @@ const ComparisonLab=(()=>{
       const curve=await curveTask;
       if(token!==chartToken||!host.isConnected)return;
       table();
+      const overallEl=el('car-overall');
+      if(overallEl)overallEl.outerHTML=carOverallHtml(cutoffs,ids,s);
       const selectedScore=host.querySelector('.cutoff-pill[aria-pressed=true] span');
       if(selectedScore)selectedScore.textContent=cutoffAccuracy(r);
       const list=ids.map((i,n)=>r.skip?null:results[n][metricKey(r)]);
@@ -718,7 +866,9 @@ const ComparisonLab=(()=>{
       if(token!==chartToken||!host.isConnected)return;
       CarInsights.mount({host,record:r,cutoffs,ids,active,codes,inks,raw,entries:list,results,
         siblings:byPoint.get(pointKey(r))||[],escape,num,pct,delta,onSelect:selectRecord,
+        resolveName:prettyRef,
         trial:(row,i)=>!!preview(s,i,row),
+        trialGroup:(row,i)=>{const p=preview(s,i,row);return p?version(row.stage,p):'';},
         amount:(row,i)=>{
           if(!i)return amount(row,0);
           const trial=preview(s,i,row);
@@ -733,22 +883,59 @@ const ComparisonLab=(()=>{
     };
     const editor=el('parameters');
     let tab=1,drafts,blocked='',editorScope='global';
-    const fields=(config,stage)=>{
+    const singleGroupState=(k,r)=>{
+      if(!r)return {relevant:true,tag:'',tip:''};
+      const intraday=Number.isInteger(r.hourEnd)||!!r.hours;
+      if(r.stage==='small'){
+        if(k==='small')return {relevant:true,tag:'',tip:(r.day===1&&!intraday)?'D1 收盘仅按已发生项计分（同期累计、日环比在 D2 起生效）；需触发换参考车或调整主辅配比才会改变总量。':''};
+        if(k==='small.hourly')return intraday?{relevant:true,tag:'',tip:''}:{relevant:false,tag:'仅 D1 盘中分时生效',tip:''};
+        if(k==='small.daily')return {relevant:false,tag:'仅影响每日曲线',tip:''};
+      }else if(r.stage==='launch'){
+        if(relevantGroups(r).includes(k))return {relevant:true,tag:'',tip:''};
+        if(k==='launch.daily'||k==='launch.daily_slope')return {relevant:false,tag:'仅影响每日曲线',tip:''};
+        return {relevant:false,tag:'当前目标/方法不生效',tip:''};
+      }else if(r.stage==='steady'){
+        if(k==='steady'&&Number.isFinite(r.week)&&r.week>2)return {relevant:false,tag:'仅前两周生效',tip:''};
+      }
+      return {relevant:true,tag:'',tip:''};
+    };
+    const fields=(config,stage,singleMode=false)=>{
       const input=(name,title,v,min,max,step=1)=>'<label>'+escape(title)+'<input name="'+escape(name)+'" type="number" min="'+min+'" max="'+max+'" step="'+step+'" required value="'+escape(v)+'"></label>';
-      const scores=[...replay.schemas].filter(([k])=>k.split('.')[0]===stage&&groupLabels[k]);
+      const intraday=focusRow&&(Number.isInteger(focusRow.hourEnd)||!!focusRow.hours);
+      const smallD1Close=singleMode&&stage==='small'&&focusRow?.day===1&&!intraday;
+      let scores=[...replay.schemas].filter(([k])=>k.split('.')[0]===stage&&groupLabels[k]);
+      if(singleMode){
+        scores=scores.map((entry,idx)=>({entry,idx,meta:singleGroupState(entry[0],focusRow)}))
+          .sort((a,b)=>(Number(b.meta.relevant)-Number(a.meta.relevant))||a.idx-b.idx);
+      }else{
+        scores=scores.map(entry=>({entry,meta:{relevant:true,tag:'',tip:''}}));
+      }
       const legacy=rules[stage]?.[config.scoring];
       const options=legacy&&config.scoring!=='current'?{current:rules[stage].current,[config.scoring]:legacy}:null;
       const scoring=options?'<label>参考车评分规则<select name="scoring">'+Object.entries(options).map(([key,title])=>
         '<option value="'+key+'" '+(config.scoring===key?'selected':'')+'>'+title+'</option>').join('')+'</select></label>':'';
+      const cumField=stage==='small'?input('cumulative','D1 分时累计权重（%），其余取近 3 小时',config.cumulative??50,0,100):'';
+      const cumBlock=stage==='small'
+        ?(singleMode&&!intraday
+          ?'<details class="drawer-extra"><summary>D1 分时参数<span class="drawer-group-tag">仅 D1 盘中分时生效</span></summary>'+cumField+'</details>'
+          :cumField)
+        :'';
+      const calFields='<div class="calendar">'+[['workday','工作日',1],['weekend','周末',1.15],['holiday','节假日',1.3]].map(
+        ([k,t,v])=>input(k,t,config.calendar?.[k]??v,.01,5,.01)).join('')+'</div>';
+      const calBlock=smallD1Close
+        ?'<details class="drawer-extra"><summary>日历系数<span class="drawer-group-tag">仅影响每日曲线</span></summary>'+calFields+'</details>'
+        :'<h3>日历系数</h3>'+calFields;
       return scoring+'<label class="mode">参考车配比<select name="auto"><option value="auto">现行自动（70/30 或 80/20）</option><option value="fixed" '+(number(config.main)?'selected':'')+'>固定主辅权重</option></select></label>'+
         '<div class="field-pair" id="pair">'+input('main','主参考（%）',config.main??70,0,100)+'<label>辅助参考（%）<output></output></label></div>'+
-        (stage==='small'?input('cumulative','D1 分时累计权重（%），其余取近 3 小时',config.cumulative??50,0,100):'')+
+        cumBlock+
         (stage==='steady'?input('blendWeeks','本车实绩权重升至 100% 的周数',config.blendWeeks??2,1,13):'')+
         (stage==='steady'?input('trend','趋势延续系数（%）',config.trend??100,0,100):'')+
-        '<h3>日历系数</h3><div class="calendar">'+[['workday','工作日',1],['weekend','周末',1.15],['holiday','节假日',1.3]].map(
-          ([k,t,v])=>input(k,t,config.calendar?.[k]??v,.01,5,.01)).join('')+'</div>'+
-        (scores.length?'<h3>基础评分权重（按比例归一）</h3>':'')+scores.map(([k,{defaults,labels}])=>
-          '<details open data-group="'+escape(k)+'"><summary>'+escape(groupLabels[k])+'</summary><div class="field-pair">'+
+        calBlock+
+        (scores.length?'<h3>基础评分权重（按比例归一）</h3>':'')+scores.map(({entry:[k,{defaults,labels}],meta})=>
+          '<details'+(meta.relevant?' open':'')+' data-group="'+escape(k)+'"><summary>'+escape(groupLabels[k])+
+          (meta.tag?'<span class="drawer-group-tag">'+escape(meta.tag)+'</span>':'')+'</summary>'+
+          (meta.tip?'<p class="drawer-tip">'+escape(meta.tip)+'</p>':'')+
+          '<div class="field-pair">'+
           Object.keys(defaults).map(key=>input(k+'/'+key,labels[key]||key,config.scores?.[k]?.[key]??Math.round(defaults[key]*100000)/1000,0,1000,'any')).join('')+
           '</div></details>').join('');
     };
@@ -815,9 +1002,9 @@ const ComparisonLab=(()=>{
       if(!raw)return '';
       try{
         const groups=JSON.parse(raw);
-        if(!Array.isArray(groups))return String(raw);
-        return groups.map(list=>Array.isArray(list)?[...new Set(list.filter(Boolean))].join('、'):String(list)).filter(Boolean).join(' / ');
-      }catch{return String(raw)}
+        if(!Array.isArray(groups))return prettyRef(raw);
+        return groups.map(list=>Array.isArray(list)?[...new Set(list.filter(Boolean).map(prettyRef))].join('、'):prettyRef(list)).filter(Boolean).join(' / ');
+      }catch{return prettyRef(raw)}
     }
     function searchEvidence(test){
       const isSteadyParams=test.group==='steady.params';
@@ -1109,16 +1296,18 @@ const ComparisonLab=(()=>{
       const banner=singleMode?'<div class="drawer-scope-banner single">仅本车 · '+escape(focusRow.label)+' · '+escape(focusRow.method)+'</div>':
         '<div class="measure"><button type="button" aria-pressed="true">手动调参</button><button type="button" data-search>历史寻优</button></div>';
       const actions=integrated ? (singleMode
-        ? '<button type="submit" value="single" class="main">仅此车试算</button>'
+        ? '<button type="submit" value="single">仅当前截点</button><button type="submit" value="single-quick" class="main">本车关键截点</button><button type="submit" value="single-all">本车全部截点</button>'
         : '<button type="submit" value="full">完整回测（全时点）</button><button type="submit" value="quick" class="main">快速试算（关键时点）</button>')
         : '<button type="submit" value="single">仅此单车</button><button type="submit" value="quick" class="main">快速试算</button><button type="submit" value="full">完整回测</button>';
       editor.innerHTML='<form><div class="drawer-title"><h2 id="editTitle">'+escape(heading)+'</h2><button type="button" data-dismiss>关闭</button></div>'+
         '<div class="measure"><button type="button" data-trial="1" aria-pressed="'+(tab===1)+'">方案 B</button>'+
         '<button type="button" data-trial="2" aria-pressed="'+(tab===2)+'">方案 C</button></div>'+
-        '<div class="drawer-content">'+banner+fields(drafts[tab],stage)+'</div>'+
+        '<div class="drawer-content">'+banner+fields(drafts[tab],stage,singleMode)+'</div>'+
         '<div class="drawer-end"><p role="alert" class="high"></p><div class="comparison-tools"><button type="button" data-default>恢复现行参数</button>'+
         (removable?'<button type="button" data-drop>移除方案 '+codes[tab]+'</button>':'')+'</div>'+
-        (singleMode?'':'<p class="muted">全系 · 快速试算含当前截点及 '+(stage==='steady'?'W1–W4':'D1、3、7、14、21、28')+'</p>')+
+        (singleMode
+          ?'<p class="muted">仅试算本车（不影响全系）· 关键截点含当前截点及 '+(stage==='steady'?'W1–W4':'D1、3、7、14、21、28')+'</p>'
+          :'<p class="muted">全系 · 快速试算含当前截点及 '+(stage==='steady'?'W1–W4':'D1、3、7、14、21、28')+'</p>')+
         '<div class="run-controls">'+actions+'</div></div></form>';
       const form=editor.querySelector('form');
       const updateGroupBadges=()=>{
@@ -1179,7 +1368,7 @@ const ComparisonLab=(()=>{
         if(!readDraft())return;
         const scope=e.submitter?.value||'single';
         editor.close();
-        if(scope==='single')run(tab,scope);
+        if(['single','single-quick','single-all'].includes(scope))run(tab,scope);
         else commit(tab,drafts[tab],null,scope);
       };
     }
@@ -1193,7 +1382,7 @@ const ComparisonLab=(()=>{
       if('drop' in d){
         const s=current();
         if(editorScope==='single'){
-          removePreview(s,tab,focusRow);
+          removeCarPreview(s,tab,focusRow);
           if(tab===s.singleActive)s.singleActive=null;
           store();editor.close();detail();return;
         }
@@ -1312,11 +1501,16 @@ const ComparisonLab=(()=>{
       if('impact' in d){impactFilter=d.impact;el('impact').innerHTML=impact();return}
       if('validation' in d){s.validation=!s.validation;s.selected=null;store();redraw();return}
       if('impactCar' in d){s.selected=d.impactCar;openSection('single');return}
-      if('discard' in d){removePreview(s,+d.discard,focusRow);s.singleActive=null;store();detail();return}
+      if('discard' in d){removeCarPreview(s,+d.discard,focusRow);s.singleActive=null;store();detail();return}
       if('promote' in d){
         const i=+d.promote,cfg=preview(s,i,focusRow);
         if(!cfg)return;
-        removePreview(s,i,focusRow);commit(i,cfg,null,'quick');return;
+        removeCarPreview(s,i,focusRow);commit(i,cfg,null,'quick');return;
+      }
+      if('cancelSingle' in d){
+        const id=visible()+d.cancelSingle,j=singleJobs.get(id);
+        if(j){j.cancelled=true;singleJobs.delete(id);detail()}
+        return;
       }
       if('config' in d)edit(+d.config,d.configScope||'global');
       if('carStep' in d&&focusRow){

@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict');
 const {test}=require('node:test');
-const {timeline,breakdown,references}=require('../car_insights.js');
+const {timeline,breakdown,references,referenceTasks,referenceCompare}=require('../car_insights.js');
 
 const record={id:'a',activity:'old',model:'甲',stage:'launch',metric:'gross',method:'参数法',actual:10000,
   cutoff:'2026-04-20',label:'D3 收盘',plan:[12000,10400,10600],source:'现有汇总回算',params:'v3'};
@@ -70,4 +70,39 @@ test('reference labels follow actual ordered tasks, including no reservation and
   assert.deepEqual(references({...lock,method:'进度法'},'[["C"],["D"]]'),['直接大定进度　C','锁单率　D']);
   assert.deepEqual(references(record,'bad'),[]);
   assert.deepEqual(references(record,'[[null]]'),[]);
+});
+
+test('reference helpers clean raw event IDs and highlight swaps across plans',()=>{
+  const small={...record,stage:'small',metric:'small_orders',method:'小订预测'};
+  const rawKey='[["small|智界s72025|智界s72025|2024-11-12|小订首销平销by天","small|问界m52024|问界m52024|2024-04-17|小订首销平销by天"]]';
+  const resolver=t=>t.includes('智界s72025')?'智界 S7 2025款':t.includes('问界m52024')?'问界 M5 2024款':t;
+  assert.deepEqual(references(small,rawKey),['小订进度　智界s72025 / 问界m52024']);
+  assert.deepEqual(references(small,rawKey,resolver),['小订进度　智界 S7 2025款 / 问界 M5 2024款']);
+  assert.equal(referenceTasks(small,rawKey,resolver)[0].models[0],'智界 S7 2025款');
+
+  const swapped='[["small|智界r72024|智界r72024|2024-09-10|小订首销平销by天","small|问界m52024|问界m52024|2024-04-17|小订首销平销by天"]]';
+  const htmlSwap=referenceCompare({
+    record:{...small,referenceKey:rawKey},ids:[0,1],codes:['A','B','C'],inks:['#111','#222','#333'],
+    entries:[null,{referenceKey:swapped}],resolveName:resolver,escape:String
+  });
+  assert.match(htmlSwap,/智界 S7 2025款/);
+  assert.match(htmlSwap,/已换车/);
+  const htmlSame=referenceCompare({
+    record:{...small,referenceKey:rawKey},ids:[0,1],codes:['A','B','C'],inks:['#111','#222','#333'],
+    entries:[null,{referenceKey:rawKey}],resolveName:resolver,escape:String
+  });
+  assert.match(htmlSame,/各方案参考车型一致/);
+});
+
+test('timeline groups link contiguous same-config single-car trials while isolating distinct ones',()=>{
+  const r1={...record,id:'1',label:'D1 收盘'};
+  const r2={...record,id:'2',label:'D3 收盘'};
+  const r3={...record,id:'3',label:'D7 收盘'};
+  const series=timeline({
+    record:r1,cutoffs:[r1,r2,r3],ids:[0,1],amount,
+    trial:(_,id)=>id===1,
+    trialGroup:(row,id)=>id===1?(row.id==='3'?'cfgB':'cfgA'):''
+  });
+  assert.deepEqual(series.groups[2],['cfgA','cfgA','cfgB']);
+  assert.deepEqual(series.isolated[2],[true,true,true]);
 });

@@ -648,3 +648,79 @@ class ResearchUITests(unittest.TestCase):
         self.assertTrue(page.locator('#search-run').is_disabled())
         self.assertIn('不足 3 场', page.locator('#search-progress').inner_text())
 
+    def test_single_car_multi_cutoff_trial_overall_accuracy_and_reference_comparison(self):
+        import json
+        from datetime import date, timedelta
+        import report
+        import study
+
+        version = study.version()
+        start = date(2025, 11, 1)
+        ref_a = '[["small|智界s72025|智界s72025|2024-11-12|小订首销平销by天","small|问界m52024|问界m52024|2024-04-17|小订首销平销by天"]]'
+        rows = [
+            dict(id='ref-1', stage='small', model='智界 S7 2025款', activity='s7-2025', brand='智界',
+                 start='2024-11-12', end='2024-12-01', cutoff='2024-11-12', asOf='2024-11-13',
+                 settled='2024-12-01', day=1, label='D1 收盘', method='小订预测', metric='small_orders',
+                 actual=10000, prediction=10000, baseline=10000, error=0, params=version, referenceKey=ref_a),
+        ]
+        for day, pred in ((1, 12000), (3, 11000), (7, 10500), (14, 10200)):
+            cutoff = start + timedelta(days=day - 1)
+            rows.append(dict(
+                id=f'd{day}', stage='small', model='智界 RX 2027款', activity='rx-2027', brand='智界',
+                start=str(start), end=str(start + timedelta(days=30)), cutoff=str(cutoff), asOf=str(cutoff + timedelta(days=1)),
+                settled=str(start + timedelta(days=30)), day=day, label=f'D{day} 收盘',
+                method='小订预测', metric='small_orders', actual=10000, prediction=pred, baseline=pred,
+                error=pred - 10000, params=version, referenceKey=ref_a
+            ))
+        data = dict(stages=report.STAGE, metrics=report.METRIC, rows=rows, archived=[], summary=[],
+                    inputs=dict(key='test', points={r['cutoff']: 1 for r in rows}))
+        mock = """<script>
+        ComparisonReplay.create=()=>({
+          schemas:new Map([
+            ['small',{defaults:{d1:.5,size:.5},labels:{d1:'D1',size:'累计'}}],
+            ['small.daily',{defaults:{days:1},labels:{days:'天数'}}],
+            ['small.hourly',{defaults:{release_hour:1},labels:{release_hour:'发布时间'}}]
+          ]),
+          async calculate(r,cfg){
+            const swapped=cfg.main===100;
+            const ref=swapped?'[["small|智界r72024|智界r72024|2024-09-10|小订首销平销by天"]]':r.referenceKey;
+            const p=swapped?10000:r.baseline;
+            return {'小订预测/small_orders':{prediction:p,referenceKey:ref,series:[[r.asOf,100]]}};
+          }
+        });
+        </script>"""
+        marker = '<script>const engineVersion='
+        page = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
+        # In matrix view, verify the new 全时点整体 column shows overall accuracy across all 4 cutoffs.
+        # Actual sum=40000, absErr=2000+1000+500+200=3700 -> 1 - 3700/40000 = 90.75 -> 90.8%
+        self.assertIn('全时点整体', page.locator('.matrix thead').inner_text())
+        rx_row = page.locator('.matrix tbody').filter(has_text='智界 RX 2027款')
+        self.assertIn('90.8%', rx_row.locator('.overall-col .heat.overall').inner_text())
+        # Clicking 全时点整体 enters the focused single-car view.
+        rx_row.locator('.overall-col .heat.overall').click()
+        # Simulate integrated frame mode to verify focused single-car layout hiding summary-panel.
+        page.evaluate("document.body.classList.add('integrated','section-single')")
+        self.assertFalse(page.locator('.summary-panel').is_visible())
+        self.assertIn('本车全时点整体', page.locator('#car-overall').inner_text())
+        self.assertIn('90.8%', page.locator('#car-overall').inner_text())
+        self.assertIn('智界 S7 2025款', page.locator('#plan-refs').inner_text())
+        self.assertNotIn('small|', page.locator('#plan-refs').inner_text())
+        # Open 本车试算 and verify smart grouping + multi-cutoff buttons.
+        page.locator('.single-workbench-bar [data-config]').click()
+        self.assertEqual(page.locator('[value="single-quick"]').count(), 1)
+        self.assertEqual(page.locator('[value="single-all"]').count(), 1)
+        self.assertTrue(page.locator('[data-group="small"]').evaluate('el=>el.open'))
+        self.assertFalse(page.locator('[data-group="small.hourly"]').evaluate('el=>el.open'))
+        self.assertFalse(page.locator('[data-group="small.daily"]').evaluate('el=>el.open'))
+        page.select_option('[name=auto]', 'fixed')
+        page.fill('[name=main]', '100')
+        page.locator('[value="single-quick"]').click()
+        page.wait_for_function("()=>document.querySelector('#car-overall')?.innerText.includes('100%')")
+        self.assertIn('已换参考车', page.locator('.single-kpi-grid [data-plan="1"]').inner_text())
+        self.assertIn('已换车', page.locator('#plan-refs').inner_text())
+        page.locator('.cutoff-pill').filter(has_text='D7 收盘').click()
+        page.wait_for_function("()=>document.querySelector('.single-kpi-grid [data-plan=\"1\"]')?.innerText.includes('10,000')")
+        page.locator('[data-discard="1"]').click()
+        self.assertEqual(page.locator('.single-kpi-grid [data-plan="1"]').count(), 0)
+        self.assertIn('90.8%', page.locator('#car-overall').inner_text())
+

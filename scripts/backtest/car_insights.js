@@ -6,21 +6,23 @@ const CarInsights=(()=>{
 
   // A local edit is a point estimate. Never connect its marker to adjacent
   // global predictions or to an edit saved independently at a different cutoff.
-  function timeline({record,cutoffs,ids,amount,trial=()=>false,entries=[]}){
+  function timeline({record,cutoffs,ids,amount,trial=()=>false,trialGroup=null,entries=[]}){
     const rows=cutoffs.filter(r=>r.stage===record.stage && r.method===record.method &&
       r.metric===record.metric && (r.activity||r.model)===(record.activity||record.model));
     const selected=rows.findIndex(r=>r.id===record.id);
-    const values=[rows.map(truth)],isolated=[[]];
+    const values=[rows.map(truth)],isolated=[[]],groups=[[]];
     ids.forEach((id,k)=>{
       const local=rows.map(r=>!!trial(r,id));
+      const grp=rows.map(r=>trialGroup?(trialGroup(r,id)||''):'');
       isolated.push(local);
+      groups.push(grp);
       values.push(rows.map((r,j)=>{
         if(r.mismatch)return null;
         const point=j===selected&&id!==0&&entries[k]?entries[k].prediction:amount(r,id);
         return finite(point)?point:null;
       }));
     });
-    return {rows,labels:rows.map(r=>r.label),values,isolated,selected};
+    return {rows,labels:rows.map(r=>r.label),values,isolated,groups,selected};
   }
 
   // Trial runs retain the component counts but not the production parameter
@@ -53,7 +55,14 @@ const CarInsights=(()=>{
     return {...base,steps:parts,unexplained:0,source:'分项数量'};
   }
 
-  function references(record,key){
+  function cleanRefName(token,resolveName){
+    const resolved=resolveName?resolveName(token):token;
+    const text=String(resolved??'').trim();
+    const match=/^(?:small|launch|steady)\|([^|]+)/.exec(text);
+    return match?match[1].trim():text;
+  }
+
+  function referenceTasks(record,key,resolveName){
     if(!key)return [];
     let groups;
     try{groups=JSON.parse(key)}catch{return []}
@@ -68,14 +77,64 @@ const CarInsights=(()=>{
       if(record.metric!=='small_to_big')labels.push(byRate?'直接大定占比':'直接大定进度');
       if(record.metric==='lock')labels.push('锁单率');
     }
-    return labels.length===groups.length?labels.map((name,j)=>name+'　'+groups[j].join(' / ')):[];
+    return labels.length===groups.length?labels.map((task,j)=>({
+      task,models:groups[j].map(token=>cleanRefName(token,resolveName)),raw:groups[j]
+    })):[];
+  }
+
+  function references(record,key,resolveName){
+    return referenceTasks(record,key,resolveName).map(item=>item.task+'　'+item.models.join(' / '));
+  }
+
+  function referenceCompare(options){
+    const {record:r,ids=[],entries=[],codes=[],inks=[],resolveName,escape=String}=options;
+    const byPlan=ids.map((id,idx)=>({
+      id,key:id?entries[idx]?.referenceKey:r.referenceKey,
+      tasks:referenceTasks(r,id?entries[idx]?.referenceKey:r.referenceKey,resolveName)
+    }));
+    const taskNames=[...new Set(byPlan.flatMap(p=>p.tasks.map(t=>t.task)))];
+    if(!taskNames.length){
+      if(r.stage==='steady'&&finite(r.week)&&r.week>2){
+        return '<section class="car-refs-panel empty"><div class="car-refs-head"><strong>参考车型</strong>'+
+          '<span class="ref-same-note">平销满 14 天后由本车近期实绩主导，不使用参考车型</span></div></section>';
+      }
+      return '';
+    }
+    const basePlan=byPlan.find(p=>p.id===0);
+    let anySwap=false;
+    const rowsHtml=taskNames.map(task=>{
+      const baseTask=basePlan?.tasks.find(t=>t.task===task);
+      const baseSig=baseTask?JSON.stringify(baseTask.raw):'';
+      let taskSwapped=false;
+      const planCells=byPlan.map(p=>{
+        const cur=p.tasks.find(t=>t.task===task);
+        const sig=cur?JSON.stringify(cur.raw):'';
+        const swapped=p.id>0&&baseSig&&sig&&sig!==baseSig;
+        if(swapped)taskSwapped=anySwap=true;
+        const models=cur?.models?.length
+          ?cur.models.map((name,mi)=>'<span class="ref-chip">'+(cur.models.length>1?'<b>'+(mi?'辅':'主')+'</b>':'')+escape(name)+'</span>').join('')
+          :'<span class="muted">—</span>';
+        return '<div class="ref-plan-cell'+(swapped?' swapped':'')+'">'+
+          '<span class="ref-plan-tag"><i class="plan-dot" style="--ink-plan:'+inks[p.id]+'"></i>'+escape(codes[p.id])+'</span>'+
+          '<div class="ref-chips">'+models+'</div>'+
+          (swapped?'<em class="ref-swap-pill">已换车</em>':'')+'</div>';
+      }).join('');
+      return '<div class="ref-task-row'+(taskSwapped?' swapped':'')+'"><span class="ref-task-name">'+escape(task)+'</span>'+
+        '<div class="ref-plan-list">'+planCells+'</div></div>';
+    }).join('');
+    const headNote=byPlan.length>1
+      ?(anySwap?'<em class="ref-swap-pill">检测到换参考车</em>':'<span class="ref-same-note">各方案参考车型一致</span>')
+      :'';
+    return '<section class="car-refs-panel" aria-label="参考车型对比">'+
+      '<div class="car-refs-head"><strong>参考车型</strong>'+headNote+'</div>'+
+      '<div class="ref-task-list">'+rowsHtml+'</div></section>';
   }
 
   function diagnosis(options){
-    const {record:r,ids,active,entries=[],escape,num,delta,codes,trial}=options;
+    const {record:r,ids,active,entries=[],escape,num,delta,codes,trial,resolveName,hideRefs=false}=options;
     const d=breakdown(options),entry=entries[ids.indexOf(active)];
     const referenceKey=active?entry?.referenceKey:r.referenceKey;
-    const refs=references(r,referenceKey);
+    const refs=hideRefs?[]:references(r,referenceKey,resolveName);
     const title='方案 '+codes[active]+(trial?.(r,active)?' · 单车试算':'')+' · 偏差拆解';
     const origin=active?'方案试算':r.source||'原始回放';
     const header='<div class="curve-head"><strong>'+escape(title)+'</strong><small>'+
@@ -98,7 +157,7 @@ const CarInsights=(()=>{
   }
 
   // This renderer also accepts the legacy daily/weekly series at one cutoff.
-  function plot({host,labels,values,titles,palette,escape,num,delta,isolated=[],selected=0,onSelect}){
+  function plot({host,labels,values,titles,palette,escape,num,delta,isolated=[],groups=[],selected=0,onSelect}){
     const graph=host.querySelector('.plot'),readout=host.querySelector('.readout');
     const all=values.flat().filter(finite);
     if(!labels.length||!all.length){readout.textContent='暂无可比数据';return null}
@@ -126,7 +185,7 @@ const CarInsights=(()=>{
         svg+='<text x="'+x(n)+'" y="'+(h-7)+'" text-anchor="middle">'+escape(tick)+'</text>';
       }
       values.forEach((a,j)=>{
-        const join=n=>finite(a[n])&&finite(a[n-1])&&!isolated[j]?.[n]&&!isolated[j]?.[n-1];
+        const join=n=>finite(a[n])&&finite(a[n-1])&&((!isolated[j]?.[n]&&!isolated[j]?.[n-1])||(Boolean(groups[j]?.[n])&&groups[j][n]===groups[j][n-1]));
         const d=a.map((v,n)=>finite(v)?((join(n)?'L':'M')+x(n)+' '+y(v)):'').join('');
         if(d)svg+='<path d="'+d+'" stroke="'+palette[j]+'" fill="none" stroke-width="'+(j?2:2.4)+'" '+
           (j===1?'stroke-dasharray="5 3"':'')+'/>';
@@ -175,7 +234,7 @@ const CarInsights=(()=>{
     const period=host.querySelector('#plan-curve');
     if(!period)return;
     observer?.disconnect();
-    const {rows,values,isolated,labels,selected}=timeline(options);
+    const {rows,values,isolated,groups,labels,selected}=timeline(options);
     const palette=['#16233d',...ids.map(i=>inks[i])],titles=['实绩',...ids.map(i=>'方案 '+codes[i])];
     const steady=r.stage==='steady';
     const toggle=[steady?'各起报周':'终局预测变化',steady?'每周锁单':
@@ -205,12 +264,14 @@ const CarInsights=(()=>{
       if(onSelect)onSelect(row);
       else Array.from(host.querySelectorAll('[data-single-entry]')).find(b=>b.dataset.singleEntry===row.id)?.click();
     };
-    observer=plot({...options,host:terminal,labels,values,isolated,selected,titles,palette,onSelect:select});
+    observer=plot({...options,host:terminal,labels,values,isolated,groups,selected,titles,palette,onSelect:select});
+    const refSlot=host.querySelector('#plan-refs');
+    if(refSlot)refSlot.innerHTML=referenceCompare(options);
     const detail=document.createElement('section');
     detail.className='car-diagnosis';
-    detail.innerHTML=diagnosis(options);
+    detail.innerHTML=diagnosis({...options,hideRefs:!!refSlot});
     host.append(detail);
   }
-  return {mount,plot,timeline,breakdown,references};
+  return {mount,plot,timeline,breakdown,references,referenceTasks,referenceCompare};
 })();
 if(typeof module==='object')module.exports=CarInsights;

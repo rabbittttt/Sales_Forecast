@@ -14,6 +14,23 @@ body .car-chart #plan-curve {min-height:0}
 .car-diagnosis :is(th,td):first-child {text-align:left}
 .car-reconcile,.car-refs {display:flex; flex-wrap:wrap; gap:6px 18px; margin:8px 0 3px; color:var(--ink-2)}
 .car-refs {margin-top:10px; font-size:var(--type-note); overflow-wrap:anywhere}
+.car-refs-panel {margin-top:10px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:var(--surface-muted); min-width:0}
+.car-refs-panel.empty {padding:8px 12px}
+.car-refs-head {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; font-size:12.5px}
+.car-refs-head strong {color:var(--ink)}
+.ref-task-list {display:flex; flex-direction:column; gap:8px; margin-top:8px}
+.ref-task-row {display:flex; flex-direction:column; gap:5px; padding-top:7px; border-top:1px solid var(--line)}
+.ref-task-row:first-child {padding-top:0; border-top:0}
+.ref-task-name {font-size:11.5px; font-weight:600; color:var(--muted)}
+.ref-plan-list {display:flex; flex-direction:column; gap:5px}
+.ref-plan-cell {display:flex; flex-wrap:wrap; align-items:center; gap:5px 6px; padding:4px 6px; border-radius:7px; background:var(--card); border:1px solid transparent}
+.ref-plan-cell.swapped {background:#f5f8ff; border-color:#bfd2f6}
+.ref-plan-tag {display:inline-flex; align-items:center; gap:4px; font-size:11.5px; font-weight:700; min-width:28px; color:var(--ink-2)}
+.ref-chips {display:flex; flex-wrap:wrap; gap:4px; flex:1; min-width:0}
+.ref-chip {display:inline-flex; align-items:center; gap:3px; padding:1px 6px; border-radius:5px; background:var(--surface-muted); border:1px solid var(--line); font-size:11.5px; color:var(--ink); overflow-wrap:anywhere}
+.ref-chip b {font-size:10px; color:var(--muted); font-weight:600}
+.ref-swap-pill {font-style:normal; font-size:10.5px; font-weight:600; padding:1px 6px; border-radius:999px; background:var(--primary-soft); color:var(--primary-strong); white-space:nowrap}
+.ref-same-note {font-size:11.5px; color:var(--muted)}
 @media(max-width:600px){
   .car-chart .measure {width:100%}
   .car-chart .measure button {padding:0 5px; flex:1; min-height:36px}
