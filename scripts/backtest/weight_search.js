@@ -447,7 +447,7 @@ const WeightSearch=(()=>{
 
   // The validation boundary is fixed by the search population. Other brands
   // never take part in choosing a candidate or moving that boundary.
-  async function brandImpact(units,brand,objective,known,forecast){
+  async function brandImpact(units,brand,objective,known,forecast,brandsInScope){
     const samples=[];
     for(const unit of units){
       const values=[];
@@ -468,9 +468,11 @@ const WeightSearch=(()=>{
         gain:stats.scoreGain,stable:stats.stable,win:stats.win,tie:stats.tie,loss:stats.loss};
     }
     const others=samples.filter(s=>s.brand!==brand);
-    const brands=[...new Set(others.map(s=>s.brand))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
-    return {focus:summary(samples.filter(s=>s.brand===brand)),others:summary(others),all:summary(samples),
-      byBrand:brands.map(name=>({name,...summary(others.filter(s=>s.brand===name))}))};
+    const brands=[...new Set(brandsInScope)].filter(name=>name!==brand).sort((a,b)=>a.localeCompare(b,'zh-CN'));
+    const all=summary(samples);
+    const byBrand=brands.map(name=>({name,...summary(others.filter(s=>s.brand===name))}));
+    if(!brand)return {all,byBrand};
+    return {focus:summary(samples.filter(s=>s.brand===brand)),others:summary(others),all,byBrand};
   }
 
   // A group that stayed at A in a whole-method search resets only that
@@ -618,9 +620,11 @@ const WeightSearch=(()=>{
     if(!heldOut)return {...result,reason:'候选参数在验证集未完整出数'};
     evaluate(validation,valUnits,heldOut.values,heldOut.refs,objective);
     result.focus=summarizeFocus(trainUnits,best.values,valUnits,heldOut.values,focusBrand,multWeight);
-    if(brand&&crossRows){
+    if(crossRows){
       const known=new Map(valRows.map((r,i)=>[r.id??r,heldOut.values[i]]));
-      const units=partition(crossRows,{sampleOnly:true}).filter(u=>u.asOf>=validation.from);
+      // For fleet-wide training the original holdout already contains every
+      // comparable brand. Reuse it exactly, including grouped days/windows.
+      const units=brand?partition(crossRows,{sampleOnly:true}).filter(u=>u.asOf>=validation.from):valUnits;
       progress({impact:true,done:total,total});
       result.impact=await brandImpact(units,brand,objective,known,async row=>{
         // A missing sibling replay must not discard the brand's completed validation.
@@ -629,7 +633,7 @@ const WeightSearch=(()=>{
           if(error.name==='AbortError')throw error;
           return null;
         }
-      });
+      },crossRows.map(brandOf));
     }
     if(fixed)return {...result,merged:true,reason:'合并试算 · 已按合并后的参数复算，未经独立验证'};
     if(isSmall){

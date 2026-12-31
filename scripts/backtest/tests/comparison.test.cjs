@@ -142,3 +142,16 @@ test('weekly extraction preserves opening week, missing weeks and observed zero'
   ws._steadyDaily.splice(10,1);
   assert.deepEqual(totals(),[8,null,14,14,null]);
 });
+
+test('validation matches reordered settings but not changed values or reordered arrays',()=>{
+  const {sameConfig,mergeTarget}=require('../comparison.js');
+  const first={scores:{direct:{a:40,b:60},small:{a:0,b:100}},trend:0};
+  const reordered={trend:0,scores:{small:{b:100,a:0},direct:{b:60,a:40}}};
+  assert.equal(sameConfig(first,reordered),true);
+  assert.equal(sameConfig(first,{...reordered,trend:100}),false);
+  assert.equal(sameConfig(first,{scores:reordered.scores}),false);
+  assert.equal(sameConfig([0,1],[1,0]),false);
+  assert.equal(mergeTarget({configs:[{},{}],drafts:[null,{}]},1),undefined);
+  assert.equal(mergeTarget({configs:[{},first],drafts:[null,{}]},1),first);
+  assert.equal(mergeTarget({configs:[{},first],drafts:[null,{main:0}]},1).main,0);
+});

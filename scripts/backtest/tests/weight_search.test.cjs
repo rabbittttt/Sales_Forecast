@@ -411,3 +411,20 @@ test('a fleet win does not certify a brand without later observations',async()=>
   assert.equal(result.ok,false);
   assert.match(result.reason,/本品牌/);
 });
+
+test('whole-fleet impacts come only from the original holdout and never trigger another prediction',async()=>{
+  const all=rows().map((r,i)=>({...r,brand:i<5?'享界':i===5?'智界':'问界'}));
+  const held=[];
+  const result=await search({rows:all,crossRows:all,predict:(r,cfg)=>{
+    if(r.id>='r5')held.push(r.id);
+    return r.brand==='智界'?130:predict(r,cfg);
+  }});
+  assert.deepEqual(held,['r5','r6','r7']);
+  assert.equal(result.impact.all.count,3);
+  assert.equal(result.impact.all.accuracy,result.validation.accuracy);
+  const groups=new Map(result.impact.byBrand.map(x=>[x.name,x]));
+  assert.equal(groups.get('智界').gain,-10);
+  assert.equal(groups.get('问界').gain,10);
+  assert.equal(groups.get('享界').count,0);
+  assert.equal(groups.get('享界').gain,null);
+});

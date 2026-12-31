@@ -9,6 +9,17 @@ const ComparisonLab=(()=>{
   };
   const trialLabel=(stage,cfg)=>rules[stage]?.[cfg?.scoring]||'试算';
   const number=Number.isFinite;
+  // Object order can differ after merging or loading a draft. Values, nested
+  // fields and the order of array elements must still match exactly.
+  function sameConfig(a,b){
+    if(a===b)return true;
+    if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+    const keys=Object.keys(a);
+    return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&sameConfig(a[k],b[k]));
+  }
+  function mergeTarget(state,i){
+    return [state.drafts[i],state.configs[i]].find(cfg=>cfg&&Object.keys(cfg).length);
+  }
   const quickDays=[1,3,7,14,21,28];
   const isQuick=r=>r.stage==='steady'?r.week<=4:r.hourEnd==null&&!r.hours&&quickDays.includes(r.day);
   const isScoringPoint=r=>isQuick(r)||r.preOpen||(!r.hours&&r.hourEnd==null&&[2,4,6,13,20,27].includes(r.day));
@@ -185,7 +196,7 @@ const ComparisonLab=(()=>{
         if(!config)continue;
         try{
           const [saved,results,keys=[]]=JSON.parse(sessionStorage.getItem(storageKey+'/'+stage+i)||'[]');
-          if(JSON.stringify(config)!==JSON.stringify(saved))continue;
+          if(!sameConfig(config,saved))continue;
           for(const [id,q,indexKey] of results){
             const row=byId.get(id);
             if(row?.stage!==stage||!(q===null||Number.isSafeInteger(q)&&q>=0))continue;
@@ -392,7 +403,7 @@ const ComparisonLab=(()=>{
         (ids.length>1?'<button data-config="'+primary+'">'+(s.searches[primary]?'寻优详情 '+codes[primary]:'调整方案 '+codes[primary])+'</button><button data-run="quick">快速试算</button><button data-run="full">完整回测</button>':'')+
         (add?'<button data-config="'+add+'" class="main add-plan">＋ 新建方案 '+codes[add]+'</button>':'')+'</div></div>';
       const pairSwitch=ids.length>1?'<button data-common aria-pressed="'+s.common+'">'+(ids.length===3?'三':'两')+'方案同样本</button>':'';
-      const sameTrials=ids.length===3&&version(visible(),s.configs[1])===version(visible(),s.configs[2]);
+      const sameTrials=ids.length===3&&sameConfig(s.configs[1],s.configs[2]);
       const notes=[sameTrials?'B、C 试算参数相同':'',s.searches.some(Boolean)?
         (s.validation?'仅留出活动 · 多方案取交集':'全部历史 · 含训练样本'):''].filter(Boolean);
       const filterText=notes.length?'<span class="sample-status">'+notes.join(' · ')+'</span>':'';
@@ -1011,13 +1022,16 @@ const ComparisonLab=(()=>{
     }
     function impactLine(test,i){
       if(!test?.impact||!focusRow||test.metric!==focusRow.metric||test.method!==focusRow.method)return '';
-      const {focus,others,all}=test.impact;
+      const {focus,others,all,byBrand}=test.impact;
+      const rolling=test.mode==='steady'||test.mode==='steadySuite';
+      if(test.horizon!=='key'&&!rolling&&test.label!==focusRow.label)return '';
       const cell=(name,value)=>'<span>'+escape(name)+' <b class="'+(value>0?'improved':value<0?'worse':'')+'">'+
         (number(value)?delta(value,' pp'):'—')+'</b></span>';
       return '<div class="brand-line"><span>'+codes[i]+' · '+(test.merged?'合并试算':'留出对比')+' · '+
         (test.horizon==='key'?'关键时点':test.mode?.startsWith('steady')?'平销窗口':escape(test.label))+
         ' · '+(test.objective==='equal'?'场均':'加权')+'准确率较 A</span>'+
-        cell(test.brand,focus.gain)+cell('其余品牌',others.gain)+cell('鸿蒙智行',all.gain)+'</div>';
+        (test.brand?cell(test.brand,focus.gain)+cell('其余品牌',others.gain):'')+cell('鸿蒙智行',all.gain)+
+        (test.brand?'':byBrand.filter(b=>b.count).map(b=>cell(b.name,b.gain)).join(''))+'</div>';
     }
     function impactTable(test){
       const impact=test.impact;
@@ -1030,16 +1044,43 @@ const ComparisonLab=(()=>{
       };
       const header='<thead><tr><th>范围</th><th>可比</th><th>现行</th><th>候选</th><th>变化</th></tr></thead>';
       const table=body=>'<div class="scroll"><table>'+header+'<tbody>'+body+'</tbody></table></div>';
-      return '<div class="brand-impact"><strong>本品牌专项 · '+escape(test.brand)+'</strong><small>自 '+escape(test.validation.from)+
+      const full=!test.brand;
+      const heading=full?'鸿蒙智行全系 · 分品牌影响':'本品牌专项 · '+escape(test.brand);
+      const breakdown=impact.byBrand.map(b=>row(b.name,b)).join('');
+      return '<div class="brand-impact"><strong>'+heading+'</strong><small>自 '+escape(test.validation.from)+
         ' 起报 · '+(test.objective==='equal'?'场均':'加权')+'准确率</small>'+
-        table(row(test.brand,impact.focus)+row('其余品牌',impact.others)+row('鸿蒙智行',impact.all))+
-        (impact.byBrand.length?'<details><summary>其余品牌明细</summary>'+table(impact.byBrand.map(b=>row(b.name,b)).join(''))+'</details>':'')+
+        (full?table(row('鸿蒙智行',impact.all)+breakdown):
+          table(row(test.brand,impact.focus)+row('其余品牌',impact.others)+row('鸿蒙智行',impact.all))+
+          (breakdown?'<details><summary>其余品牌明细</summary>'+table(breakdown)+'</details>':''))+
         (impact.all.count<impact.all.eligible?'<small>未完整出数 '+(impact.all.eligible-impact.all.count)+'，已从双方剔除</small>':'')+
-        (!impact.focus.count||!impact.others.count?'<small>'+(!impact.focus.count?'本品牌':'其他品牌')+'无同期可比样本</small>':'')+'</div>';
+        (!full&&(!impact.focus.count||!impact.others.count)?'<small>'+(!impact.focus.count?'本品牌':'其他品牌')+'无同期可比样本</small>':'')+'</div>';
     }
 
-    function exportWeights(config,groups,title,brand,status){
+    // Manual exports show the full setup. Candidate exports add only retained
+    // adjustments, so a pure weight search stays scoped to its scoring tasks.
+    function extraFields(config,manual=false){
+      const stage=visible(),extra=[];
+      if(manual||config.scoring){
+        const options=rules[stage];
+        if(options)extra.push(['scoring','参考车评分规则',options.current,options[config.scoring]||options.current,'']);
+      }
+      if(manual||number(config.main)){
+        const fixed=number(config.main);
+        extra.push(['mode','参考车配比','现行自动',fixed?'固定配比':'现行自动','']);
+        if(fixed)extra.push(['main','主参考','自动',config.main,'%'],['auxiliary','辅助参考','自动',100-config.main,'%']);
+      }
+      if(stage==='small'&&(manual||number(config.cumulative))){
+        extra.push(['cumulative','D1 分时累计权重',50,config.cumulative??50,'%'],
+          ['recent','D1 近 3 小时权重',50,100-(config.cumulative??50),'%']);
+      }
+      if(stage!=='steady'&&(manual||config.calendar))extra.push(...calendarFields(config));
+      return extra;
+    }
+    function exportWeights(config,groups,title,brand,status,manual=false){
       const lines=[['范围','预测目标与方法','方案状态','评分组','指标','现行值','方案值','单位','评分组标识','指标标识']];
+      for(const [key,field,base,value,unit] of extraFields(config,manual)){
+        lines.push([brand,title,status,'试算参数',field,base,value,unit,visible()+'.params',key]);
+      }
       for(const name of new Set(groups)){
         if(name==='steady.params'){
           for(const [key,label,base,value,unit] of rollingFields(config)){
@@ -1063,7 +1104,10 @@ const ComparisonLab=(()=>{
     }
     function rollingFields(cfg){
       return [['trend','趋势延续系数',100,cfg?.trend??100,'%'],['blendWeeks','实绩融合周数',2,cfg?.blendWeeks??2,'周'],
-        ['workday','工作日系数',1,cfg?.calendar?.workday??1,''],['weekend','周末系数',1.15,cfg?.calendar?.weekend??1.15,''],
+        ...calendarFields(cfg)];
+    }
+    function calendarFields(cfg){
+      return [['workday','工作日系数',1,cfg?.calendar?.workday??1,''],['weekend','周末系数',1.15,cfg?.calendar?.weekend??1.15,''],
         ['holiday','节假日系数',1.3,cfg?.calendar?.holiday??1.3,'']];
     }
     function searchEvidence(test){
@@ -1109,17 +1153,24 @@ const ComparisonLab=(()=>{
       const selectedTasks=g=>g==='suite'?tasks:[g];
       const title=()=>[data.metrics[r.metric],r.method,isSteadyParams?'平销窗口':isJoint?'关键时点联合':r.label].join(' · ');
       const groupName=g=>g==='suite'?(isSteadyStage?'整套 · 参数与参考车':'整套权重 · '+tasks.length+' 组'):g==='steady.params'?'平销滚动参数（趋势 / 融合 / 日历）':g==='steady'?'平销参考车权重（仅前两周生效）':groupLabels[g];
-      const all=rows.filter(v=>v.stage===r.stage&&v.metric===r.metric&&v.method===r.method&&v.label===r.label);
+      const targetRows=rows.filter(v=>v.stage===r.stage&&v.metric===r.metric&&v.method===r.method);
+      const all=targetRows.filter(v=>v.label===r.label);
       const brand=currentScope().brand;
-      const brands=[...new Set((isSteadyStage?rows.filter(v=>v.stage==='steady'&&v.metric===r.metric&&v.method===r.method):all).map(Portfolio.brand))]
-        .sort((a,b)=>a.localeCompare(b,'zh-CN'));
       const label=[data.metrics[r.metric],r.method,r.label].join(' · ');
       const canJoint=!isSteadyStage&&!r.preOpen&&!Number.isInteger(r.hourEnd)&&!r.hours;
+      const brands=[...new Set(targetRows.filter(v=>isSteadyStage||v.label===r.label||(canJoint&&isQuick(v))).map(Portfolio.brand))]
+        .sort((a,b)=>a.localeCompare(b,'zh-CN'));
       const results=new Map();
       const key=(g,b,obj='volume',h='single',sm='only')=>JSON.stringify([g,b,obj,h,sm]);
-      const compatible=saved&&saved.target===label&&groups.includes(saved.group);
+      const matches=t=>{
+        if(!t||!groups.includes(t.group))return false;
+        if(t.target===label)return true;
+        if(t.metric!==r.metric||t.method!==r.method)return false;
+        return (canJoint&&t.horizon==='key')||(isSteadyStage&&['steady','steadySuite'].includes(t.mode));
+      };
+      const compatible=matches(saved);
       for(const t of current().searches){
-        if(t?.target===label&&groups.includes(t.group))results.set(key(t.group,t.brand||'',t.objective||'volume',t.horizon||'single',t.scopeMode||'only'),t);
+        if(matches(t))results.set(key(t.group,t.brand||'',t.objective||'volume',t.horizon||'single',t.scopeMode||'only'),t);
       }
       if(compatible)results.set(key(saved.group,saved.brand||'',saved.objective||'volume',saved.horizon||'single',saved.scopeMode||'only'),saved);
       editor.classList.add('seeking');
@@ -1170,11 +1221,7 @@ const ComparisonLab=(()=>{
         editor.querySelector('.search-scope strong').textContent=title();
         obj=objective.value==='equal'?'equal':'volume';
         hKey=isJoint?'key':'single';
-        fullPool=isSteadyParams
-          ?rows.filter(v=>v.stage==='steady'&&v.metric===r.metric&&v.method===r.method)
-          :isJoint
-            ?rows.filter(v=>v.stage===r.stage&&v.metric===r.metric&&v.method===r.method&&isQuick(v))
-            :all;
+        fullPool=isSteadyParams?targetRows:isJoint?targetRows.filter(isQuick):all;
         const hasBrand=!!population.value;
         scopeModeWrap.hidden=!hasBrand;
         const brandPool=hasBrand?fullPool.filter(v=>Portfolio.brand(v)===population.value):fullPool;
@@ -1204,9 +1251,9 @@ const ComparisonLab=(()=>{
           (t.horizon||'single')===(test.horizon||'single')&&
           (t.brand!==test.brand||(t.scopeMode||'only')!==(test.scopeMode||'only'))&&t.candidate);
         if(!other)return '';
-        const isSteady=test.group==='steady.params'||test.group==='suite';
-        const otherTarget=isSteady?other.candidate:other.candidate.scores?.[test.group];
-        const same=JSON.stringify(after)===JSON.stringify(otherTarget);
+        const isSteady=test.mode==='steady'||test.mode==='steadySuite';
+        const otherTarget=isSteady||test.group==='suite'?other.candidate:other.candidate.scores?.[test.group];
+        const same=sameConfig(after,otherTarget);
         const prior=new Set(other.validation.activityKeys);
         const overlap=test.validation.activityKeys.filter(a=>prior.has(a)).length;
         const otherLabel=(other.brand||'鸿蒙智行全系')+(other.scopeMode==='boost'?'（全系借力）':'');
@@ -1267,14 +1314,21 @@ const ComparisonLab=(()=>{
           '<p>'+scope+' · '+sizes+' · 首轮候选 '+candidateCount+' 组</p>';
         note.innerHTML='<div class="search-method">'+methodText+'</div>'+steadyWarn+boostNotice+smallNotice+summary+
           (omitted>0?'<small>验证起报前尚未结算 '+omitted+' '+unit+'，已排除</small>':'');
-        const sections=selected.map(k=>{
+        const shown=new Set(selected);
+        for(const k of Object.keys(rawCandidate?.scores||{})){
+          if(replay.schemas.has(k))shown.add(k);
+        }
+        const hasRolling=isSteadyStage&&['trend','blendWeeks','calendar'].some(k=>Object.hasOwn(rawCandidate||{},k));
+        if(hasRolling)shown.add('steady.params');
+        const parameterTable=(title,values)=>'<table class="search-params"><thead><tr><th>'+title+'</th><th>现行</th><th>候选</th></tr></thead><tbody>'+
+          values.map(([,name,cur,nxt,unit])=>{
+            const format=v=>number(v)?num(v,3)+unit:escape(v);
+            return '<tr'+(after&&cur!==nxt?' class="search-param-changed"':'')+'><td>'+escape(name)+'</td><td>'+format(cur)+'</td><td>'+(after?format(nxt):'—')+'</td></tr>';
+          }).join('')+'</tbody></table>';
+        const sections=[...shown].map(k=>{
           let table;
           if(k==='steady.params'){
-            table='<table class="search-params"><thead><tr><th>平销参数</th><th>现行</th><th>候选</th></tr></thead><tbody>'+
-              rollingFields(rawCandidate).map(([,title,cur,nxt,unit])=>{
-                const changed=!!after&&cur!==nxt;
-                return '<tr'+(changed?' class="search-param-changed"':'')+'><td>'+escape(title)+'</td><td>'+num(cur,2)+unit+'</td><td>'+(after?num(nxt,2)+unit:'—')+'</td></tr>';
-              }).join('')+'</tbody></table>';
+            table=parameterTable('平销参数',rollingFields(rawCandidate));
           }else{
             const before=weights(k),values=rawCandidate?.scores?.[k]||before;
             const labels=replay.schemas.get(k)?.labels||{};
@@ -1283,14 +1337,17 @@ const ComparisonLab=(()=>{
               Object.keys(before).map(field=>'<tr><td>'+escape(labels[field]||field)+'</td><td>'+num(before[field],3)+'%</td><td><i style="width:'+100*before[field]/max+'%"></i>'+
                 (after?'<i class="candidate" style="width:'+100*values[field]/max+'%"></i>':'')+'</td><td>'+(after?num(values[field],3)+'%':'—')+'</td></tr>').join('')+'</tbody></table>';
           }
-          if(g!=='suite')return table;
-          const changed=k==='steady.params'?['trend','blendWeeks','calendar'].some(v=>rawCandidate?.[v]):rawCandidate?.scores?.[k];
-          return '<details class="search-task"><summary>'+escape(groupLabels[k])+'<small>'+(after?(changed?'已调整':'沿用现行'):'')+'</small></summary>'+table+'</details>';
+          if(shown.size===1)return table;
+          const changed=k==='steady.params'?hasRolling:rawCandidate?.scores?.[k];
+          const tag=!selected.includes(k)?'合并保留':changed?'已调整':'沿用现行';
+          return '<details class="search-task"><summary>'+escape(groupLabels[k]||k)+'<small>'+(after?tag:'')+'</small></summary>'+table+'</details>';
         });
+        const retained=rawCandidate?extraFields(rawCandidate):[];
+        if(retained.length)sections.push(parameterTable('保留参数',retained));
         const weightsEl=el('search-weights');
         weightsEl.innerHTML=(after?'<button type="button" data-export-candidate>导出候选清单</button>':'')+sections.join('');
         if(after)weightsEl.querySelector('button').onclick=()=>exportWeights(rawCandidate,
-          [...selected,...Object.keys(rawCandidate.scores||{})],title(),population.value||'鸿蒙智行全系',
+          shown,title(),population.value||'鸿蒙智行全系',
           test.ok?'通过留出验证':test.merged?'合并试算':'仅供试算');
         const savable=!!after&&number(checkAcc)&&!reason;
         status.classList.toggle('caution',!!test&&!test.ok);
@@ -1301,13 +1358,13 @@ const ComparisonLab=(()=>{
         apply.forEach((button,index)=>{
           const i=index+1,existing=current().searches[i]===test&&!!test;
           button.disabled=!savable||existing;
-          const target=current().drafts[i]||current().configs[i];
+          const target=mergeTarget(current(),i);
           button.textContent=(existing?'已存为方案 ':target?'合入方案 ':'存为方案 ')+codes[i];
           button.onclick=async()=>{
             if(!savable||searchJob||existing)return;
             const candidate=test.config||test.candidate;
-            const config=target?WeightSearch.mergeConfig(target,candidate,selected):structuredClone(candidate);
-            const combined=JSON.stringify(config)!==JSON.stringify(candidate);
+            const config=target?WeightSearch.mergeConfig(target,candidate,selected):candidate;
+            const combined=!sameConfig(config,candidate);
             if(target&&!confirm('合入方案 '+codes[i]+'，更新「'+selected.map(k=>groupLabels[k]).join('、')+
               '」，保留其他参数。'+(combined?'合并结果将复算并标为未独立验证。':'')))return;
             let record=test;
@@ -1318,7 +1375,7 @@ const ComparisonLab=(()=>{
               record=out;
             }
             editor.close();
-            commit(i,config,record,'quick');
+            commit(i,combined?config:structuredClone(candidate),record,'quick');
           };
         });
       }
@@ -1361,7 +1418,7 @@ const ComparisonLab=(()=>{
             },
             progress:({done,total,task,impact})=>{
               if(job.cancelled)return;
-              status.textContent=impact?'正在核对其他品牌…':(task?groupLabels[task]+' · ':'')+'已完成 '+done+' / '+total+' 组';
+              status.textContent=impact?'正在汇总品牌影响…':(task?groupLabels[task]+' · ':'')+'已完成 '+done+' / '+total+' 组';
             },
             cancelled:()=>job.cancelled});
           if(!job.cancelled)return {...outcome,group:g,groups:selected,brand:population.value,objective:obj,
@@ -1473,7 +1530,7 @@ const ComparisonLab=(()=>{
       if('exportPlan' in d&&readDraft()){
         const keys=[...replay.schemas.keys()].filter(k=>k.split('.')[0]===visible()&&groupLabels[k]);
         if(visible()==='steady')keys.push('steady.params');
-        exportWeights(drafts[tab],keys,label(visible())+' · 方案 '+codes[tab],currentScope().brand||'鸿蒙智行全系','方案草稿');
+        exportWeights(drafts[tab],keys,label(visible())+' · 方案 '+codes[tab],currentScope().brand||'鸿蒙智行全系','方案草稿',true);
       }
       if('manual' in d)drawEditor();
       if('trial' in d&&readDraft()){store();tab=+d.trial;drawEditor()}
@@ -1663,6 +1720,6 @@ const ComparisonLab=(()=>{
       selected:(r,column)=>current().selected===r.id&&current().column===column,
       after(){notify();if(isSingle()||!section())detail()}};
   }
-  return {create,relativeWeek,isQuick,isScoringPoint,paired,diagnostics};
+  return {create,sameConfig,mergeTarget,relativeWeek,isQuick,isScoringPoint,paired,diagnostics};
 })();
 if(typeof module==='object')module.exports=ComparisonLab;

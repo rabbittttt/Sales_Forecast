@@ -193,7 +193,7 @@ class ResearchUITests(unittest.TestCase):
               return box.left>=strip.left-1 && box.right<=strip.right+1 && box.right<=innerWidth+1;
             }"""))
 
-    def search_page(self, *, fragile=False, suite=False):
+    def search_page(self, *, fragile=False, suite=False, both_days=False):
         import json
         import report
         import study
@@ -207,6 +207,9 @@ class ResearchUITests(unittest.TestCase):
                              start=start+'-01', end=start+'-20', cutoff=start+'-03', asOf=start+'-04',
                              settled=start+'-20', day=3, label='D3 收盘', method='进度法', metric='gross',
                              actual=100, prediction=120, baseline=120, error=20, params=version))
+        if both_days:
+            rows += [dict(r, id=r['id']+'-7', day=7, label='D7 收盘',
+                          cutoff=r['start'][:8]+'07', asOf=r['start'][:8]+'08') for r in rows]
         data = dict(stages=report.STAGE, metrics=report.METRIC, rows=rows, archived=[], summary=[],
                     inputs=dict(key='test', points={r['cutoff']: 1 for r in rows}))
         # Isolate the calculator. The actual report drives the search, holdout and plan controls.
@@ -277,10 +280,58 @@ class ResearchUITests(unittest.TestCase):
         self.assertIn('未独立验证', page.locator('[data-plan="1"]').inner_text())
         page.locator('[data-config="1"]').click()
         self.assertIn('100%', page.locator('.search-check').inner_text())
+        summaries = page.locator('#search-weights .search-task summary')
+        self.assertEqual(summaries.count(), 2)
+        self.assertIn('合并保留', summaries.filter(has_text='小转大进度').inner_text())
+        self.assertIn('已调整', summaries.filter(has_text='直接大定进度').inner_text())
         page.locator('[data-manual]').click()
         for group in ('launch.small_progress', 'launch.direct_progress'):
             self.assertGreater(float(page.locator(f'input[name="{group}/tier"]').input_value()), 50)
         self.assertEqual(page.locator('input[name="launch.lock/tier"]').input_value(), '50')
+
+    def test_reversed_merge_keeps_validation_and_joint_details_follow_daily_columns(self):
+        page = self.search_page(suite=True, both_days=True)
+        page.select_option('#brand', '智界')
+        page.locator('[data-optimize]').click()
+        page.select_option('#search-group', 'launch.direct_progress')
+        page.locator('#search-run').click()
+        page.locator('#search-use:enabled').click()
+        page.locator('[data-config="1"]').click()
+        page.select_option('#search-group', 'suite')
+        page.locator('#search-run').click()
+        page.locator('#search-use:enabled').wait_for()
+        self.assertIn('通过独立验证', page.locator('#search-progress').inner_text())
+        page.once('dialog', lambda dialog: dialog.accept())
+        page.locator('#search-use').click()
+        self.assertNotIn('未独立验证', page.locator('[data-plan="1"]').inner_text())
+        page.select_option('#point', 'D7 收盘')
+        self.assertIn('D7 收盘', page.locator('.scope-label').inner_text())
+        page.locator('[data-config="1"]').click()
+        self.assertEqual(page.locator('#search-horizon').input_value(), 'key')
+        self.assertIn('通过独立验证', page.locator('#search-progress').inner_text())
+        self.assertEqual(page.locator('.search-evidence tbody tr').count(), 16)
+        page.select_option('#search-horizon', 'single')
+        self.assertEqual(page.locator('.search-check').count(), 0)
+
+    def test_fleet_breakdown_and_manual_parameter_export(self):
+        import csv
+        page = self.search_page()
+        page.locator('[data-optimize]').click()
+        page.locator('#search-run').click()
+        page.locator('#search-use:enabled').wait_for()
+        self.assertIn('分品牌影响', page.locator('.brand-impact').inner_text())
+        self.assertIn('4/4', page.locator('.brand-impact tr').filter(has_text='问界').inner_text())
+        self.assertIn('0/0', page.locator('.brand-impact tr').filter(has_text='智界').inner_text())
+        page.locator('[data-manual]').click()
+        page.select_option('[name=auto]', 'fixed')
+        page.fill('[name=main]', '0')
+        page.fill('[name=weekend]', '1.22')
+        with page.expect_download() as download:
+            page.locator('[data-export-plan]').click()
+        with download.value.path().open(encoding='utf-8-sig', newline='') as file:
+            params = {r['指标标识']: r['方案值'] for r in csv.DictReader(file) if r['评分组']=='试算参数'}
+        self.assertEqual((params['main'], params['auxiliary']), ('0', '100'))
+        self.assertEqual((params['weekend'], params['holiday']), ('1.22', '1.3'))
 
     def test_fragile_candidate_is_a_flagged_trial_and_cannot_overwrite_b_silently(self):
         page = self.search_page(fragile=True)
@@ -619,7 +670,7 @@ class ResearchUITests(unittest.TestCase):
         page.locator('.search-evidence summary').click()
         self.assertIn('老参考 → 低档位参考', page.locator('.search-evidence').inner_text())
 
-    def test_steady_search_defaults_to_rolling_params_and_commits_trend(self):
+    def steady_search_page(self, *, zero=False):
         import json
         from datetime import date, timedelta
         import report
@@ -649,7 +700,23 @@ class ResearchUITests(unittest.TestCase):
         });
         </script>"""
         marker = '<script>const engineVersion='
-        page = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
+        if zero:
+            mock = mock.replace('cfg.trend===45', 'cfg.trend===0')
+        return self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
+
+    def test_steady_suite_reports_zero_trend_as_adjusted(self):
+        page = self.steady_search_page(zero=True)
+        page.locator('[data-optimize]').click()
+        page.select_option('#search-group', 'suite')
+        page.locator('#search-run').click()
+        page.locator('#search-use:enabled').wait_for()
+        rolling = page.locator('.search-task').filter(has_text='趋势延续系数')
+        self.assertIn('已调整', rolling.locator('summary').inner_text())
+        rolling.locator('summary').click()
+        self.assertEqual(rolling.locator('tbody tr').first.locator('td').last.inner_text(), '0%')
+
+    def test_steady_search_defaults_to_rolling_params_and_commits_trend(self):
+        page = self.steady_search_page()
         page.locator('[data-config="1"]').click()
         page.locator('[data-search]').click()
         self.assertEqual(page.locator('#search-group').input_value(), 'steady.params')
