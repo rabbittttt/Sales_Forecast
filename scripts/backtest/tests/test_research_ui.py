@@ -193,7 +193,7 @@ class ResearchUITests(unittest.TestCase):
               return box.left>=strip.left-1 && box.right<=strip.right+1 && box.right<=innerWidth+1;
             }"""))
 
-    def search_page(self, *, fragile=False):
+    def search_page(self, *, fragile=False, suite=False):
         import json
         import report
         import study
@@ -220,9 +220,67 @@ class ResearchUITests(unittest.TestCase):
         });
         </script>"""
         marker = '<script>const engineVersion='
+        if suite:
+            mock = mock.replace("schemas:new Map([", """schemas:new Map([
+              ['launch.lock',{defaults:{tier:.5,price:.5},labels:{tier:'档位',price:'价格'}}],
+              ['launch.direct_progress',{defaults:{tier:.5,price:.5},labels:{tier:'档位',price:'价格'}}],""")
+            mock = mock.replace("tier>50?100:120", """r.brand==='问界'?130:
+              120-(tier>50?10:0)-(cfg.scores?.['launch.direct_progress']?.tier>50?10:0)""")
         if fragile:
             mock = mock.replace('tier>50?', "tier>50 && +r.id<=6?")
         return self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
+
+    def test_brand_suite_compares_holdouts_and_exports_relevant_groups_only(self):
+        import csv
+        page = self.search_page(suite=True)
+        page.select_option('#brand', '智界')
+        page.locator('[data-optimize]').click()
+        self.assertEqual(page.locator('#search-group').input_value(), 'suite')
+        self.assertNotIn('到锁单率', page.locator('#search-group').inner_text())
+        self.assertEqual(page.locator('#search-horizon').input_value(), 'key')
+        page.locator('#search-run').click()
+        page.locator('#search-use:enabled').wait_for()
+        focus = page.locator('.brand-impact > .scroll tbody tr')
+        self.assertEqual(focus.count(), 3)
+        self.assertIn('+20', focus.nth(0).inner_text())
+        self.assertIn('-10', focus.nth(1).inner_text())
+        self.assertIn('7/7', focus.nth(2).inner_text())
+        page.locator('.brand-impact summary').click()
+        self.assertIn('问界', page.locator('.brand-impact details').inner_text())
+        for width in (1440, 390):
+            page.set_viewport_size(dict(width=width, height=860))
+            self.assertTrue(page.locator('#parameters .drawer-content').evaluate('e=>e.scrollWidth<=e.clientWidth'))
+            self.assertTrue(page.locator('#search-use-c').evaluate('e=>e.getBoundingClientRect().right<=innerWidth'))
+        with page.expect_download() as download:
+            page.locator('[data-export-candidate]').click()
+        with download.value.path().open(encoding='utf-8-sig', newline='') as file:
+            rows = list(csv.DictReader(file))
+        self.assertEqual({r['范围'] for r in rows}, {'智界'})
+        self.assertEqual({r['评分组标识'] for r in rows}, {'launch.small_progress', 'launch.direct_progress'})
+        page.locator('#search-use-c').click()
+        self.assertIn('整套', page.locator('[data-plan="2"]').inner_text())
+        self.assertIn('其余品牌', page.locator('.brand-line').inner_text())
+        self.assertIn('-10', page.locator('.brand-line').inner_text())
+
+    def test_separate_searches_merge_into_one_slot_and_recheck_the_result(self):
+        page = self.search_page(suite=True)
+        page.select_option('#brand', '智界')
+        page.locator('[data-optimize]').click()
+        page.select_option('#search-group', 'launch.small_progress')
+        page.locator('#search-run').click()
+        page.locator('#search-use:enabled').click()
+        page.locator('[data-config="1"]').click()
+        page.select_option('#search-group', 'launch.direct_progress')
+        page.locator('#search-run').click()
+        page.once('dialog', lambda d: d.accept())
+        page.locator('#search-use:enabled').click()
+        self.assertIn('未独立验证', page.locator('[data-plan="1"]').inner_text())
+        page.locator('[data-config="1"]').click()
+        self.assertIn('100%', page.locator('.search-check').inner_text())
+        page.locator('[data-manual]').click()
+        for group in ('launch.small_progress', 'launch.direct_progress'):
+            self.assertGreater(float(page.locator(f'input[name="{group}/tier"]').input_value()), 50)
+        self.assertEqual(page.locator('input[name="launch.lock/tier"]').input_value(), '50')
 
     def test_fragile_candidate_is_a_flagged_trial_and_cannot_overwrite_b_silently(self):
         page = self.search_page(fragile=True)

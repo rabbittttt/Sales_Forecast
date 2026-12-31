@@ -238,6 +238,7 @@ const WeightSearch=(()=>{
     }
     if(columns.size>1)return {train:[],validation:[],reason:'请分别选择同一阶段、目标、方法和起报时点'};
     const sample=[...unique.values()].sort((a,b)=>a.asOf.localeCompare(b.asOf));
+    if(options.sampleOnly)return toUnits(sample,false);
     const res=tieredSplit(sample,allowSmallSample);
     if(!res.failed)return res;
     if(allowSmallSample){
@@ -272,6 +273,7 @@ const WeightSearch=(()=>{
       const settled=actRows.reduce((d,r)=>!d||r.settled>d?r.settled:d,null);
       return {activity,model:actRows[0].model,id:actRows[0].id,asOf,settled,actual:actRows[0].actual,rows:actRows};
     }).sort((a,b)=>a.asOf.localeCompare(b.asOf)||a.activity.localeCompare(b.activity));
+    if(options.sampleOnly)return sample;
     const res=tieredSplit(sample,allowSmallSample);
     const trainRows=res.train.flatMap(u=>u.rows),validationRows=res.validation.flatMap(u=>u.rows);
     if(!res.failed)return {train:res.train,validation:res.validation,trainRows,validationRows,eligible:sample.length,units:true,smallSample:res.smallSample};
@@ -311,6 +313,7 @@ const WeightSearch=(()=>{
       }
     }
     blocks.sort((a,b)=>a.asOf.localeCompare(b.asOf)||a.activity.localeCompare(b.activity)||String(a.id).localeCompare(String(b.id)));
+    if(options.sampleOnly)return toUnits(blocks,false);
     const res=tieredSplit(blocks,allowSmallSample);
     if(!res.failed)return res;
     if(allowSmallSample){
@@ -442,13 +445,62 @@ const WeightSearch=(()=>{
     };
   }
 
-  async function run({rows,scores,predict,mode='weights',objective='volume',joint=false,rounds=2,allowSmallSample=false,focusBrand='',focusWeight=3,progress=()=>{},cancelled=()=>false}){
+  // The validation boundary is fixed by the search population. Other brands
+  // never take part in choosing a candidate or moving that boundary.
+  async function brandImpact(units,brand,objective,known,forecast){
+    const samples=[];
+    for(const unit of units){
+      const values=[];
+      for(const row of unit.rows){
+        const key=row.id??row;
+        const v=known.has(key)?known.get(key):await forecast(row);
+        if(!quantity(v))break;
+        values.push(v);
+      }
+      samples.push({unit,brand:brandOf(unit.rows[0]),values,complete:values.length===unit.rows.length});
+    }
+    function summary(list){
+      const valid=list.filter(x=>x.complete);
+      const group=valid.map(x=>x.unit),predictions=valid.flatMap(x=>x.values);
+      const stats=describe(group,objective);
+      evaluate(stats,group,predictions,[],objective);
+      return {count:stats.count,eligible:list.length,base:stats.scoreBase,accuracy:stats.scoreAccuracy,
+        gain:stats.scoreGain,stable:stats.stable,win:stats.win,tie:stats.tie,loss:stats.loss};
+    }
+    const others=samples.filter(s=>s.brand!==brand);
+    const brands=[...new Set(others.map(s=>s.brand))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
+    return {focus:summary(samples.filter(s=>s.brand===brand)),others:summary(others),all:summary(samples),
+      byBrand:brands.map(name=>({name,...summary(others.filter(s=>s.brand===name))}))};
+  }
+
+  // A group that stayed at A in a whole-method search resets only that
+  // group's override. Preserve unrelated edits, including manual parameters.
+  function mergeConfig(previous,candidate,groups){
+    const merged=structuredClone(previous||{});
+    const scores={...merged.scores};
+    for(const group of groups){
+      if(group==='steady.params'){
+        for(const k of ['trend','blendWeeks','calendar']){
+          if(Object.hasOwn(candidate,k))merged[k]=structuredClone(candidate[k]);
+          else delete merged[k];
+        }
+      }else if(candidate.scores?.[group])scores[group]=structuredClone(candidate.scores[group]);
+      else delete scores[group];
+    }
+    if(Object.keys(scores).length)merged.scores=scores;
+    else delete merged.scores;
+    return merged;
+  }
+
+  async function run({rows,scores,predict,mode='weights',objective='volume',joint=false,rounds=2,allowSmallSample=false,
+                      focusBrand='',focusWeight=3,brand='',crossRows=null,fixed=null,progress=()=>{},cancelled=()=>false}){
     const check=()=>{
       if(cancelled())throw Object.assign(new Error('已取消寻优'),{name:'AbortError'});
     };
     check();
-    const isSteady=mode==='steady';
-    const parts=isSteady?splitSteadyWindows(rows,{allowSmallSample}):joint?splitJoint(rows,{allowSmallSample}):split(rows,{allowSmallSample});
+    const isSteady=mode==='steady'||mode==='steadySuite';
+    const partition=isSteady?splitSteadyWindows:joint?splitJoint:split;
+    const parts=partition(rows,{allowSmallSample});
     const isSmall=!!parts.smallSample;
     const multWeight=focusBrand&&Number.isFinite(focusWeight)&&focusWeight>0?focusWeight:1;
     const trainUnits=toUnits(parts.train,!!parts.units);
@@ -462,22 +514,12 @@ const WeightSearch=(()=>{
       smallSample:isSmall,focusBrand:focusBrand||'',focusWeight:multWeight,focus:null};
     if(parts.reason)return {...result,reason:parts.reason};
     if(objective==='volume'&&!train.total)return {...result,reason:'训练集实绩合计为零，无法比较加权准确率'};
-    const seen=new Set();
-    let choices=[];
-    const hasEarly=isSteady&&[...trainRows,...valRows].some(r=>(Number.isFinite(r.week)&&r.week<=8)||(Number.isFinite(r.day)&&r.day<=56));
-    if(isSteady){
-      seen.add(steadySignature({}));
-      choices=steadyCandidates({},{hasEarly,round:1,seen,limit:isSmall?18:24});
-    }else{
-      if(scores)seen.add(JSON.stringify(scores));
-      choices=isSmall
-        ?candidates(scores,{limit:24,ratios:[[0.1,0.5]],pairwise:false,seen})
-        :candidates(scores,{limit:joint?32:MAX_CANDIDATES,ratios:[[0.1,0.5],[0.2,0.75]],pairwise:true,seen});
-    }
-    if(!choices.length)return {...result,reason:isSteady?'没有可调整的平销参数候选':'当前评分组缺少可调整的正权重'};
-    const distOf=cfg=>isSteady?steadyDistance(cfg):weightDistance(cfg.scores,scores);
+    const tasks=isSteady?['steady.params']:Object.keys(scores||{});
+    if(mode==='steadySuite')tasks.push('steady');
+    const hasEarly=isSteady&&trainRows.some(r=>(Number.isFinite(r.week)&&r.week<=8)||(Number.isFinite(r.day)&&r.day<=56));
+    const distOf=cfg=>weightDistance(cfg.scores,scores)+steadyDistance(cfg)*100000;
     const baseLoss=unitLoss(trainUnits,trainRows.map(base),objective,focusBrand,multWeight);
-    let total=choices.length+1;
+    let total=1,task=null;
     let last=Date.now();
     async function replay(batch,config){
       const values=[],refs=[];
@@ -513,23 +555,51 @@ const WeightSearch=(()=>{
             if(dist<bestDist-EPS){bestDist=dist;best={config,values:out.values,refs:out.refs}}
           }
         }
-        progress({done:++result.tried,total});
+        progress({done:++result.tried,total,task});
       }
     }
-    const effectiveRounds=isSmall?1:rounds;
-    progress({done:0,total});
-    result.rounds=1;
-    await tryBatch(choices);
-    if(best&&effectiveRounds>=2){
-      const refine=isSteady
-        ?steadyCandidates(best.config,{hasEarly,round:2,seen,limit:12})
-        :candidates(best.config.scores,{limit:joint?12:MAX_REFINE,ratios:[[0.05,0.5],[0.1,0.5]],pairwise:false,baseline:scores,seen});
-      if(refine.length){
-        result.rounds=2;
-        total+=refine.length;
-        progress({done:result.tried,total});
-        await tryBatch(refine);
+    // Coordinate search: freeze other groups at the current training winner
+    // for each sweep. Never select or refine a group on the held-out rows.
+    const seen=new Set(['{}']);
+    const variants=(name,seed,round)=>{
+      const steady=name==='steady.params';
+      const original=scores?.[name];
+      const current=seed.scores?.[name]||original;
+      const options=round===2
+        ?{limit:joint?12:MAX_REFINE,ratios:[[0.05,0.5],[0.1,0.5]],pairwise:false,baseline:scores}
+        :isSmall?{limit:24,ratios:[[0.1,0.5]],pairwise:false}:{limit:joint?32:MAX_CANDIDATES};
+      const changes=steady?steadyCandidates(seed,{hasEarly,round,limit:round===2?12:isSmall?18:24})
+        :current?candidates({[name]:current},options):[];
+      const list=[];
+      for(const change of changes){
+        const cfg=mergeConfig(seed,change,[name]);
+        if(!steady&&weightDistance({[name]:cfg.scores[name]},{[name]:original})===0){
+          delete cfg.scores[name];
+          if(!Object.keys(cfg.scores).length)delete cfg.scores;
+        }
+        const signature=JSON.stringify(cfg);
+        if(!seen.has(signature)){seen.add(signature);list.push(cfg)}
       }
+      return list;
+    };
+    if(fixed){
+      const output=await replay(trainRows,fixed);
+      if(!output)return {...result,reason:'合并方案在训练集未完整出数'};
+      best={config:fixed,...output};
+    }else{
+      for(let round=1;round<=(isSmall?1:Math.min(2,rounds));round++){
+        if(round===2&&!best)break;
+        for(const name of tasks){
+          task=name;
+          const batch=variants(name,best?.config||{},round);
+          if(!batch.length)continue;
+          result.rounds=round;
+          total+=batch.length;
+          progress({done:result.tried,total,task});
+          await tryBatch(batch);
+        }
+      }
+      if(!result.tried)return {...result,reason:isSteady?'没有可调整的平销参数候选':'当前评分组缺少可调整的正权重'};
     }
     if(!best){
       progress({done:total,total});
@@ -548,6 +618,20 @@ const WeightSearch=(()=>{
     if(!heldOut)return {...result,reason:'候选参数在验证集未完整出数'};
     evaluate(validation,valUnits,heldOut.values,heldOut.refs,objective);
     result.focus=summarizeFocus(trainUnits,best.values,valUnits,heldOut.values,focusBrand,multWeight);
+    if(brand&&crossRows){
+      const known=new Map(valRows.map((r,i)=>[r.id??r,heldOut.values[i]]));
+      const units=partition(crossRows,{sampleOnly:true}).filter(u=>u.asOf>=validation.from);
+      progress({impact:true,done:total,total});
+      result.impact=await brandImpact(units,brand,objective,known,async row=>{
+        // A missing sibling replay must not discard the brand's completed validation.
+        try{return (await replay([row],best.config))?.values[0]}
+        catch(error){
+          if(error.name==='AbortError')throw error;
+          return null;
+        }
+      });
+    }
+    if(fixed)return {...result,merged:true,reason:'合并试算 · 已按合并后的参数复算，未经独立验证'};
     if(isSmall){
       const reason=validation.scoreGain>EPS
         ?'小样本试算（训练 '+train.count+' / 验证 '+validation.count+'，未达正式 5+3 门槛），仅供方向参考'
@@ -556,8 +640,12 @@ const WeightSearch=(()=>{
     }
     if(validation.scoreGain<=EPS)return {...result,reason:objective==='equal'?'后续验证集场均准确率未改善':'后续验证集加权准确率未改善'};
     if(!validation.stable)return {...result,reason:'验证改善依赖个别'+(isSteady?'窗口':'活动')+'，建议维持现行参数'};
+    if(brand&&focusBrand&&result.impact){
+      const b=result.impact.focus;
+      if(b.count<MIN_VALIDATION||!(b.gain>EPS)||!b.stable)return {...result,reason:'全系验证改善，本品牌验证样本不足或改善不稳定'};
+    }
     return {...result,ok:true,config:best.config};
   }
-  return {run,candidates,steadyCandidates,split,splitJoint,splitSteadyWindows};
+  return {run,candidates,steadyCandidates,split,splitJoint,splitSteadyWindows,mergeConfig};
 })();
 if(typeof module!=='undefined'&&module.exports)module.exports=WeightSearch;

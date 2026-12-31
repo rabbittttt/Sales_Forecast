@@ -218,6 +218,14 @@ test('steady rolling parameter search splits non-overlapping 4-week windows and 
   assert.equal(res.config.trend,45);
   assert.equal(res.validation.accuracy,100);
   assert.ok(res.train.count>=5&&res.validation.count>=3);
+  const suite=await WeightSearch.run({
+    rows:twoCars,mode:'steadySuite',scores:{steady:{tier:50,node:50}},
+    predict:(_,cfg)=>120-(cfg.trend===40?10:0)-(cfg.scores?.steady?.tier>50?10:0)
+  });
+  assert.equal(suite.ok,true);
+  assert.equal(suite.config.trend,40);
+  assert.ok(suite.config.scores.steady.tier>50);
+  assert.equal(suite.validation.accuracy,100);
 });
 
 test('future outcomes can veto but never choose the candidate or trigger a second validation',async()=>{
@@ -330,4 +338,76 @@ test('focusBrand boost weights target-brand training error and reports brand foc
   assert.equal(boosted.focus.win,2);
   assert.equal(boosted.focus.base,80);
   assert.equal(boosted.focus.accuracy,100);
+});
+
+test('whole-method search keeps the other groups, uses one holdout and excludes sibling brands from training',async()=>{
+  const own=rows().map(r=>({...r,brand:'智界'}));
+  const siblings=rows().map((r,i)=>({...r,id:'q'+i,activity:'b'+i,brand:'问界'}));
+  const seen=[],held=[];
+  const groups={...scores,'launch.direct_share':{level:50,slope:50},'launch.lock':{level:50,slope:50}};
+  const predict=(row,cfg)=>{
+    seen.push(row.id);
+    if(row.brand==='问界')return 130;
+    if(row.id>='r5')held.push(structuredClone(cfg));
+    return 120-(cfg.scores['launch.conversion']?.level>50?10:0)-
+      (cfg.scores['launch.direct_share']?.level<50?10:0);
+  };
+  const result=await search({rows:own,scores:groups,predict,brand:'智界',crossRows:[...own,...siblings]});
+  assert.equal(result.ok,true);
+  assert.deepEqual(held,[result.config,result.config,result.config]);
+  assert.ok(result.config.scores['launch.conversion'].level>50);
+  assert.ok(result.config.scores['launch.direct_share'].level<50);
+  assert.equal(result.config.scores['launch.lock'],undefined);
+  assert.deepEqual(seen.slice(-6),['r5','r6','r7','q5','q6','q7']);
+  assert.equal(seen.filter(id=>id.startsWith('q')).length,3);
+  assert.equal(result.impact.focus.count,3);
+  assert.equal(result.impact.focus.gain,20);
+  assert.equal(result.impact.others.gain,-10);
+  assert.equal(result.impact.all.gain,5);
+  assert.equal(result.impact.byBrand[0].name,'问界');
+  assert.equal(result.impact.all.count,6);
+});
+
+test('joint impacts count whole activities and report incomplete forecasts and absent brands',async()=>{
+  const own=rows().map(r=>({...r,brand:'智界'}));
+  const others=own.slice(-2).map((r,i)=>({...r,brand:'问界',activity:'b'+i,id:'q'+i}));
+  const pair=list=>list.flatMap(r=>[r,{...r,label:'D7 收盘',id:r.id+'x'}]);
+  const result=await search({rows:pair(own),crossRows:pair([...own,...others]),brand:'智界',joint:true,
+    predict:(r,cfg)=>r.id==='q1x'?null:predict(r,cfg)});
+  assert.equal(result.impact.focus.count,3);
+  assert.equal(result.impact.others.eligible,2);
+  assert.equal(result.impact.others.count,1);
+  assert.equal(result.impact.all.count,4);
+  const only=await search({rows:own,crossRows:own,brand:'智界'});
+  assert.equal(only.impact.others.count,0);
+  assert.equal(only.impact.others.gain,null);
+});
+
+test('merge is scoped, keeps manual parameters and a combined replay cannot inherit validation',async()=>{
+  const old={main:80,calendar:{holiday:1.5},scores:{'launch.lock':{x:80,y:20},'launch.conversion':{level:30,slope:70}}};
+  const result=await search();
+  const cfg=WeightSearch.mergeConfig(old,result.config,['launch.conversion']);
+  assert.equal(cfg.main,80);
+  assert.deepEqual(cfg.calendar,old.calendar);
+  assert.deepEqual(cfg.scores['launch.lock'],old.scores['launch.lock']);
+  assert.equal(level(cfg),60);
+  assert.equal(level(old),30);
+  const reviewed=await search({fixed:cfg,predict:(r,c)=>c.main===80?100:120});
+  assert.equal(reviewed.ok,false);
+  assert.equal(reviewed.merged,true);
+  assert.equal(reviewed.validation.accuracy,100);
+  assert.equal(reviewed.config,null);
+  assert.deepEqual(reviewed.candidate,cfg);
+  const steady=WeightSearch.mergeConfig({trend:35,main:70,blendWeeks:5,scores:{steady:{x:60,y:40}}},
+    {trend:40},['steady.params']);
+  assert.deepEqual(steady,{trend:40,main:70,scores:{steady:{x:60,y:40}}});
+});
+
+test('a fleet win does not certify a brand without later observations',async()=>{
+  const all=rows().map((r,i)=>({...r,brand:i<2?'智界':'问界'}));
+  const result=await search({rows:all,brand:'智界',focusBrand:'智界',crossRows:all});
+  assert.equal(result.impact.focus.count,0);
+  assert.equal(result.impact.focus.gain,null);
+  assert.equal(result.ok,false);
+  assert.match(result.reason,/本品牌/);
 });
