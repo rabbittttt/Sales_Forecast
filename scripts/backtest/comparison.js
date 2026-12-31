@@ -238,7 +238,8 @@ const ComparisonLab=(()=>{
     function inValidation(r){
       const s=current();
       return !s.validation||s.searches.every(test=>!test||
-        (r.asOf>test.cutoffBoundary&&test.validation.activityKeys.includes(r.activity)));
+        ((!test.year||Portfolio.year(r)===test.year)&&(!test.model||r.model===test.model)&&
+         (!test.brand||Portfolio.brand(r)===test.brand)&&r.asOf>=test.validation.from&&test.validation.activityKeys.includes(r.activity)));
     }
     const dot=i=>'<i class="plan-dot" style="--ink-plan:'+inks[i]+'"></i>'+codes[i];
     let focusRow=null,cohort=[],chartToken=0;
@@ -283,10 +284,10 @@ const ComparisonLab=(()=>{
       return {brand,year,model:el('model')?.value||''};
     }
     const searchName=t=>{
-      if(t.merged)return (t.brand||'全系')+' · 合并试算 · 未独立验证';
-      const tags=[t.group==='suite'?'整套':'',t.group==='steady.params'?'平销参数':'',t.scopeMode==='boost'?'全系借力':'',t.objective==='equal'?'平权':'',t.horizon==='key'?'关键时点':''].filter(Boolean).join('·');
+      if(t.merged)return (t.model||t.brand||'全系')+' · 合并试算 · 未独立验证';
+      const tags=[t.year,t.group==='suite'?'整套':'',t.group==='steady.params'?'平销参数':'',t.scopeMode==='boost'?'全系借力':'',t.objective==='equal'?'平权':'',t.horizon==='key'?'关键时点':''].filter(Boolean).join('·');
       const suffix=t.ok?' 寻优':t.smallSample?' 小样本试算':' 试算 · 验证未通过';
-      return (t.brand||'全系')+(t.horizon==='key'||t.mode?.startsWith('steady')?'':' · '+t.label)+(tags?' · '+tags:'')+suffix;
+      return (t.model||t.brand||'全系')+(t.horizon==='key'||t.mode?.startsWith('steady')?'':' · '+t.label)+(tags?' · '+tags:'')+suffix;
     };
     function planContext(){
       const s=current(),i=s.active,r=focusRow;
@@ -1021,7 +1022,9 @@ const ComparisonLab=(()=>{
       }catch{return prettyRef(raw)}
     }
     function impactLine(test,i){
-      if(!test?.impact||!focusRow||test.metric!==focusRow.metric||test.method!==focusRow.method)return '';
+      if(!test?.impact||test.model||!focusRow||test.metric!==focusRow.metric||test.method!==focusRow.method)return '';
+      const scope=currentScope();
+      if((test.year||'')!==scope.year||(test.model||'')!==scope.model||(test.brand||'')!==scope.brand)return '';
       const {focus,others,all,byBrand}=test.impact;
       const rolling=test.mode==='steady'||test.mode==='steadySuite';
       if(test.horizon!=='key'&&!rolling&&test.label!==focusRow.label)return '';
@@ -1144,6 +1147,29 @@ const ComparisonLab=(()=>{
         '<th>分组</th><th>车型 / 起报日</th><th>实绩</th><th>A 预测</th><th>候选</th><th>误差减少（台）</th>'+(showRef?'<th>参考车变化</th>':'')+'</tr></thead><tbody>'+
         details.join('')+'</tbody></table></div></details>';
     }
+    function referenceEvidence(test){
+      const info=test.reference;
+      if(!info||!test.train.count)return '';
+      const samples=info.cases.length;
+      const notice=(info.compared?' · 主辅车与优选一致 '+info.matches+' / '+info.compared+' 组':'')+
+        (info.skipped?' · '+info.skipped+' 个时点无可比组合':'')+
+        (info.bounded?' · '+info.bounded+' 次分步搜索':'');
+      if(!samples)return '<p>训练集'+notice+'</p>';
+      const rows=info.cases.map(({index,groups,q})=>{
+        const row=byId.get(test.train.ids[index]);
+        if(!row)return '';
+        const line=(label,field,value)=>'<tr><td>'+label+'</td><td><b>'+num(value)+'</b></td><td>'+
+          (number(value)?groups.map(v=>'<small>'+escape(groupLabels[v.g]||v.g)+' · '+escape(v[field]?.join(' / ')||'—')+
+            (field==='target'?'（'+v.count+' 组'+(v.bounded?'，分步':'')+'）':'')+'</small>').join(''):'—')+'</td></tr>';
+        return '<tbody><tr class="ref-case"><td colspan="3">'+escape(row.model)+' · '+escape(row.label)+
+          ' · 实绩 '+num(row.actual)+' 台</td></tr>'+line('现行 A','before',baseline(row))+
+          line('事后优选','target',q)+line('权重反推','chosen',test.train.predictions?.[index])+'</tbody>';
+      });
+      return '<details class="search-evidence" data-reference-review><summary>训练集参考车 · 已试 '+info.tried+
+        ' 组 · '+info.improved+' / '+samples+' 个时点事后误差降低'+notice+'</summary>'+
+        '<div class="scroll"><table><thead><tr><th>训练对照</th><th>预测（台）</th><th>主参考 / 辅助参考</th></tr></thead>'+
+        rows.join('')+'</table></div></details>';
+    }
     function searchPanel(saved){
       const r=focusRow;
       const isSteadyStage=r.stage==='steady';
@@ -1153,35 +1179,40 @@ const ComparisonLab=(()=>{
       const selectedTasks=g=>g==='suite'?tasks:[g];
       const title=()=>[data.metrics[r.metric],r.method,isSteadyParams?'平销窗口':isJoint?'关键时点联合':r.label].join(' · ');
       const groupName=g=>g==='suite'?(isSteadyStage?'整套 · 参数与参考车':'整套权重 · '+tasks.length+' 组'):g==='steady.params'?'平销滚动参数（趋势 / 融合 / 日历）':g==='steady'?'平销参考车权重（仅前两周生效）':groupLabels[g];
-      const targetRows=rows.filter(v=>v.stage===r.stage&&v.metric===r.metric&&v.method===r.method);
+      const {brand,year,model}=currentScope();
+      const historyRows=rows.filter(v=>v.stage===r.stage&&v.metric===r.metric&&v.method===r.method);
+      const targetRows=historyRows.filter(v=>(!year||Portfolio.year(v)===year)&&(!model||v.model===model));
       const all=targetRows.filter(v=>v.label===r.label);
-      const brand=currentScope().brand;
       const label=[data.metrics[r.metric],r.method,r.label].join(' · ');
       const canJoint=!isSteadyStage&&!r.preOpen&&!Number.isInteger(r.hourEnd)&&!r.hours;
       const brands=[...new Set(targetRows.filter(v=>isSteadyStage||v.label===r.label||(canJoint&&isQuick(v))).map(Portfolio.brand))]
         .sort((a,b)=>a.localeCompare(b,'zh-CN'));
       const results=new Map();
-      const key=(g,b,obj='volume',h='single',sm='only')=>JSON.stringify([g,b,obj,h,sm]);
+      const key=(g,b,obj='volume',h='single',sm='only',strategy='direct')=>JSON.stringify([g,b,obj,h,sm,strategy]);
       const matches=t=>{
-        if(!t||!groups.includes(t.group))return false;
+        if(!t||!groups.includes(t.group)||(t.year||'')!==year||(t.model||'')!==model)return false;
         if(t.target===label)return true;
         if(t.metric!==r.metric||t.method!==r.method)return false;
         return (canJoint&&t.horizon==='key')||(isSteadyStage&&['steady','steadySuite'].includes(t.mode));
       };
       const compatible=matches(saved);
       for(const t of current().searches){
-        if(matches(t))results.set(key(t.group,t.brand||'',t.objective||'volume',t.horizon||'single',t.scopeMode||'only'),t);
+        if(matches(t))results.set(key(t.group,t.brand||'',t.objective||'volume',t.horizon||'single',t.scopeMode||'only',t.strategy),t);
       }
-      if(compatible)results.set(key(saved.group,saved.brand||'',saved.objective||'volume',saved.horizon||'single',saved.scopeMode||'only'),saved);
+      if(compatible)results.set(key(saved.group,saved.brand||'',saved.objective||'volume',saved.horizon||'single',saved.scopeMode||'only',saved.strategy),saved);
       editor.classList.add('seeking');
       editor.innerHTML='<div class="search-panel"><div class="drawer-title"><h2 id="editTitle">历史寻优</h2>'+
         '<button data-dismiss>关闭</button></div><div class="drawer-content">'+
         '<div class="measure"><button data-manual>手动调参</button><button aria-pressed="true" disabled>历史寻优</button></div>'+
-        '<div class="search-scope"><strong>'+escape(label)+'</strong><span>跨年度 · 按起报时间切分</span></div>'+
-        '<div class="search-selectors"><label>训练及验证范围<select id="search-brand"><option value="">鸿蒙智行全系</option>'+
-          brands.map(b=>'<option value="'+escape(b)+'">'+escape(b)+'</option>').join('')+'</select></label>'+
-        '<label id="search-scope-mode-wrap" hidden>样本来源<select id="search-scope-mode"><option value="only">仅本品牌样本</option><option value="boost">全系借力 · 本品牌 3× 加权</option></select></label>'+
+        '<div class="search-scope"><strong>'+escape(label)+'</strong><span>'+escape([year||'全部年度',model].filter(Boolean).join(' · '))+'</span></div>'+
+        '<div class="search-selectors"><label>预测范围<select id="search-brand">'+
+          (model?'<option value="'+escape(compatible?saved.brand||'':brand)+'">'+escape(model)+'</option>':
+            '<option value="">鸿蒙智行全系</option>'+brands.map(b=>'<option value="'+escape(b)+'">'+escape(b)+'</option>').join(''))+
+          '</select></label>'+
+        '<label id="search-scope-mode-wrap" hidden>样本来源<select id="search-scope-mode"><option value="only">仅范围内样本</option><option value="boost">全系借力</option></select></label>'+
         '<label>评分任务<select id="search-group">'+groups.map(g=>'<option value="'+g+'">'+escape(groupName(g))+'</option>').join('')+'</select></label>'+
+        '<label id="search-strategy-field">寻优方式<select id="search-strategy"><option value="reference">参考车反推</option>'+
+          '<option value="direct">直接调权</option></select></label>'+
         '<label>优化目标<select id="search-objective"><option value="volume">销量加权</option><option value="equal">各场平权</option></select></label>'+
         (isSteadyStage?'':'<label class="horizon-field">时点口径<select id="search-horizon"><option value="single">当前时点（'+escape(r.label)+'）</option><option value="key">关键时点联合（D1/3/7/14/21/28）</option></select></label>')+
         '</div>'+
@@ -1193,23 +1224,28 @@ const ComparisonLab=(()=>{
       const note=el('search-summary'),population=el('search-brand');
       const scopeMode=el('search-scope-mode'),scopeModeWrap=el('search-scope-mode-wrap');
       const objective=el('search-objective'),horizon=el('search-horizon');
+      const strategy=el('search-strategy');
+      const useReverse=()=>group.value!=='steady.params'&&strategy.value==='reference';
+      const technique=()=>useReverse()?'reference':'direct';
+      const canInspect=typeof replay.inspect==='function';
+      strategy.value=canInspect&&(!compatible||saved.strategy==='reference')?'reference':'direct';
       const apply=[el('search-use'),el('search-use-c')];
       if(compatible)group.value=saved.group;
       else if(isSteadyStage&&(!brand||!groups.includes('suite')))group.value='steady.params';
       population.value=compatible?saved.brand||'':brand;
+      population.disabled=!!model;
       scopeMode.value=compatible&&saved.scopeMode==='boost'?'boost':'only';
       objective.value=compatible&&saved.objective==='equal'?'equal':'volume';
       if(horizon)horizon.value=canJoint&&(compatible?saved.horizon==='key':true)?'key':'single';
-      let manualScopeMode=!!(compatible&&saved.brand&&saved.scopeMode);
+      let manualScopeMode=!!(compatible&&saved.scopeMode);
       const weights=g=>Object.fromEntries(Object.entries(replay.schemas.get(g)?.defaults||{}).map(([k,w])=>[k,Math.round(w*100000)/1000]));
-      let fullPool,source,split,reason,isSteadyParams,isJoint,obj,hKey,runScopeMode='only',isBoost=false,autoBoosted=false;
-      const splitFor=(rowsList,allowSmall)=>isSteadyParams
-        ?WeightSearch.splitSteadyWindows(rowsList,{allowSmallSample:allowSmall})
-        :isJoint
-          ?WeightSearch.splitJoint(rowsList,{allowSmallSample:allowSmall})
-          :WeightSearch.split(rowsList,{allowSmallSample:allowSmall});
+      let fullPool,trainingPool,source,split,reason,isSteadyParams,isJoint,obj,hKey,runScopeMode='only',isBoost=false,autoBoosted=false;
+      const searchMode=()=>isSteadyParams?(group.value==='suite'?'steadySuite':'steady'):'weights';
+      const splitFor=borrow=>WeightSearch.splitScope(source,{mode:searchMode(),joint:isJoint,allowSmallSample:true,
+        brand:population.value,borrowRows:borrow?trainingPool:null});
       function selectPopulation(){
         const g=group.value;
+        el('search-strategy-field').hidden=g==='steady.params'||!canInspect;
         isSteadyParams=selectedTasks(g).includes('steady.params');
         const hourlyGroup=g==='small.hourly'||g==='launch.hourly';
         if(horizon){
@@ -1222,32 +1258,24 @@ const ComparisonLab=(()=>{
         obj=objective.value==='equal'?'equal':'volume';
         hKey=isJoint?'key':'single';
         fullPool=isSteadyParams?targetRows:isJoint?targetRows.filter(isQuick):all;
-        const hasBrand=!!population.value;
-        scopeModeWrap.hidden=!hasBrand;
-        const brandPool=hasBrand?fullPool.filter(v=>Portfolio.brand(v)===population.value):fullPool;
-        if(hasBrand&&!manualScopeMode){
-          const brandCheck=splitFor(brandPool,true);
-          if(brandCheck.reason&&!splitFor(fullPool,true).reason){
-            scopeMode.value='boost';autoBoosted=true;
-          }else{
-            scopeMode.value='only';autoBoosted=false;
-          }
-        }else{
-          if(!hasBrand)scopeMode.value='only';
-          autoBoosted=false;
-        }
-        runScopeMode=hasBrand?scopeMode.value:'only';
-        isBoost=hasBrand&&runScopeMode==='boost';
-        source=isBoost?fullPool:brandPool;
-        split=splitFor(source,true);
+        trainingPool=isSteadyParams?historyRows:historyRows.filter(v=>isJoint?isQuick(v):v.label===r.label);
+        const limited=!!(population.value||year||model);
+        scopeModeWrap.hidden=!limited;
+        source=population.value?fullPool.filter(v=>Portfolio.brand(v)===population.value):fullPool;
+        const scoped=splitFor(false);
+        autoBoosted=limited&&!manualScopeMode&&!!scoped.reason&&!splitFor(true).reason;
+        if(!limited||!manualScopeMode)scopeMode.value=autoBoosted?'boost':'only';
+        runScopeMode=limited?scopeMode.value:'only';
+        isBoost=runScopeMode==='boost';
+        split=isBoost?splitFor(true):scoped;
         reason=blocked||(!isSteadyParams&&current().column!==r.label?'请选择具体分时、收盘日或平销起报周':null)||
           (!groups.length?'没有可还原的评分项':split.reason);
-        display(results.get(key(g,population.value,obj,hKey,runScopeMode)));
+        display(results.get(key(g,population.value,obj,hKey,runScopeMode,technique())));
       }
       function comparison(test,after){
         if(!after)return '';
         const other=[...results.values()].reverse().find(t=>
-          t.group===test.group&&(t.objective||'volume')===(test.objective||'volume')&&
+          t.group===test.group&&(t.strategy||'direct')===(test.strategy||'direct')&&(t.objective||'volume')===(test.objective||'volume')&&
           (t.horizon||'single')===(test.horizon||'single')&&
           (t.brand!==test.brand||(t.scopeMode||'only')!==(test.scopeMode||'only'))&&t.candidate);
         if(!other)return '';
@@ -1270,6 +1298,7 @@ const ComparisonLab=(()=>{
         const omitted=split.eligible-split.train.length-split.validation.length;
         const sizes='训练 '+split.train.length+' '+unit+' · 独立验证 '+split.validation.length+' '+unit;
         const block=(title,b)=>{
+          if(!b.count)return '<div><strong>'+title+' · 范围内 0 '+unit+'</strong><small>仅借用已结算历史拟合</small></div>';
           const baseScore=obj==='equal'?(b.scoreBase??b.equalBase??b.base):b.base;
           const candScore=obj==='equal'?(b.scoreAccuracy??b.equalAccuracy??b.accuracy):b.accuracy;
           const secondary=obj==='equal'?'<small>加权准确率 '+pct(b.base)+' → '+pct(b.accuracy)+'</small>':'';
@@ -1281,7 +1310,8 @@ const ComparisonLab=(()=>{
             '</small><b>'+pct(baseScore)+' → '+pct(candScore)+'</b>'+secondary+
             (changeMeta?'<small>'+changeMeta+'</small>':'')+'</div>';
         };
-        const scope=escape((population.value||'鸿蒙智行全系')+(isBoost?'（全系借力 · 3×）':''));
+        const scopeName=[model||population.value||'鸿蒙智行全系',year].filter(Boolean).join(' · ');
+        const scope=escape(scopeName);
         const check=test?.validation;
         const hasEarly=isSteadyParams&&source.some(v=>(Number.isFinite(v.week)&&v.week<=8)||(Number.isFinite(v.day)&&v.day<=56));
         const countCandidates=k=>k==='steady.params'
@@ -1289,18 +1319,19 @@ const ComparisonLab=(()=>{
           :split.smallSample
             ?WeightSearch.candidates({[k]:weights(k)},{limit:24,ratios:[[0.1,0.5]],pairwise:false}).length
             :WeightSearch.candidates({[k]:weights(k)},{limit:isJoint?32:48}).length;
-        const candidateCount=selected.reduce((n,k)=>n+countCandidates(k),0);
-        const methodText=g==='suite'?'<b>逐组寻优</b>　'+selected.map(k=>escape(groupLabels[k])).join(' → '):isSteadyParams
+        const candidateCount=useReverse()?0:selected.reduce((n,k)=>n+countCandidates(k),0);
+        const methodText=test?.merged?'合并方案复算':useReverse()?'<b>逐场优选主辅车 → 反推评分权重</b> · '+
+          (isSteadyParams?'滚动参数独立调优 · ':'')+'按时间留出验证':g==='suite'?'<b>逐组寻优</b>　'+selected.map(k=>escape(groupLabels[k])).join(' → '):isSteadyParams
           ?'平销参数'+(split.smallSample?'单轮':'两轮')+'寻优（趋势 / 融合 / 日历）· 不重叠 4 周窗口按时间留出验证'
           :(split.smallSample?'小样本保守单轮调权':'多步长＋成对调权（最多两轮）')+' · '+(obj==='equal'?'各场平权误差率最小':'总台数绝对误差最小')+' · '+(isJoint?'关键时点联合 · ':'')+'按时间留出验证';
         const steadyWarn=g==='steady'&&Number.isFinite(r.week)&&r.week>2
           ?'<p class="search-notice">当前起报周（W'+r.week+'）已满 14 天，平销实绩权重为 100%，参考车评分权重不生效；建议切换「平销滚动参数」。</p>':'';
-        const boostNotice=autoBoosted
-          ?'<p class="search-notice info">'+escape(population.value)+'无法单独切分训练和验证样本，已自动切换「全系借力 · 本品牌 3× 加权」。</p>'
-          :isBoost?'<p class="search-notice info">全系训练 · '+escape(population.value)+'训练样本权重 ×3，验证不加权</p>':'';
+        const boostNotice=isBoost?'<p class="search-notice info">'+(autoBoosted?'已自动切换 · ':'')+
+          '全系借力 · 已结算历史 '+split.helpers.length+' '+unit+
+          (split.train.length&&useReverse()?' · 范围内拟合权重 ×3':'')+' · 仅验证预测范围内车型</p>':'';
         const smallNotice=split.smallSample&&!reason
-          ?'<p class="search-notice">当前仅 '+split.train.length+'+'+split.validation.length+' '+unit+'（未达正式 5+3 门槛），已启用小样本试算：仅单轮保守调权，结果标为试算仅供参考。</p>':'';
-        const focusCard=test?.impact?'<div class="search-focus">'+impactTable(test)+'</div>':test?.focus?(test.focus.count>0
+          ?'<p class="search-notice">范围内训练 '+split.train.length+' / 验证 '+split.validation.length+' '+unit+' · 未达正式 5+3 门槛，仅作小样本试算</p>':'';
+        const focusCard=model?'':test?.impact?'<div class="search-focus">'+impactTable(test)+'</div>':test?.focus?(test.focus.count>0
           ?'<div class="search-focus"><strong>本品牌专项 · '+escape(test.focus.brand)+'（训练 '+test.focus.trainCount+' / 验证 '+test.focus.valCount+' '+unit+'）</strong>'+
             '<span>'+metricLabel+' '+pct(obj==='equal'?test.focus.equalBase:test.focus.base)+' → '+pct(obj==='equal'?test.focus.equalAccuracy:test.focus.accuracy)+
             ' · 改善 '+test.focus.win+' · 持平 '+test.focus.tie+' · 恶化 '+test.focus.loss+'</span></div>'
@@ -1310,8 +1341,8 @@ const ComparisonLab=(()=>{
         const summary=test?'<p>'+scope+(test.merged?' · 合并复算':' · 已试 '+test.tried+' 组')+(test.rounds>1?'（'+test.rounds+' 轮）':'')+(test.tied>1?' · 训练最优并列 '+test.tied+' 组':'')+
           ' · '+metricLabel+'（现行 → 候选）</p><div class="search-check">'+block('训练',test.train)+block('独立验证',check)+'</div>'+
           (number(checkAcc)?'<p>验证集 <span class="improved">改善 '+check.win+' '+unit+'</span> · 持平 '+check.tie+' '+unit+' · <span class="worse">恶化 '+check.loss+' '+unit+'</span></p>':'')+
-          focusCard+comparison(test,after)+searchEvidence(test):
-          '<p>'+scope+' · '+sizes+' · 首轮候选 '+candidateCount+' 组</p>';
+          focusCard+referenceEvidence(test)+comparison(test,after)+searchEvidence(test):
+          '<p>'+scope+' · '+sizes+(useReverse()?'':' · 首轮候选 '+candidateCount+' 组')+'</p>';
         note.innerHTML='<div class="search-method">'+methodText+'</div>'+steadyWarn+boostNotice+smallNotice+summary+
           (omitted>0?'<small>验证起报前尚未结算 '+omitted+' '+unit+'，已排除</small>':'');
         const shown=new Set(selected);
@@ -1347,7 +1378,7 @@ const ComparisonLab=(()=>{
         const weightsEl=el('search-weights');
         weightsEl.innerHTML=(after?'<button type="button" data-export-candidate>导出候选清单</button>':'')+sections.join('');
         if(after)weightsEl.querySelector('button').onclick=()=>exportWeights(rawCandidate,
-          shown,title(),population.value||'鸿蒙智行全系',
+          shown,title(),scopeName,
           test.ok?'通过留出验证':test.merged?'合并试算':'仅供试算');
         const savable=!!after&&number(checkAcc)&&!reason;
         status.classList.toggle('caution',!!test&&!test.ok);
@@ -1381,18 +1412,19 @@ const ComparisonLab=(()=>{
       }
       population.onchange=group.onchange=()=>{manualScopeMode=false;selectPopulation()};
       scopeMode.onchange=()=>{manualScopeMode=true;selectPopulation()};
-      objective.onchange=selectPopulation;
+      strategy.onchange=objective.onchange=selectPopulation;
       if(horizon)horizon.onchange=selectPopulation;
       selectPopulation();
       const setLocked=locked=>{
-        group.disabled=population.disabled=scopeMode.disabled=objective.disabled=locked;
+        population.disabled=locked||!!model;
+        group.disabled=scopeMode.disabled=strategy.disabled=objective.disabled=locked;
         if(horizon)horizon.disabled=locked||!canJoint||group.value==='small.hourly'||group.value==='launch.hourly';
       };
       runBtn.onclick=async()=>{
         if(searchJob){stopSearch();setLocked(false);display(null);status.textContent='已停止';return}
         const test=await execute(null);
         if(test){
-          results.set(key(test.group,test.brand,test.objective,test.horizon,test.scopeMode),test);
+          results.set(key(test.group,test.brand,test.objective,test.horizon,test.scopeMode,test.strategy),test);
           display(test);
         }
       };
@@ -1405,8 +1437,9 @@ const ComparisonLab=(()=>{
         status.textContent=fixed?'正在复算合并方案…':'正在训练…';
         try{
           const outcome=await WeightSearch.run({
-            rows:source,fixed,crossRows:fullPool,brand:population.value,
-            mode:isSteadyParams?(g==='suite'?'steadySuite':'steady'):'weights',
+            rows:source,fixed,crossRows:model?null:fullPool,brand:population.value,borrowRows:isBoost?trainingPool:null,
+            inferReferences:useReverse()?args=>ReferenceSearch.infer({...args,inspect:replay.inspect}):null,
+            mode:searchMode(),
             objective:obj,joint:isJoint,allowSmallSample:true,
             focusBrand:isBoost?population.value:'',focusWeight:3,
             scores:Object.fromEntries(selected.filter(k=>k!=='steady.params').map(k=>[k,weights(k)])),
@@ -1416,22 +1449,23 @@ const ComparisonLab=(()=>{
               const entry=entries[metricKey(row)];
               return entry?{prediction:entry.prediction,referenceKey:entry.referenceKey??null}:null;
             },
-            progress:({done,total,task,impact})=>{
+            progress:({done,total,task,impact,probing,tracing})=>{
               if(job.cancelled)return;
-              status.textContent=impact?'正在汇总品牌影响…':(task?groupLabels[task]+' · ':'')+'已完成 '+done+' / '+total+' 组';
+              status.textContent=probing?'试选参考车 · '+(done+1)+' / '+total+' 个训练时点':tracing?'核对自动选车…':
+                impact?'正在汇总品牌影响…':(task?groupLabels[task]+' · ':'')+'已完成 '+done+' / '+total+' 组';
             },
             cancelled:()=>job.cancelled});
-          if(!job.cancelled)return {...outcome,group:g,groups:selected,brand:population.value,objective:obj,
+          if(!job.cancelled)return {...outcome,year,model,strategy:technique(),group:g,groups:selected,brand:population.value,objective:obj,
             horizon:hKey,scopeMode:runScopeMode,label:r.label,target:label,method:r.method,metric:r.metric};
         }catch(err){
           if(!job.cancelled){
-            display(fixed?results.get(key(g,population.value,obj,hKey,runScopeMode)):null);
+            display(fixed?results.get(key(g,population.value,obj,hKey,runScopeMode,technique())):null);
             status.textContent='寻优中止 · '+err.message;
           }
         }finally{
           if(job===searchJob){
             searchJob=null;setLocked(false);
-            if(fixed&&runBtn.textContent==='停止')display(results.get(key(g,population.value,obj,hKey,runScopeMode)));
+            if(fixed&&runBtn.textContent==='停止')display(results.get(key(g,population.value,obj,hKey,runScopeMode,technique())));
           }
         }
       }

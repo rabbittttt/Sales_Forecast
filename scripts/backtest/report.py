@@ -171,8 +171,8 @@ def publish(out, rows, edition, days, pool=None):
 BASIS = """<p>活动日程按当前配置重建，历史补录、人工改参和延期版本不可恢复。开订前和首销前截至前一日收盘。开始时刻缺失时，分时从首笔正数所在小时起算。未收官的活动不计入已结算样本。</p>
     <p>单次准确率为 1 减去绝对偏差与实绩之比，最低为 0%。实绩为零时只计台数偏差。净偏差为预测减实绩之和，正数为高估，负数为低估。WAPE 为绝对偏差总和除以实绩总和，实绩合计为零时留空。</p>
     <p>平销从开始日到首个周日为 W1，之后每周一递增。起报当周含开周短周。销量加权准确率为 1 减 WAPE，总量准确率为 1 减去净偏差绝对值与实绩合计之比。两项均以 0% 为下限。实绩合计为零时两项准确率均留空。多方案默认取所有启用方案均出数的已结算活动。关闭同样本后，B、C 各自与 A 配对。日、周销量曲线固定同一起报时点，终局预测变化按各次起报比较。改善按各活动的绝对偏差比较，近期取结算日期最近的 5 个共同活动。稳定性逐个剔除活动后比较 WAPE。</p>\n    <p>出数覆盖按有实绩的记录计算。共同样本要求同一时点各方法同时有数。留档按发布时的默认状态复现，可能早于收盘，仅列入逐活动明细。</p>
-    <p>整套寻优逐组降低同一训练集上的误差，全部组确定后再验证。品牌影响按首次验证起报日及之后同口径样本计算，联合时点每场活动计一次。变化单位为百分点。全系借力仅在训练时加权，另要求本品牌至少 3 个验证样本且改善稳健。合入其他参数后复算的结果未经过独立验证。</p>
-    <p>历史寻优支持多步长与成对权重要素转移（最多两轮局部精调），可切换「销量加权（总台数误差）」或「各场平权（场均误差率）」，小订与首销可选单时点或关键时点联合；训练集误差并列时优先保留离现行配置改动最小的候选。平销阶段默认优化趋势延续系数、实绩融合周数与日历系数，按车型选取互不重叠的已结算 4 周窗口；平销参考车权重仅在前两周生效。正式独立验证仍要求至少 5 训练 + 3 验证且留一法稳健；样本为 3 至 7 场/窗口（或时间重叠不足 5+3）时自动降级为单轮保守「小样本试算」（至少 2 训练 + 1 验证），结果始终标为未通过/仅供参考；选定品牌后支持「全系借力 · 本品牌 3× 加权」（本品牌无法按时间切分、全系可切分时自动切换），并单独展示本品牌专项表现。无论何种模式，训练实绩必须在最早验证起报日前结算，且仅验证一次训练最佳候选。反复尝试过的同一批活动不再是独立的新样本。</p>
+    <p>改善和稳定性只统计所选品牌、年度及车型内的活动。关键时点联合每场计一次。全系借力只使用首次验证起报前已结算的其他活动拟合，借用样本不计入范围内训练和验证场数。品牌影响以百分点展示，范围外结果仅作对照。合并保留其他参数后重新试算，未经独立验证。</p>
+    <p>参考车反推在训练集逐组试选主辅车，按预测误差学习评分权重。每组超过 30 个可选组合时分步搜索。事后优选只作训练对照，候选与留出验证均由权重自动选车。直接调权使用最多两轮局部搜索。平销滚动参数按不重叠的 4 周窗口验证。销量加权比较总台数绝对误差，各场平权比较场均误差率。正式通过需范围内至少 5 个训练、3 个独立验证样本，逐一剔除仍有改善。样本不足时仅供试算。</p>
     <p>年度按小订或首销活动开始日划分，平销按目标周首日划分，四周合计归入窗口开始年。每个时点单独统计，按同一目标和方法每活动计一次。各时点的可比活动可能不同。品牌缺失单独列出并计入全系。较 A 变化按同批销量加权准确率计算，单位为百分点。</p>"""
 
 
@@ -212,10 +212,69 @@ def read_shell(path):
     return shell.decode('utf-8'), chunks, digest.digest()
 
 
+def research_calculator():
+    """Expose the existing selectors only on detached training mounts.
+
+    This is a view extension. Ordinary A/B/C replay still uses the cached
+    ranking path. Inspection needs the full eligible pool and score parts.
+    """
+    from lab_engine import bundle, _adapt
+    code = _adapt(bundle(), 'async function calculate(row,config){',
+                  'async function calculate(row,config,probe=null){')
+    code = _adapt(code, 'ranks:ranker(row,config,includeSmall),',
+                  'probe,ranks:probe?((_task,_history,compute)=>compute()):ranker(row,config,includeSmall),')
+    code = _adapt(code, 'return extract(root,point);',
+                  'return probe?{tasks:probe,read:()=>extract(root,point)}:extract(root,point);')
+    code = _adapt(code, 'return {calculate,schemas};',
+                  'return {calculate,schemas,inspect:(row,config)=>calculate(row,config,{})};')
+
+    small = "syncReferenceWeights(root, target, group.selects[0].closest('.forecast-ref-card'), rows, itemKey);"
+    code = _adapt(code, small, small + """
+      if(window.probe && (task==='progress'||task==='hourly')){
+        window.probe[task==='progress'?'small':'small.hourly']=()=>ReferenceSearch.selector(
+          rows,group.selects,itemKey,()=>{
+            if(task==='progress')enforceDistinctRefs();
+            """ + small + """
+            update();
+          },item=>task==='hourly'?window.ForecastMath.hourlyDistance(item,hourlyContext().startHour):0);
+      }
+    """)
+    steady = "syncReferenceWeights(root, target, selects[0].closest('.forecast-ref-card'), rows, itemKey);"
+    code = _adapt(code, steady, steady + """
+      if(window.probe)window.probe.steady=()=>ReferenceSearch.selector(rows,selects,itemKey,()=>{
+        """ + steady + """
+        update();
+      });
+    """)
+    # Both scenarios (including extensions and bridge checks) are now final.
+    # Repeated training trials do not need DOM updates for the result panels.
+    summary = "setScenarioValues('progress',scenarios.progress,lockRate,"
+    code = _adapt(code, summary, """
+      if(window.probe){root._forecastComparison={name:target.name,scenarios};return;}
+    """ + summary)
+    marker = 'refreshReferences();applySystemSuggestion();update();return;'
+    return _adapt(code, marker, """
+      refreshReferences();applySystemSuggestion();update();
+      if(window.probe)for(const card of root.querySelectorAll('[data-forecast-task]')){
+        const task=card.dataset.forecastTask;
+        window.probe['launch.'+task]=()=>{
+          const target=targetState(),rows=rankedForTask(task,target);
+          const hours=(actualForTarget(target)?.hourly_days||[]).find(row=>row.date===target.launchDate)?.hours||[];
+          const start=task==='hourly'?window.ForecastMath.releaseHourForTarget(target,'launch',hours):null;
+          return ReferenceSearch.selector(rows,[...card.querySelectorAll('[data-forecast-ref]')],item=>item.model,()=>{
+            syncReferenceWeights(root,target,card,rows);
+            applySystemSuggestion();
+            update();
+          },item=>task==='hourly'?window.ForecastMath.hourlyDistance(window.ForecastMath.launchHourlyItem(item),start):0);
+        };
+      }
+      return;
+    """)
+
+
 def render_view(meta, appendix, payload, legacy_brands=None):
     """Render only presentation around an already computed report."""
     from study import ORIGINAL
-    from lab_engine import bundle
     import study
     meta = meta.replace('收盘日序 all', '全周期逐日收盘 · 平销逐周起报')
     source = Path(__file__).parent
@@ -246,7 +305,8 @@ def render_view(meta, appendix, payload, legacy_brands=None):
     <dialog id="basisDialog" aria-label="口径与样本说明"></dialog>
     {appendix}
     {DATA_TAG}{payload}</script>
-    <script>{bundle()}</script>
+    <script>{research_calculator()}</script>
+    <script>{(source/'reference_search.js').read_text(encoding='utf-8')}</script>
     <script>{(source/'car_insights.js').read_text(encoding='utf-8')}</script>
     <script>{(source/'weight_search.js').read_text(encoding='utf-8')}</script>
     <script>{(source/'saved_plans.js').read_text(encoding='utf-8')}</script>
@@ -261,7 +321,7 @@ def render_view(meta, appendix, payload, legacy_brands=None):
 VIEW_META = 'forecast-report-view'
 VIEW_FILES = (
     'report.py', 'report.css', 'car_insights.css', 'saved_plans.css',
-    'car_insights.js', 'weight_search.js', 'saved_plans.js', 'plan_storage.js',
+    'car_insights.js', 'weight_search.js', 'reference_search.js', 'saved_plans.js', 'plan_storage.js',
     'comparison.js', 'portfolio.js', 'report.js', 'lab_engine.py', 'lab_replay.js',
 )
 

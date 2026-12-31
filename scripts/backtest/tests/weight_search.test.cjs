@@ -406,10 +406,11 @@ test('merge is scoped, keeps manual parameters and a combined replay cannot inhe
 test('a fleet win does not certify a brand without later observations',async()=>{
   const all=rows().map((r,i)=>({...r,brand:i<2?'智界':'问界'}));
   const result=await search({rows:all,brand:'智界',focusBrand:'智界',crossRows:all});
-  assert.equal(result.impact.focus.count,0);
-  assert.equal(result.impact.focus.gain,null);
   assert.equal(result.ok,false);
-  assert.match(result.reason,/本品牌/);
+  assert.equal(result.validation.gain,null);
+  assert.equal(result.tried,0);
+  assert.equal(result.eligible,2);
+  assert.match(result.reason,/可比活动不足/);
 });
 
 test('whole-fleet impacts come only from the original holdout and never trigger another prediction',async()=>{
@@ -427,4 +428,38 @@ test('whole-fleet impacts come only from the original holdout and never trigger 
   assert.equal(groups.get('问界').gain,10);
   assert.equal(groups.get('享界').count,0);
   assert.equal(groups.get('享界').gain,null);
+});
+
+test('a borrowed fleet cannot veto a brand win or qualify a brand loss',async()=>{
+  const own=rows().map(r=>({...r,brand:'智界'}));
+  const siblings=rows().map((r,i)=>({...r,id:'q'+i,activity:'s'+i,brand:'问界',baseline:160,prediction:160}));
+  const all=[...own,...siblings];
+  const opts={rows:all,brand:'智界',focusBrand:'智界',crossRows:all,borrowRows:all};
+  const win=await search({...opts,predict:(r,cfg)=>r.brand==='问界'?1000:predict(r,cfg)});
+  assert.equal(win.ok,true);
+  assert.equal(win.train.count,5);
+  assert.equal(win.validation.count,3);
+  assert.equal(win.validation.gain,10);
+  assert.ok(win.impact.all.gain<0);
+  assert.equal(win.borrowed,5);
+  const loss=await search({...opts,predict:(r,cfg)=>r.brand==='问界'?100:r.id>='r5'?130:predict(r,cfg)});
+  assert.equal(loss.ok,false);
+  assert.equal(loss.validation.gain,-10);
+  assert.ok(loss.impact.all.gain>0);
+  assert.deepEqual(win.candidate,loss.candidate);
+  assert.deepEqual(loss.validation.ids,['r5','r6','r7']);
+});
+
+test('earlier borrowed samples fit a single target but never count toward independent validation',async()=>{
+  const all=rows(),target=all[6];
+  all[4].settled=target.asOf;
+  const res=await search({rows:[target],borrowRows:all,allowSmallSample:true});
+  assert.equal(res.borrowed,5);
+  assert.equal(res.ok,false);
+  assert.equal(res.smallSample,true);
+  assert.equal(res.train.count,0);
+  assert.deepEqual(res.validation.ids,[target.id]);
+  assert.equal(res.validation.gain,10);
+  assert.equal(res.train.accuracy,null);
+  assert.equal(res.cutoffBoundary,all[5].settled);
 });

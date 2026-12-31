@@ -193,7 +193,7 @@ class ResearchUITests(unittest.TestCase):
               return box.left>=strip.left-1 && box.right<=strip.right+1 && box.right<=innerWidth+1;
             }"""))
 
-    def search_page(self, *, fragile=False, suite=False, both_days=False):
+    def search_page(self, *, fragile=False, suite=False, both_days=False, reverse=False, years=False):
         import json
         import report
         import study
@@ -201,7 +201,7 @@ class ResearchUITests(unittest.TestCase):
         version = study.version()
         rows = []
         for month in range(1, 13):
-            start = f'2025-{month:02d}'
+            start = f'{2026 if years and month > 8 else 2025}-{month:02d}'
             rows.append(dict(id=str(month), stage='launch', model=f'车{month}', activity=f'活动{month}',
                              brand='智界' if month <= 8 else '问界',
                              start=start+'-01', end=start+'-20', cutoff=start+'-03', asOf=start+'-04',
@@ -223,6 +223,17 @@ class ResearchUITests(unittest.TestCase):
         });
         </script>"""
         marker = '<script>const engineVersion='
+        if reverse:
+            mock = mock.replace('async calculate(r,cfg){', """
+            async inspect(r,cfg){
+              if('actual' in r || r.model==='车12')throw Error('验证信息进入训练');
+              let pair=cfg.scores?.['launch.small_progress']?.tier>50?['乙','甲']:['甲','乙'];
+              const pool=new Map(['甲','乙'].map(id=>[id,{id,label:id,distance:0,parts:[
+                {key:'tier',weight:.5,value:Number(id==='乙')},{key:'price',weight:.5,value:Number(id==='甲')}]}]));
+              return {tasks:{'launch.small_progress':()=>({pool,current:()=>pair,choose:v=>pair=v})},
+                read:()=>({'进度法/gross':{prediction:pair[0]==='乙'?100:120}})};
+            },
+            async calculate(r,cfg){""")
         if suite:
             mock = mock.replace("schemas:new Map([", """schemas:new Map([
               ['launch.lock',{defaults:{tier:.5,price:.5},labels:{tier:'档位',price:'价格'}}],
@@ -232,6 +243,49 @@ class ResearchUITests(unittest.TestCase):
         if fragile:
             mock = mock.replace('tier>50?', "tier>50 && +r.id<=6?")
         return self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
+
+    def test_inverse_search_shows_training_pairs_and_reopens_without_mixing_strategies(self):
+        page = self.search_page(reverse=True)
+        page.locator('[data-optimize]').click()
+        self.assertEqual(page.locator('#search-strategy').input_value(), 'reference')
+        page.locator('#search-run').click()
+        page.locator('#search-use:enabled').wait_for()
+        review = page.locator('[data-reference-review]')
+        review.locator('summary').click()
+        self.assertNotIn('车12', review.inner_text())
+        self.assertIn('权重反推', review.inner_text())
+        self.assertIn('乙 / 甲', review.inner_text())
+        for width in (1440, 390):
+            page.set_viewport_size(dict(width=width, height=844))
+            self.assertTrue(review.locator('.scroll').evaluate('e=>e.scrollWidth<=e.clientWidth+1'))
+            self.assertTrue(page.locator('.drawer-content').evaluate('e=>e.scrollWidth<=e.clientWidth'))
+        page.select_option('#search-strategy', 'direct')
+        self.assertEqual(page.locator('.search-check').count(), 0)
+        page.select_option('#search-strategy', 'reference')
+        page.locator('#search-use').click()
+        page.locator('[data-config="1"]').click()
+        self.assertEqual(page.locator('#search-strategy').input_value(), 'reference')
+        self.assertIn('通过独立验证', page.locator('#search-progress').inner_text())
+        self.assertEqual(review.count(), 1)
+
+    def test_search_respects_year_and_single_vehicle_even_when_borrowing(self):
+        page = self.search_page(reverse=True, years=True)
+        page.select_option('#year', '2025')
+        page.locator('[data-optimize]').click()
+        self.assertIn('训练 5 场 · 独立验证 3 场', page.locator('#search-summary').inner_text())
+        page.locator('#parameters [data-dismiss]').click()
+        page.select_option('#model', '车7')
+        page.locator('[data-optimize]').click()
+        self.assertIn('车7', page.locator('#parameters .search-scope').inner_text())
+        self.assertEqual(page.locator('#search-scope-mode').input_value(), 'boost')
+        page.locator('#search-run').click()
+        page.locator('#search-use:enabled').wait_for()
+        self.assertEqual(page.locator('.search-evidence tbody tr').count(), 1)
+        page.locator('.search-evidence summary').click()
+        self.assertIn('车7', page.locator('.search-evidence').inner_text())
+        self.assertIn('独立验证 · 1 场', page.locator('#search-summary').inner_text())
+        self.assertNotIn('鸿蒙智行全系', page.locator('#search-summary').inner_text())
+        self.assertIn('小样本试算', page.locator('#search-progress').inner_text())
 
     def test_brand_suite_compares_holdouts_and_exports_relevant_groups_only(self):
         import csv

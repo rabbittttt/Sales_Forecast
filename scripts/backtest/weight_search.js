@@ -334,6 +334,36 @@ const WeightSearch=(()=>{
   const toUnits=(items,isUnits)=>isUnits?items:items.map(r=>({
     activity:r.activity,model:r.model,id:r.id,asOf:r.asOf,settled:r.settled,actual:r.actual,rows:[r]
   }));
+  // First place the holdout using only the requested population. Earlier
+  // outside activities may supply fitting examples, never validation votes.
+  function splitScope(rows,{mode='weights',joint=false,allowSmallSample=false,brand='',borrowRows=null}={}){
+    const partition=mode==='steady'||mode==='steadySuite'?splitSteadyWindows:joint?splitJoint:split;
+    const target=brand?rows.filter(r=>brandOf(r)===brand):rows;
+    const parts=partition(target,{allowSmallSample});
+    const result={...parts,units:true,helpers:[],
+      train:toUnits(parts.train,!!parts.units),validation:toUnits(parts.validation,!!parts.units)};
+    if(!borrowRows||!parts.eligible)return result;
+    const inScope=new Set(target.map(r=>r.activity));
+    const other=partition(borrowRows.filter(r=>!inScope.has(r.activity)),{sampleOnly:true});
+    if(!Array.isArray(other))return result;
+    if(parts.reason){
+      if(!allowSmallSample)return result;
+      // A tiny scope can still have a later real target. Do not split ties
+      // or borrow its own activity. It remains a trial regardless of fit size.
+      const sample=partition(target,{sampleOnly:true});
+      const boundary=sample.at(-1)?.asOf;
+      result.train=sample.filter(u=>u.settled<boundary);
+      result.validation=sample.filter(u=>u.asOf===boundary);
+    }
+    const first=result.validation[0]?.asOf;
+    result.helpers=other.filter(u=>u.settled<first);
+    if(parts.reason&&first&&result.train.length+result.helpers.length>=MIN_SMALL_TRAIN){
+      result.reason='';
+      result.smallSample=true;
+    }
+    return result;
+  }
+
   const unitActual=u=>u.rows.length===1?u.rows[0].actual:sum(u.rows.map(r=>r.actual))/u.rows.length;
   const meanAbs=(rows,getter)=>rows.length?sum(rows.map(r=>Math.abs(getter(r)-r.actual)))/rows.length:0;
 
@@ -495,32 +525,36 @@ const WeightSearch=(()=>{
   }
 
   async function run({rows,scores,predict,mode='weights',objective='volume',joint=false,rounds=2,allowSmallSample=false,
-                      focusBrand='',focusWeight=3,brand='',crossRows=null,fixed=null,progress=()=>{},cancelled=()=>false}){
+                      focusBrand='',focusWeight=3,brand='',crossRows=null,borrowRows=null,fixed=null,inferReferences=null,progress=()=>{},cancelled=()=>false}){
     const check=()=>{
       if(cancelled())throw Object.assign(new Error('已取消寻优'),{name:'AbortError'});
     };
     check();
     const isSteady=mode==='steady'||mode==='steadySuite';
     const partition=isSteady?splitSteadyWindows:joint?splitJoint:split;
-    const parts=partition(rows,{allowSmallSample});
+    const parts=splitScope(rows,{mode,joint,allowSmallSample,brand,
+      borrowRows:borrowRows||(focusBrand&&brand?crossRows||rows:null)});
     const isSmall=!!parts.smallSample;
     const multWeight=focusBrand&&Number.isFinite(focusWeight)&&focusWeight>0?focusWeight:1;
-    const trainUnits=toUnits(parts.train,!!parts.units);
-    const valUnits=toUnits(parts.validation,!!parts.units);
-    const trainRows=trainUnits.flatMap(u=>u.rows);
+    const {train:trainUnits,validation:valUnits,helpers}=parts;
+    // With a single target the fit is entirely historical. Rank candidate
+    // weights on that history, but never credit it with any in-scope gain.
+    const fittingOnly=!trainUnits.length&&helpers.length>0;
+    const rankUnits=fittingOnly?helpers:trainUnits;
+    const trainRows=rankUnits.flatMap(u=>u.rows);
     const valRows=valUnits.flatMap(u=>u.rows);
     const train=describe(trainUnits,objective),validation=describe(valUnits,objective);
-    const cutoffBoundary=parts.train.reduce((date,r)=>date>r.settled?date:r.settled,null);
-    const result={train,validation,cutoffBoundary,ok:false,reason:'',config:null,
+    const cutoffBoundary=[...trainUnits,...helpers].reduce((date,r)=>date>r.settled?date:r.settled,null);
+    const result={train,validation,borrowed:helpers.length,cutoffBoundary,ok:false,reason:'',config:null,
       tried:0,eligible:parts.eligible,complete:0,tied:0,rounds:0,mode,objective,joint:!!joint,
       smallSample:isSmall,focusBrand:focusBrand||'',focusWeight:multWeight,focus:null};
     if(parts.reason)return {...result,reason:parts.reason};
-    if(objective==='volume'&&!train.total)return {...result,reason:'训练集实绩合计为零，无法比较加权准确率'};
+    if(objective==='volume'&&!train.total&&!fittingOnly)return {...result,reason:'训练集实绩合计为零，无法比较加权准确率'};
     const tasks=isSteady?['steady.params']:Object.keys(scores||{});
     if(mode==='steadySuite')tasks.push('steady');
     const hasEarly=isSteady&&trainRows.some(r=>(Number.isFinite(r.week)&&r.week<=8)||(Number.isFinite(r.day)&&r.day<=56));
     const distOf=cfg=>weightDistance(cfg.scores,scores)+steadyDistance(cfg)*100000;
-    const baseLoss=unitLoss(trainUnits,trainRows.map(base),objective,focusBrand,multWeight);
+    const baseLoss=fittingOnly?Infinity:unitLoss(rankUnits,trainRows.map(base),objective,focusBrand,multWeight);
     let total=1,task=null;
     let last=Date.now();
     async function replay(batch,config){
@@ -548,7 +582,7 @@ const WeightSearch=(()=>{
         const out=await replay(trainRows,config);
         if(out){
           result.complete++;
-          const loss=unitLoss(trainUnits,out.values,objective,focusBrand,multWeight);
+          const loss=unitLoss(rankUnits,out.values,objective,focusBrand,multWeight);
           const dist=distOf(config);
           if(loss<bestLoss-EPS){
             bestLoss=loss;bestDist=dist;best={config,values:out.values,refs:out.refs};result.tied=1;
@@ -584,14 +618,39 @@ const WeightSearch=(()=>{
       }
       return list;
     };
+    let trace=null;
     if(fixed){
       const output=await replay(trainRows,fixed);
       if(!output)return {...result,reason:'合并方案在训练集未完整出数'};
       best={config:fixed,...output};
     }else{
-      for(let round=1;round<=(isSmall?1:Math.min(2,rounds));round++){
+      let remaining=tasks;
+      if(inferReferences&&Object.keys(scores||{}).length){
+        // Preserve the objective's per-activity weight across joint days.
+        const fit=[...trainUnits,...helpers],scale=weightsFor(fit);
+        const samples=fit.flatMap((u,i)=>{
+          const helper=i>=trainUnits.length;
+          const multiplier=!helper&&(helpers.length||unitMatchesBrand(u,focusBrand))?focusWeight:1;
+          const importance=multiplier*(objective==='equal'?scale[i]:1)/u.rows.length;
+          return u.rows.map(row=>({row,baseline:base(row),importance,helper}));
+        });
+        const inferred=await inferReferences({samples,scores,small:isSmall,progress,check});
+        check();
+        result.reference=inferred.report;
+        trace=inferred.trace;
+        result.rounds=1;
+        total+=inferred.choices.length;
+        await tryBatch(inferred.choices);
+        remaining=tasks.filter(k=>k==='steady.params');
+        if(!remaining.length&&!result.tried){
+          const reason=!result.reference.cases.length?'当时可互换且能出数的参考车组合不足':
+            !result.reference.improved?'训练集未找到比现行误差更小的参考车组合':'有效评分项不足，无法反推出不同权重';
+          return {...result,reason};
+        }
+      }
+      for(let round=1;remaining.length&&round<=(isSmall?1:Math.min(2,rounds));round++){
         if(round===2&&!best)break;
-        for(const name of tasks){
+        for(const name of remaining){
           task=name;
           const batch=variants(name,best?.config||{},round);
           if(!batch.length)continue;
@@ -607,7 +666,12 @@ const WeightSearch=(()=>{
       progress({done:total,total});
       return {...result,reason:result.complete?'训练集未找到误差更低的候选，未生成候选方案':'候选参数均未在训练集完整出数'};
     }
-    evaluate(train,trainUnits,best.values,best.refs,objective);
+    if(trace){
+      progress({tracing:true,done:result.tried,total});
+      await trace(best.config,best.values);
+      check();
+    }
+    if(!fittingOnly)evaluate(train,trainUnits,best.values,best.refs,objective);
     // Retain the train winner for inspection even if validation vetoes it.
     result.candidate=best.config;
     // Validate exactly once. Never use the later outcomes to choose a runner-up.
@@ -644,12 +708,8 @@ const WeightSearch=(()=>{
     }
     if(validation.scoreGain<=EPS)return {...result,reason:objective==='equal'?'后续验证集场均准确率未改善':'后续验证集加权准确率未改善'};
     if(!validation.stable)return {...result,reason:'验证改善依赖个别'+(isSteady?'窗口':'活动')+'，建议维持现行参数'};
-    if(brand&&focusBrand&&result.impact){
-      const b=result.impact.focus;
-      if(b.count<MIN_VALIDATION||!(b.gain>EPS)||!b.stable)return {...result,reason:'全系验证改善，本品牌验证样本不足或改善不稳定'};
-    }
     return {...result,ok:true,config:best.config};
   }
-  return {run,candidates,steadyCandidates,split,splitJoint,splitSteadyWindows,mergeConfig};
+  return {run,candidates,steadyCandidates,split,splitJoint,splitSteadyWindows,splitScope,mergeConfig};
 })();
 if(typeof module!=='undefined'&&module.exports)module.exports=WeightSearch;
