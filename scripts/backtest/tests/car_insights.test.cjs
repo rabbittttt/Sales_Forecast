@@ -92,6 +92,9 @@ test('reference helpers clean raw event IDs and highlight swaps across plans',()
     entries:[null,{referenceKey:rawKey}],resolveName:resolver,escape:String
   });
   assert.match(htmlSame,/各方案参考车型一致/);
+  const steady={...record,stage:'steady',metric:'W1',method:'滚动平销'};
+  assert.deepEqual(referenceTasks(steady,'[["steady|问界 M7|2025-01-01"]]').map(t=>({task:t.task,models:t.models})),
+    [{task:'平销参考',models:['问界 M7']}]);
 });
 
 test('timeline groups link contiguous same-config single-car trials while isolating distinct ones',()=>{

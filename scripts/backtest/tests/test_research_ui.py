@@ -1511,7 +1511,8 @@ class ResearchUITests(unittest.TestCase):
                 actual=100, prediction=110, baseline=110, error=10, params=version
             ))
             for day in (1, 3, 7):
-                ref_a = f'[["A参考_D{day}"]]'
+                ref_a = json.dumps([[f'A小转大主_D{day}', f'A小转大辅_D{day}'],
+                                    [f'A直定主_D{day}', f'A直定辅_D{day}']], ensure_ascii=False)
                 rows.append(dict(
                     id=f'la-{month}-{day}', stage='launch', model=f'车{month}', activity=f'la-{month}',
                     brand=brand, start=start+'-01', end=start+'-20', cutoff=start+f'-0{day}', asOf=start+f'-0{day+1}',
@@ -1529,9 +1530,10 @@ class ResearchUITests(unittest.TestCase):
           async calculate(r,cfg){
             if(r.stage==='small')return {'小订预测/small_orders':{prediction:105}};
             const swapped=cfg.scores?.['launch.small_progress']?.tier>50;
+            const refB=JSON.stringify([[`B小转大主_D${r.day}`,`B小转大辅_D${r.day}`],[`A直定主_D${r.day}`,`A直定辅_D${r.day}`]]);
             return {'进度法/gross':{
               prediction:swapped?100:120,
-              referenceKey:swapped?`[["B参考_D${r.day}"]]`:r.referenceKey
+              referenceKey:swapped?refB:r.referenceKey
             }};
           }
         });
@@ -1541,7 +1543,7 @@ class ResearchUITests(unittest.TestCase):
         # Step 1: Selecting a brand auto-advances from 品牌 × 年度 -> 车型影响.
         page.select_option('#brand', '智界')
         self.assertTrue(page.locator('.impacts').is_visible())
-        # Step 2: Create Plan B via search (D3), then drill into a single model 车1.
+        # Step 2: Create Plan B via search (D3), then drill into a single model 车5.
         page.locator('[data-optimize]').click()
         page.locator('#search-run').click()
         page.locator('#search-use:enabled').click()
@@ -1549,24 +1551,36 @@ class ResearchUITests(unittest.TestCase):
         # 智界's latest car 车5 is in the holdout validation set (so it stays visible under 仅留出验证).
         page.select_option('#model', '车5')
         # Single-model mode stays on homepage, switches tabs to [本车详情, 车型 × 时点, 回放明细],
-        # hides redundant .single-kpi-grid and .cutoff-row, and shows Plan A & B references directly on top cards!
+        # hides redundant .single-kpi-grid and .cutoff-row, and shows per-task 主/辅 reference cars on top cards!
         self.assertEqual(page.locator('.views button').evaluate_all("els=>els.map(e=>e.dataset.view)"),
                          ['car', 'matrix', 'ledger'])
         self.assertEqual(page.locator('.single-kpi-grid').count(), 0)
         self.assertEqual(page.locator('.cutoff-row').count(), 0)
-        self.assertIn('A参考_D3', page.locator('[data-plan="0"]').inner_text())
-        page.wait_for_function("()=>document.querySelector('[data-plan=\"1\"]')?.innerText.includes('B参考_D3')")
-        self.assertIn('B参考_D3', page.locator('#plan-refs').inner_text())
+        plan_a_text = page.locator('[data-plan="0"]').inner_text()
+        for expected in ('小转大', '直接大定', '主', '辅', 'A小转大主_D3', 'A小转大辅_D3', 'A直定主_D3', 'A直定辅_D3'):
+            self.assertIn(expected, plan_a_text)
+        page.wait_for_function("()=>document.querySelector('[data-plan=\"1\"]')?.innerText.includes('B小转大主_D3')")
+        plan_b_text = page.locator('[data-plan="1"]').inner_text()
+        for expected in ('小转大', 'B小转大主_D3', 'B小转大辅_D3', '已换车', '直接大定', 'A直定主_D3', '同 A'):
+            self.assertIn(expected, plan_b_text)
+        self.assertGreater(page.locator('[data-plan="1"] .plan-ref-car.changed').count(), 0)
+        self.assertIn('B小转大主_D3', page.locator('#plan-refs').inner_text())
         # Clicking D7 on the top line chart updates BOTH top Plan A/B reference cards AND bottom #plan-refs!
         page.locator('.fleet-plot button').filter(has_text='D7').click()
-        page.wait_for_function("()=>document.querySelector('[data-plan=\"0\"]')?.innerText.includes('A参考_D7')")
-        page.wait_for_function("()=>document.querySelector('[data-plan=\"1\"]')?.innerText.includes('B参考_D7')")
-        self.assertIn('A参考_D7', page.locator('#plan-refs').inner_text())
-        self.assertIn('B参考_D7', page.locator('#plan-refs').inner_text())
-        # Clear single-model pill returns to multi-car 车型影响.
+        page.wait_for_function("()=>document.querySelector('[data-plan=\"0\"]')?.innerText.includes('A小转大主_D7')")
+        page.wait_for_function("()=>document.querySelector('[data-plan=\"1\"]')?.innerText.includes('B小转大主_D7')")
+        self.assertIn('A直定辅_D7', page.locator('[data-plan="0"]').inner_text())
+        self.assertIn('B小转大辅_D7', page.locator('[data-plan="1"]').inner_text())
+        self.assertIn('A直定主_D7', page.locator('[data-plan="1"]').inner_text())
+        self.assertIn('A小转大主_D7', page.locator('#plan-refs').inner_text())
+        self.assertIn('B小转大主_D7', page.locator('#plan-refs').inner_text())
+        # Clear single-model pill returns to multi-car 车型影响; multi-car Plan B card names swapped car(s).
         page.locator('[data-clear-model]').click()
         self.assertEqual(page.locator('#model').input_value(), '')
         self.assertTrue(page.locator('.impacts').is_visible())
+        multi_b = page.locator('[data-plan="1"]').inner_text()
+        self.assertIn('较 A 换参考车', multi_b)
+        self.assertIn('车5', multi_b)
         # Clicking clickable blue car name in 车型 × 时点 opens single car analysis.
         page.locator('[data-view=matrix]').click()
         page.locator('th.car-link').first.click()

@@ -70,6 +70,7 @@ const CarInsights=(()=>{
       items.length&&items.every(item=>typeof item==='string'&&item.trim())))return [];
     const labels=[];
     if(record.stage==='small')labels.push('小订进度');
+    if(record.stage==='steady')labels.push('平销参考');
     if(record.stage==='launch'){
       const byRate=record.method==='参数法';
       if(record.metric==='small_to_big'||groups.length>(record.metric==='lock'?2:1))

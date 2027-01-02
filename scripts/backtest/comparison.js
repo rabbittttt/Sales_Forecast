@@ -392,35 +392,45 @@ const ComparisonLab=(()=>{
           (i&&stat.count?'　最近 '+stat.recentN+' 场 '+pct(check.recent)+'　逐场剔除后 '+(!done?'试算未完成':check.stable||'样本不足'):'')+'</div>');
         let refStatLine='',displayCount=stat.count,displayPred=stat.count?stat.total+v.bias:null,displayActual=stat.count?stat.total:null,displayBias=v.bias,displayRate=rate(k),displayChange=change;
         if(singleModel){
-          const cached=i?cache.get(address(focusRow,s.configs[i])):null;
-          const sEntry=i?(item(focusRow,i)||cached?.[metricKey(focusRow)]):null;
+          const effCfg=i?(preview(s,i,focusRow)||s.configs[i]):null;
+          const cached=effCfg?cache.get(address(focusRow,effCfg)):null;
+          const sEntry=i?(cached?.[metricKey(focusRow)]||item(focusRow,i)):null;
           const rawRef=i?(sEntry?.referenceKey??null):(focusRow.referenceKey??null);
           const baseRef=focusRow.referenceKey??null;
-          const refLabel=formatRefKey(rawRef);
           if(i&&!displayCount&&sEntry&&number(sEntry.prediction)&&!focusRow.pending&&number(focusRow.actual)){
             displayCount=1;displayPred=sEntry.prediction;displayActual=focusRow.actual;displayBias=displayPred-displayActual;
             displayRate=accuracy({...focusRow,prediction:displayPred});
             const baseAcc=accuracy({...focusRow,prediction:baseline(focusRow)});
             displayChange=number(displayRate)&&number(baseAcc)?Math.round((displayRate-baseAcc)*10)/10:null;
           }
-          if(refLabel){
-            const swapped=Boolean(i&&baseRef&&rawRef&&rawRef!==baseRef);
-            const badge=i?(swapped?' <em class="ref-badge swapped">已换车</em>':' <em class="ref-badge same">同 A</em>'):'';
-            refStatLine='<small class="plan-ref-stat'+(swapped?' swapped':'')+'">参考车：'+escape(refLabel)+badge+'</small>';
-          }else if(i&&!focusRow.skip&&!focusRow.mismatch&&!cached&&focusRow.stage!=='steady'){
+          const rendered=renderPlanRefLines(focusRow,rawRef,baseRef,Boolean(i));
+          if(rendered.html){
+            refStatLine=rendered.html;
+          }else if(focusRow.stage==='steady'){
+            const steadyMsg=Number.isFinite(focusRow.week)&&focusRow.week>2?'平销满 14 天由本车实绩主导，不使用参考车':'平销初期参考车见「原始回放」';
+            refStatLine='<small class="plan-ref-stat">'+steadyMsg+'</small>';
+          }else if(i&&!focusRow.skip&&!focusRow.mismatch&&(!cached||(cached.restored&&!sEntry?.referenceKey))){
             refStatLine='<small class="plan-ref-stat">参考车：读取中…</small>';
           }
         }else if(i){
           let refTotal=0,refSwapped=0;
+          const swappedModels=[];
           for(const r of cohort){
             const oldRef=r.referenceKey,newRef=references(r,i);
             if(oldRef&&newRef){
               refTotal++;
-              if(newRef!==oldRef)refSwapped++;
+              if(newRef!==oldRef){
+                refSwapped++;
+                if(r.model&&!swappedModels.includes(r.model))swappedModels.push(r.model);
+              }
             }
           }
           if(refTotal){
-            refStatLine='<small class="plan-ref-stat'+(refSwapped?' swapped':'')+'">'+(refSwapped?'较 A 换参考车 '+refSwapped+'/'+refTotal+' 场':'参考车同 A（'+refTotal+' 场）')+'</small>';
+            const suffix=swappedModels.length
+              ?'：'+swappedModels.slice(0,2).join('、')+(swappedModels.length>2?' 等 '+swappedModels.length+' 款':'')
+              :'';
+            const titleAttr=swappedModels.length?' title="'+escape('已换参考车：'+swappedModels.join('、'))+'"':'';
+            refStatLine='<small class="plan-ref-stat'+(refSwapped?' swapped':'')+'"'+titleAttr+'>'+(refSwapped?'较 A 换参考车 '+refSwapped+'/'+refTotal+' 场'+escape(suffix):'参考车同 A（'+refTotal+' 场）')+'</small>';
           }
         }
         return '<button data-plan="'+i+'" style="--plan:'+inks[i]+'" aria-pressed="'+(s.active===i)+'">'+
@@ -770,14 +780,6 @@ const ComparisonLab=(()=>{
     function carRows(r){
       return rows.filter(v=>v.stage===r.stage&&v.metric===r.metric&&v.method===r.method&&inValidation(v)&&(!fleet||fleet.visible(v)));
     }
-    function shortRefs(rawKey){
-      if(!rawKey)return '';
-      try{
-        const groups=JSON.parse(rawKey);
-        if(!Array.isArray(groups)||!groups.length||!Array.isArray(groups[0]))return '';
-        return [...new Set(groups[0].filter(Boolean).map(prettyRef))].slice(0,2).join(' / ');
-      }catch{return ''}
-    }
     function carOverallHtml(cutoffsList,planIds,s){
       const predFor=(c,i)=>{
         if(!i)return amount(c,0);
@@ -904,16 +906,16 @@ const ComparisonLab=(()=>{
               const score=accuracy({...r,prediction:q});
               const biasVal=settled&&number(q)?q-r.actual:null;
               const pp=i&&number(score)&&number(baseScore)?Math.round((score-baseScore)*10)/10:null;
-              const refStr=shortRefs(!i?r.referenceKey:entry?.referenceKey);
-              let badge='';
+              const renderedRef=renderPlanRefLines(r,!i?r.referenceKey:entry?.referenceKey,r.referenceKey,Boolean(i),{swapLabel:'已换参考车'});
+              let refLine=renderedRef.html;
               if(i&&local(i)){
-                const refChanged=Boolean(entry?.referenceKey&&r.referenceKey&&entry.referenceKey!==r.referenceKey);
                 const sameTotal=number(q)&&number(amount(r,0))&&q===amount(r,0);
-                if(refChanged)badge='<span class="kpi-ref-badge swapped">已换参考车</span>';
-                else if(sameTotal&&entry?.referenceKey)badge='<span class="kpi-ref-badge same">同 A · 未换车</span>';
-                else if(sameTotal)badge='<span class="kpi-ref-badge same">总量同 A</span>';
+                if(refLine&&!renderedRef.anySwapped&&sameTotal){
+                  refLine+='<span class="kpi-refs"><span class="kpi-ref-badge same">同 A · 未换车</span></span>';
+                }else if(!refLine&&sameTotal){
+                  refLine='<span class="kpi-refs"><span class="kpi-ref-badge same">总量同 A</span></span>';
+                }
               }
-              const refLine=(badge||refStr)?'<span class="kpi-refs">'+badge+(refStr?' <b>'+escape(refStr)+'</b>':'')+'</span>':'';
               return '<button type="button" class="single-kpi-card plan'+(i===active?' current':'')+'" aria-pressed="'+(i===active)+'" data-plan="'+i+'">'+
                 '<div class="kpi-top"><span>'+dot(i)+(isTrial(i)?' · 单车':' · '+(i?trialLabel(r.stage,configs[i]):'现行'))+'</span>'+
                 '<em class="acc-pill '+accTone(score)+'">'+(!i||r.skip||local(i)?pct(score):'试算中')+'</em></div>'+
@@ -1149,6 +1151,37 @@ const ComparisonLab=(()=>{
         if(!Array.isArray(groups))return prettyRef(raw);
         return groups.map(list=>Array.isArray(list)?[...new Set(list.filter(Boolean).map(prettyRef))].join('、'):prettyRef(list)).filter(Boolean).join(' / ');
       }catch{return prettyRef(raw)}
+    }
+    const shortTaskLabels={'小转大进度':'小转大','直接大定进度':'直接大定','小订转化率':'转化率','直接大定占比':'直定占比','小订进度':'小订进度','锁单率':'锁单率','平销参考':'平销参考'};
+    function renderPlanRefLines(record,rawRef,baseRef,isAlt,opts={}){
+      if(!rawRef)return {html:'',anySwapped:false};
+      const swapLabel=opts.swapLabel||'已换车';
+      const tasks=typeof CarInsights!=='undefined'&&CarInsights.referenceTasks
+        ?CarInsights.referenceTasks(record,rawRef,prettyRef):[];
+      if(tasks.length){
+        const baseTasks=isAlt&&baseRef&&typeof CarInsights!=='undefined'&&CarInsights.referenceTasks
+          ?CarInsights.referenceTasks(record,baseRef,prettyRef):[];
+        let anySwapped=false;
+        const lines=tasks.map(t=>{
+          const baseTask=isAlt?baseTasks.find(b=>b.task===t.task):null;
+          const taskSwapped=Boolean(baseTask&&JSON.stringify(baseTask.raw)!==JSON.stringify(t.raw));
+          if(taskSwapped)anySwapped=true;
+          const cars=t.models.map((name,mi)=>{
+            const role=t.models.length>1?(mi===0?'主':'辅'):'';
+            const changed=Boolean(taskSwapped&&baseTask&&(baseTask.raw[mi]!==t.raw[mi]||baseTask.models[mi]!==name));
+            return '<span class="plan-ref-car'+(changed?' changed':'')+'">'+(role?'<b>'+role+'</b>':'')+escape(name)+'</span>';
+          }).join('');
+          const badge=isAlt&&baseTask
+            ?(taskSwapped?'<em class="ref-badge swapped">'+escape(swapLabel)+'</em>':'<em class="ref-badge same">同 A</em>'):'';
+          return '<span class="plan-ref-line"><em class="plan-ref-task">'+escape(shortTaskLabels[t.task]||t.task)+'</em>'+cars+badge+'</span>';
+        }).join('');
+        return {html:'<span class="plan-ref-lines">'+lines+'</span>',anySwapped};
+      }
+      const fallback=formatRefKey(rawRef);
+      if(!fallback)return {html:'',anySwapped:false};
+      const swapped=Boolean(isAlt&&baseRef&&rawRef&&rawRef!==baseRef);
+      const badge=isAlt?(swapped?' <em class="ref-badge swapped">'+escape(swapLabel)+'</em>':' <em class="ref-badge same">同 A</em>'):'';
+      return {html:'<small class="plan-ref-stat'+(swapped?' swapped':'')+'">参考车：'+escape(fallback)+badge+'</small>',anySwapped:swapped};
     }
     function impactLine(test,i){
       if(!test?.impact||test.model||!focusRow||test.metric!==focusRow.metric||test.method!==focusRow.method)return '';
@@ -2435,10 +2468,18 @@ const ComparisonLab=(()=>{
       const model=el('model')?.value||'';
       const s=current(),r=focusRow;
       if(!model||!r||r.skip||r.mismatch)return;
-      const missing=enabled(s).filter(i=>i>0&&!cache.has(address(r,s.configs[i])));
+      const missing=[];
+      for(const i of enabled(s)){
+        if(!i)continue;
+        const effCfg=preview(s,i,r)||s.configs[i];
+        const addr=address(r,effCfg);
+        const entry=cache.get(addr);
+        const needsRefresh=entry?.restored&&!entry?.[metricKey(r)]?.referenceKey&&r.stage!=='steady';
+        if(!entry||needsRefresh)missing.push({i,effCfg,refresh:Boolean(needsRefresh)});
+      }
       if(!missing.length)return;
       const targetId=r.id;
-      Promise.all(missing.map(i=>calculate(r,s.configs[i]))).then(()=>{
+      Promise.all(missing.map(m=>calculate(r,m.effCfg,m.refresh))).then(()=>{
         if(focusRow?.id===targetId&&el('model')?.value===model)updateSummary();
       }).catch(()=>{});
     }
