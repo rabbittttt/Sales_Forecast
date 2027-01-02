@@ -252,3 +252,18 @@ test('borrowed-only fitting produces no fake candidates when no borrowed sample 
   assert.equal(res.candidate,undefined);
   assert.match(res.reason,/借用历史未找到/);
 });
+
+test('fittingOnly borrowed search populates helperCases with optimal and fitted reference pairs without polluting in-scope cases',async()=>{
+  const all=rows();
+  const target=all[7];
+  const inspect=async(_,cfg)=>mount({initial:better(cfg)?['B','A']:['A','B']});
+  const res=await WeightSearch.run(args(inspect,{rows:[target],borrowRows:all,allowSmallSample:true}));
+  assert.equal(res.borrowed,7);
+  assert.equal(res.reference.cases.length,0);
+  assert.equal(res.reference.compared,0);
+  assert.equal(res.reference.matches,0);
+  assert.equal(res.reference.helperCases.length,7);
+  assert.deepEqual(res.reference.helperCases[0].groups[0].target,['车型B','车型A']);
+  assert.deepEqual(res.reference.helperCases[0].groups[0].chosen,['车型B','车型A']);
+  assert.equal(res.reference.helperCases[0].groups[0].matched,true);
+});

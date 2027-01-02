@@ -1134,3 +1134,63 @@ class ResearchUITests(unittest.TestCase):
         self.assertNotIn('手动选样', manifest.locator('summary').inner_text())
         self.assertEqual(page.locator('[data-sample-reset]').count(), 0)
 
+    def test_optimal_reference_cars_spotlight_is_immediately_visible_without_expanding(self):
+        import json
+        import report
+        import study
+
+        page = self.search_page(reverse=True)
+        page.locator('[data-optimize]').click()
+        page.locator('#search-run').click()
+        page.locator('#search-use:enabled').wait_for()
+        # Without clicking ANY <details>, the spotlight card must be visible and clear.
+        spot = page.locator('[data-ref-spotlight]')
+        self.assertTrue(spot.is_visible())
+        text = spot.inner_text()
+        self.assertIn('最优参考车型', text)
+        self.assertIn('高频最优参考', text)
+        self.assertIn('乙 / 甲', text)
+        self.assertIn('命中优选', text)
+        for width in (1440, 390):
+            page.set_viewport_size(dict(width=width, height=860))
+            self.assertTrue(page.locator('#parameters .drawer-content').evaluate('e=>e.scrollWidth<=e.clientWidth+1'))
+
+        # Direct weight search also displays spotlight card and unchanged car names in evidence.
+        version = study.version()
+        rows = []
+        for month in range(1, 9):
+            start = f'2025-{month:02d}'
+            rows.append(dict(
+                id=str(month), stage='launch', model=f'车{month}', activity=f'活动{month}',
+                brand='智界', start=start+'-01', end=start+'-20', cutoff=start+'-03', asOf=start+'-04',
+                settled=start+'-20', day=3, label='D3 收盘', method='进度法', metric='gross',
+                actual=100, prediction=120, baseline=120, error=20, params=version,
+                referenceKey='[["老参考A","老参考B"]]'
+            ))
+        data = dict(stages=report.STAGE, metrics=report.METRIC, rows=rows, archived=[], summary=[],
+                    inputs=dict(key='test', points={r['cutoff']: 1 for r in rows}))
+        mock = """<script>
+        ComparisonReplay.create=()=>({
+          schemas:new Map([['launch.small_progress',{defaults:{tier:.5,price:.5},labels:{tier:'档位',price:'价格'}}]]),
+          async calculate(r,cfg){
+            const tier=cfg.scores?.['launch.small_progress']?.tier;
+            const changed=tier>50 && +r.id<=6;
+            return {'进度法/gross':{prediction:tier>50?100:120,
+              referenceKey:changed?'[["新优选车","老参考B"]]':r.referenceKey}};
+          }
+        });
+        </script>"""
+        marker = '<script>const engineVersion='
+        dpage = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
+        dpage.locator('[data-optimize]').click()
+        dpage.locator('#search-run').click()
+        dpage.locator('#search-use:enabled').wait_for()
+        dspot = dpage.locator('[data-ref-spotlight]')
+        self.assertTrue(dspot.is_visible())
+        dtext = dspot.inner_text()
+        self.assertIn('最优参考车型', dtext)
+        self.assertIn('新优选车', dtext)
+        self.assertIn('老参考A', dtext)
+        dpage.locator('.search-evidence summary').click()
+        self.assertIn('未换车 · 老参考A、老参考B', dpage.locator('.search-evidence').inner_text())
+

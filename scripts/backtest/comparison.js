@@ -1198,7 +1198,7 @@ const ComparisonLab=(()=>{
             if(oldRef&&newRef&&oldRef!==newRef){
               refCell='<td class="search-ref-diff swapped">'+escape(formatRefKey(oldRef))+' → '+escape(formatRefKey(newRef))+'</td>';
             }else if(oldRef||newRef){
-              refCell='<td class="search-ref-diff">未换车</td>';
+              refCell='<td class="search-ref-diff">未换车 · '+escape(formatRefKey(newRef||oldRef))+'</td>';
             }else{
               refCell='<td class="search-ref-diff">—</td>';
             }
@@ -1235,6 +1235,103 @@ const ComparisonLab=(()=>{
         ' 组 · '+info.improved+' / '+samples+' 个时点事后误差降低'+notice+'</summary>'+
         '<div class="scroll"><table><thead><tr><th>训练对照</th><th>预测（台）</th><th>主参考 / 辅助参考</th></tr></thead>'+
         rows.join('')+'</table></div></details>';
+    }
+    function extractRefNames(raw){
+      if(!raw)return [];
+      try{
+        const parsed=JSON.parse(raw);
+        if(!Array.isArray(parsed))return [prettyRef(raw)].filter(Boolean);
+        const flat=[];
+        for(const item of parsed){
+          if(Array.isArray(item))for(const x of item)flat.push(prettyRef(x));
+          else flat.push(prettyRef(item));
+        }
+        return [...new Set(flat.filter(Boolean))];
+      }catch{return [prettyRef(raw)].filter(Boolean)}
+    }
+    function renderTopRefChips(counts,heading){
+      if(!counts.size)return '';
+      const sorted=[...counts.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'zh-CN')).slice(0,6);
+      return '<div class="ref-top-chips"><span>'+escape(heading)+'</span>'+
+        sorted.map(([name,n])=>'<em>'+escape(name)+'<b>×'+n+'</b></em>').join('')+'</div>';
+    }
+    function refSpotlightHtml(test){
+      if(!test||test.group==='steady.params')return '';
+      const counts=new Map();
+      const bump=name=>{if(name)counts.set(name,(counts.get(name)||0)+1)};
+      if(test.reference){
+        const info=test.reference;
+        const cases=info.cases?.length
+          ?info.cases.map(c=>({...c,isHelper:false,row:byId.get(test.train.ids[c.index])})).filter(c=>c.row)
+          :(info.helperCases||[]).map(c=>({...c,isHelper:true,row:{model:c.model,label:c.label,actual:c.actual}}));
+        const bodyRows=[];
+        for(const c of cases){
+          const targetParts=[],chosenParts=[],beforeParts=[];
+          for(const v of c.groups){
+            const prefix=c.groups.length>1?'<i>'+escape(groupLabels[v.g]||v.g)+'</i> ':'';
+            const cleanTarget=(v.target||[]).map(prettyRef);
+            const cleanBefore=(v.before||[]).map(prettyRef);
+            const cleanChosen=(v.chosen||[]).map(prettyRef);
+            for(const name of new Set(cleanTarget))bump(name);
+            targetParts.push('<div>'+prefix+'<b>'+escape(cleanTarget.join(' / ')||'—')+'</b></div>');
+            beforeParts.push('<div>'+prefix+escape(cleanBefore.join(' / ')||'—')+'</div>');
+            if(cleanChosen.length){
+              const matched=cleanChosen.join('|')===cleanTarget.join('|');
+              const swapped=cleanChosen.join('|')!==cleanBefore.join('|');
+              const badge=matched?'<em class="ref-badge match">命中优选</em>':swapped?'<em class="ref-badge swapped">已换车</em>':'<em class="ref-badge same">同 A</em>';
+              chosenParts.push('<div>'+prefix+'<b>'+escape(cleanChosen.join(' / '))+'</b>'+badge+'</div>');
+            }else{
+              chosenParts.push('<div>'+prefix+'<span class="muted">沿用现行 A</span></div>');
+            }
+          }
+          bodyRows.push('<tr><td>'+escape(c.row.model)+' <span class="sample-tag '+(c.isHelper?'helper':'train')+'">'+(c.isHelper?'借力':'训练')+'</span>'+
+            '<small>'+escape(c.row.label||'')+'</small></td><td>'+targetParts.join('')+'</td><td>'+chosenParts.join('')+'</td><td>'+beforeParts.join('')+'</td></tr>');
+        }
+        const valRows=[];
+        for(const [index,id] of (test.validation?.ids||[]).entries()){
+          const r=byId.get(id);
+          if(!r)continue;
+          const oldRef=r.referenceKey||null,newRef=test.validation.references?.[index]||null;
+          if(!oldRef&&!newRef)continue;
+          if(!cases.length)for(const name of extractRefNames(newRef||oldRef))bump(name);
+          const swapped=Boolean(oldRef&&newRef&&oldRef!==newRef);
+          const badge=swapped?'<em class="ref-badge swapped">已换车</em>':'<em class="ref-badge same">同 A</em>';
+          valRows.push('<tr><td>'+escape(r.model)+' <span class="sample-tag val">独立验证</span><small>'+escape(r.label||'')+'</small></td>'+
+            '<td><span class="muted">留出验证（不事后选车）</span></td>'+
+            '<td>'+(newRef?'<b>'+escape(formatRefKey(newRef))+'</b>'+badge:'—')+'</td>'+
+            '<td>'+(oldRef?escape(formatRefKey(oldRef)):'—')+'</td></tr>');
+        }
+        if(!bodyRows.length&&!valRows.length)return '';
+        const pill=info.compared
+          ?'<span class="ref-match-pill">主辅命中 '+info.matches+' / '+info.compared+' 组</span>'
+          :info.improved?'<span class="ref-match-pill">发现 '+info.improved+' 组更优参考</span>':'';
+        const chips=renderTopRefChips(counts,cases.length?'高频最优参考':'高频选中参考');
+        return '<section class="search-ref-spotlight" data-ref-spotlight>'+
+          '<div class="ref-spotlight-head"><strong>最优参考车型</strong>'+pill+'</div>'+chips+
+          '<div class="scroll"><table><thead><tr><th>车型</th><th>事后最优参考（主 / 辅）</th><th>权重实际选中（主 / 辅）</th><th>现行 A 参考</th></tr></thead>'+
+          '<tbody>'+bodyRows.join('')+valRows.join('')+'</tbody></table></div></section>';
+      }
+      const directRows=[];
+      for(const [tag,cls,sample] of [['训练','train',test.train],['独立验证','val',test.validation]]){
+        for(const [index,id] of (sample?.ids||[]).entries()){
+          const r=byId.get(id);
+          if(!r)continue;
+          const oldRef=r.referenceKey||null,newRef=sample.references?.[index]||null;
+          if(!oldRef&&!newRef)continue;
+          for(const name of extractRefNames(newRef||oldRef))bump(name);
+          const swapped=Boolean(oldRef&&newRef&&oldRef!==newRef);
+          const badge=swapped?'<em class="ref-badge swapped">已换车</em>':'<em class="ref-badge same">同 A</em>';
+          directRows.push('<tr><td>'+escape(r.model)+' <span class="sample-tag '+cls+'">'+tag+'</span><small>'+escape(r.label||'')+'</small></td>'+
+            '<td>'+(oldRef?escape(formatRefKey(oldRef)):'—')+'</td>'+
+            '<td><b>'+escape(formatRefKey(newRef||oldRef))+'</b>'+badge+'</td></tr>');
+        }
+      }
+      if(!directRows.length)return '';
+      return '<section class="search-ref-spotlight" data-ref-spotlight>'+
+        '<div class="ref-spotlight-head"><strong>最优参考车型</strong><span class="ref-match-pill">直接调权结果</span></div>'+
+        renderTopRefChips(counts,'高频选中参考')+
+        '<div class="scroll"><table><thead><tr><th>车型</th><th>现行 A 参考（主 / 辅）</th><th>寻优后选中（主 / 辅）</th></tr></thead>'+
+        '<tbody>'+directRows.join('')+'</tbody></table></div></section>';
     }
     function searchPanel(saved){
       const r=focusRow;
@@ -1476,7 +1573,7 @@ const ComparisonLab=(()=>{
         const summary=test?'<p>'+scope+(test.merged?' · 合并复算':' · 已试 '+test.tried+' 组')+(test.rounds>1?'（'+test.rounds+' 轮）':'')+(test.tied>1?' · 训练最优并列 '+test.tied+' 组':'')+
           ' · '+metricLabel+'（现行 → 候选）</p><div class="search-check">'+block('训练',test.train)+block('独立验证',check)+'</div>'+
           (number(checkAcc)?'<p>验证集 <span class="improved">改善 '+check.win+' '+unit+'</span> · 持平 '+check.tie+' '+unit+' · <span class="worse">恶化 '+check.loss+' '+unit+'</span></p>':'')+
-          focusCard+referenceEvidence(test)+comparison(test,after)+searchEvidence(test):
+          refSpotlightHtml(test)+focusCard+referenceEvidence(test)+comparison(test,after)+searchEvidence(test):
           '<p>'+scope+' · '+sizes+(useReverse()?'':' · 首轮候选 '+candidateCount+' 组')+'</p>';
         note.innerHTML='<div class="search-method">'+methodText+'</div>'+steadyWarn+boostNotice+customNotice+smallNotice+summary+
           (omitted>0?'<small>验证起报前尚未结算 '+omitted+' '+unit+'，已排除</small>':'')+sampleManifestHtml();

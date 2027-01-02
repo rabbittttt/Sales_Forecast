@@ -182,9 +182,9 @@ const ReferenceSearch=(()=>{
   const point=({stage,activity,model,asOf,cutoff,hourEnd,preOpen})=>({stage,activity,model,asOf,cutoff,hourEnd,preOpen});
   const names=(control,pair)=>pair.map(id=>control.pool.get(id)?.label||id);
   async function infer({samples,scores,inspect,small,check,progress}){
-    const groups=Object.keys(scores),targets=new Map();
+    const groups=Object.keys(scores),targets=new Map(),helperTargets=new Map();
     const pairs=new Map(groups.map(g=>[g,[]]));
-    const report={cases:[],tried:0,bounded:0,improved:0,skipped:0};
+    const report={cases:[],helperCases:[],tried:0,bounded:0,improved:0,skipped:0};
     let anyImproved=false;
     let last=Date.now();
     async function pause(){
@@ -201,6 +201,7 @@ const ReferenceSearch=(()=>{
       const read=()=>mount.read()[row.method+'/'+row.metric]?.prediction;
       if(read()!==baseline)throw Error('训练截点与方案 A 核对不一致 · '+row.model+' '+row.label);
       const entry={index,groups:[],q:baseline};
+      const helperGroups=[];
       for(const g of groups){
         const control=mount.tasks[g]?.();
         if(!control)continue;
@@ -209,15 +210,24 @@ const ReferenceSearch=(()=>{
         const {best,original,trials,bounded}=result;
         pairs.get(g).push(...preferences(result,control.pool,scores[g],importance));
         entry.q=best.q;
-        if(helper)continue;
+        const detail={g,before:names(control,original),target:names(control,best.pair),count:trials.length,bounded};
+        if(helper){
+          helperGroups.push(detail);
+          helperTargets.set(detail,best.pair);
+          continue;
+        }
         report.tried+=trials.length;
         if(bounded)report.bounded++;
-        const detail={g,before:names(control,original),target:names(control,best.pair),count:trials.length,bounded};
         entry.groups.push(detail);
         targets.set(detail,best.pair);
       }
       if(entry.q!==baseline)anyImproved=true;
-      if(helper)continue;
+      if(helper){
+        if(helperGroups.length){
+          report.helperCases.push({index,model:row.model,label:row.label,actual:row.actual,groups:helperGroups,q:entry.q});
+        }
+        continue;
+      }
       if(!entry.groups.length){report.skipped++;continue}
       if(entry.q!==baseline)report.improved++;
       report.cases.push(entry);
@@ -256,6 +266,21 @@ const ReferenceSearch=(()=>{
           const control=mount.tasks[item.g]?.();
           item.chosen=control?names(control,control.current()):[];
           if(control&&same(control.current(),targets.get(item)))report.matches++;
+        }
+      }
+      if(!report.cases.length&&report.helperCases.length){
+        for(const entry of report.helperCases){
+          await pause();
+          const {row}=samples[entry.index];
+          const mount=await inspect(point(row),config);
+          if(mount.read()[row.method+'/'+row.metric]?.prediction!==values[entry.index]){
+            throw Error('候选参考车与回放结果不一致 · '+row.model+' '+row.label);
+          }
+          for(const item of entry.groups){
+            const control=mount.tasks[item.g]?.();
+            item.chosen=control?names(control,control.current()):[];
+            item.matched=Boolean(control&&same(control.current(),helperTargets.get(item)));
+          }
         }
       }
     }
