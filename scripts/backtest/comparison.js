@@ -412,45 +412,43 @@ const ComparisonLab=(()=>{
       const add=[1,2].find(i=>!s.configs[i]);
       const primary=s.active||ids[1]||1;
       const suiteSlot=configuredSlot(primary);
+      const savedBtn=savedPlans?'<button type="button" data-saved-open class="btn-subtle">我的方案</button>':'';
       const shortcut=savedPlans&&data.inputs
-        ?'<button type="button" data-compare>对比评分规则</button>':'';
-      const filter=s.searches.some(Boolean)?'<button type="button" data-validation aria-pressed="'+s.validation+'">'+(s.validation?'仅留出验证活动':'全部历史活动')+'</button>':'';
-      const pairSwitch=ids.length>1?'<button type="button" data-common aria-pressed="'+s.common+'">'+(ids.length===3?'三':'两')+'方案同样本</button>':'';
-      const menuGroups=[
-        ['方案',[
-          ids.length>1&&add?'<button type="button" data-config="'+add+'" class="add-plan">＋ 新建方案 '+codes[add]+'</button>':'',
-          savedPlans?.button()||'',
-          shortcut
-        ].filter(Boolean).join('')],
-        ['试算与口径',[
-          filter,
-          pairSwitch,
-          ids.length>1?'<button type="button" data-run="quick">快速试算</button><button type="button" data-run="full">完整回测</button>':''
-        ].filter(Boolean).join('')],
-        ['导出与诊断',[
-          data.inputs&&suiteSlot?'<button type="button" data-export-suite="'+suiteSlot+'">导出方案 '+codes[suiteSlot]+' 全阶段</button>':'',
-          '<details class="stability"><summary>样本与诊断</summary>'+extra.join('')+'</details>'
-        ].filter(Boolean).join('')]
-      ].filter(([,html])=>html);
-      const moreMenu='<details class="action-menu" data-action-menu><summary>更多</summary><div class="action-menu-pop">'+
-        menuGroups.map(([title,html])=>'<div class="action-menu-group"><span class="action-menu-label">'+title+'</span>'+html+'</div>').join('')+
-        '</div></details>';
+        ?'<button type="button" data-compare class="btn-subtle">对比方案</button>':'';
+      const leftTools=savedBtn+shortcut;
       const mainAction=ids.length>1
         ?'<button type="button" data-config="'+primary+'" class="main">'+(s.searches[primary]?'寻优详情 '+codes[primary]:'调整方案 '+codes[primary])+'</button>'
         :(add?'<button type="button" data-config="'+add+'" class="main add-plan">＋ 手动调参</button>':'');
-      const scopePill=s.searches.some(Boolean)&&s.validation
-        ?'<button type="button" class="scope-pill" data-validation aria-pressed="true" title="点击切回全部历史活动">仅留出验证 ×</button>':'';
+      const rightTools=(data.inputs&&focusRow?'<button type="button" data-optimize="'+(add||primary)+'" class="btn-accent">历史寻优</button>':'')+mainAction;
+      const scopePill=s.searches.some(Boolean)
+        ?'<button type="button" class="scope-pill'+(s.validation?' active':'')+'" data-validation aria-pressed="'+s.validation+'" title="'+(s.validation?'点击查看全部历史活动':'点击切回仅留出验证活动')+'">'+
+          (s.validation?'仅留出验证 ⇄':'全部历史（含训练）⇄')+'</button>':'';
       const tools='<div class="comparison-tools"><span class="scope-label">'+escape(fleet?.caption(model)||'全部')+' · '+escape(focusRow?.method)+' · '+escape(s.column)+scopePill+'</span>'+
-        '<div class="run-controls">'+(data.inputs&&focusRow?'<button type="button" data-optimize="'+(add||primary)+'" class="btn-accent">历史寻优</button>':'')+
-        mainAction+moreMenu+'</div></div>';
+        '<div class="run-controls">'+leftTools+(leftTools&&rightTools?'<span class="tool-sep" aria-hidden="true"></span>':'')+rightTools+'</div></div>';
+      const addSlot=(ids.length>1&&add)
+        ?'<button type="button" class="plan-add-slot add-plan" data-config="'+add+'">＋ 添加方案 '+codes[add]+' 对比</button>':'';
+      const planActionBar=ids.length>1?'<div class="plan-action-bar">'+
+        (s.active>0&&savedPlans&&data.inputs?'<button type="button" data-saved-save class="btn-save-plan">保存 '+codes[s.active]+'</button>':'')+
+        (data.inputs&&suiteSlot?'<button type="button" data-export-suite="'+suiteSlot+'" class="btn-subtle">导出 '+codes[suiteSlot]+' 全阶段权重</button>':'')+
+        '<button type="button" data-run="quick" class="btn-subtle">快速试算</button>'+
+        '<button type="button" data-run="full" class="btn-subtle">完整回测</button>'+
+        '<button type="button" data-common aria-pressed="'+s.common+'" class="btn-subtle">'+(ids.length===3?'三':'两')+'方案同样本</button>'+
+        '<button type="button" data-clear-plan="'+primary+'" class="btn-subtle danger-btn">移除 '+codes[primary]+'</button>'+
+        '</div>':'';
       const sameTrials=ids.length===3&&sameConfig(s.configs[1],s.configs[2]);
-      const notes=[sameTrials?'B、C 试算参数相同':'',s.searches.some(Boolean)&&!s.validation?'当前含训练样本':''].filter(Boolean);
-      const notices=[notes.length?'<span class="sample-status">'+notes.join(' · ')+'</span>':'',timing,mismatch?'<span class="high">A 核对异常，排除 '+mismatch+' 条</span>':''].filter(Boolean).join('');
+      const notes=[sameTrials?'B、C 试算参数相同':''].filter(Boolean);
+      const footerItems=[
+        '<details class="stability"><summary>样本与诊断</summary>'+extra.join('')+'</details>',
+        notes.length?'<span class="sample-status">'+notes.join(' · ')+'</span>':'',
+        timing,
+        mismatch?'<span class="high">A 核对异常，排除 '+mismatch+' 条</span>':''
+      ].filter(Boolean).join('');
       return '<section class="summary-panel">'+tools+'<div class="overview-grid"><div class="plan-list">'+
         '<div class="fleet fleet-head">'+(overview?.switcher||'')+'<strong>'+escape(s.column)+'</strong></div>'+
-        '<div class="plan-row">'+summary+'</div>'+(ids.length===1?launchMethods():'')+'</div>'+(overview?.chart||'')+'</div>'+
+        '<div class="plan-row">'+summary+addSlot+'</div>'+(ids.length===1?launchMethods():'')+'</div>'+(overview?.chart||'')+'</div>'+
         impactLine(s.searches[s.active],s.active)+
-        (notices?'<div class="summary-notices">'+notices+'</div>':'')+
+        planActionBar+
+        '<div class="summary-footer">'+footerItems+'</div>'+
         '<div id="job-status" role="status"></div></section>';
     }
     function impact(){
@@ -1456,11 +1454,21 @@ const ComparisonLab=(()=>{
         if(matches(t))results.set(key(t.group,t.brand||'',t.objective||'volume',t.horizon||'single',t.scopeMode||'only',t.strategy,sampleSigOf(t.customSamples)),t);
       }
       if(compatible)results.set(key(saved.group,saved.brand||'',saved.objective||'volume',saved.horizon||'single',saved.scopeMode||'only',saved.strategy,sampleSigOf(saved.customSamples)),saved);
+      const stageList=['small','launch','steady'].filter(st=>data.stages[st]);
+      const stageSlot=configuredSlot(tab)||tab||1;
+      const stagePackHtml='<div class="search-stage-pack" aria-label="方案 '+codes[stageSlot]+' 全阶段配置进度">'+
+        '<span class="stage-pack-title">方案 '+codes[stageSlot]+' 进度</span>'+
+        stageList.map(st=>{
+          const cur=st===r.stage,done=Boolean(state(st).configs[stageSlot]);
+          return '<span class="stage-pill'+(cur?' current':'')+(done?' configured':'')+'">'+
+            escape(data.stages[st])+' '+(done?'✓已配':cur?'当前·未配':'未配')+'</span>';
+        }).join('')+'</div>';
       editor.classList.add('seeking');
       editor.innerHTML='<div class="search-panel"><div class="drawer-title"><h2 id="editTitle">历史寻优</h2>'+
         '<div class="comparison-tools">'+(saved?'<button data-manual>手动调参</button>':'')+
         '<button data-dismiss>关闭</button></div></div><div class="drawer-content">'+
         '<div class="search-scope"><strong>'+escape(label)+'</strong><span>'+escape([year||'全部年度',model].filter(Boolean).join(' · '))+'</span></div>'+
+        stagePackHtml+
         '<div class="search-top-row"><label class="search-brand-field">预测范围<select id="search-brand">'+
           (model?'<option value="'+escape(compatible?saved.brand||'':brand)+'">'+escape(model)+'</option>':
             '<option value="">鸿蒙智行全系</option>'+brands.map(b=>'<option value="'+escape(b)+'">'+escape(b)+'</option>').join(''))+
@@ -1478,10 +1486,10 @@ const ComparisonLab=(()=>{
         (isSteadyStage?'':'<label>时点口径<select id="search-horizon"><option value="single">当前时点（'+escape(r.label)+'）</option><option value="key">关键时点联合（D1/3/7/14/21/28）</option></select></label>')+
         '</div></details>'+
         '<div id="search-summary"></div><div id="search-weights"></div></div>'+
-        '<div class="drawer-end"><div id="search-progress" role="status"></div><div class="run-controls">'+
+        '<div class="drawer-end"><div class="search-status-row"><progress id="search-bar" hidden></progress><div id="search-progress" role="status"></div></div><div class="run-controls">'+
         '<button id="search-run" class="main">开始寻优</button>'+
         '<button id="search-use" disabled>存为方案 B</button><button id="search-use-c" disabled>存为方案 C</button></div></div></div>';
-      const group=el('search-group'),runBtn=el('search-run'),status=el('search-progress');
+      const group=el('search-group'),runBtn=el('search-run'),status=el('search-progress'),progressBar=el('search-bar');
       const note=el('search-summary'),population=el('search-brand');
       const scopeMode=el('search-scope-mode'),scopeModeWrap=el('search-scope-mode-wrap');
       const objective=el('search-objective'),horizon=el('search-horizon');
@@ -1502,7 +1510,7 @@ const ComparisonLab=(()=>{
       if(horizon)horizon.value=canJoint&&!initHourly&&(compatible?saved.horizon==='key':true)?'key':'single';
       let manualScopeMode=!!(compatible&&saved.scopeMode);
       let customRoles=compatible&&saved.customSamples?structuredClone(saved.customSamples):null;
-      let manifestOpen=false;
+      let manifestOpen=true;
       let activeSearchTab='';
       let lastResultKey='';
       let lastIsSteadyParams=selectedTasks(group.value).includes('steady.params');
@@ -1769,7 +1777,10 @@ const ComparisonLab=(()=>{
           shown,title(),scopeName,
           test.ok?'通过留出验证':test.merged?'合并试算':'仅供试算');
         const savable=!!after&&number(checkAcc)&&!reason;
+        status.classList.toggle('ok',!!test&&test.ok);
         status.classList.toggle('caution',!!test&&!test.ok);
+        status.classList.toggle('error',!test&&!!reason);
+        if(progressBar)progressBar.hidden=true;
         status.textContent=test?(test.merged?test.reason:test.ok?'通过独立验证 · 逐'+(isSteadyParams?'窗口':'场')+'剔除后仍有改善':test.customSamples?test.reason:test.smallSample?test.reason:(savable?'仅供试算 · 验证未通过。':'')+test.reason):reason||'';
         if(!test?.merged&&!test?.customSamples&&!test?.smallSample&&checkGain>0&&!check.stable&&check.largest)status.textContent+='。改善贡献最大的是'+check.largest;
         runBtn.disabled=!!reason;
@@ -1848,7 +1859,7 @@ const ComparisonLab=(()=>{
         for(const ctrl of note.querySelectorAll('[data-sample-role],[data-sample-reset]'))ctrl.disabled=locked;
       };
       runBtn.onclick=async()=>{
-        if(searchJob){stopSearch();setLocked(false);display(null);status.textContent='已停止';return}
+        if(searchJob){stopSearch();setLocked(false);display(null);status.classList.remove('ok','caution');status.classList.add('error');if(progressBar)progressBar.hidden=true;status.textContent='已停止';return}
         const test=await execute(null);
         if(test){
           results.set(key(test.group,test.brand,test.objective,test.horizon,test.scopeMode,test.strategy,sampleSigOf(test.customSamples)),test);
@@ -1860,7 +1871,8 @@ const ComparisonLab=(()=>{
         const job={cancelled:false};
         searchJob=job;setLocked(true);
         apply.forEach(button=>button.disabled=true);
-        runBtn.textContent='停止';status.classList.remove('caution');
+        runBtn.textContent='停止';status.classList.remove('ok','caution','error');
+        if(progressBar){progressBar.hidden=false;progressBar.removeAttribute('value');}
         status.textContent=fixed?'正在复算合并方案…':'正在训练…';
         try{
           const outcome=await WeightSearch.run({
@@ -1879,6 +1891,10 @@ const ComparisonLab=(()=>{
             },
             progress:({done,total,task,impact,probing,tracing})=>{
               if(job.cancelled)return;
+              if(progressBar){
+                if(total>0){progressBar.max=total;progressBar.value=Math.min(total,probing?done+1:done);}
+                else progressBar.removeAttribute('value');
+              }
               status.textContent=probing?'试选参考车 · '+(done+1)+' / '+total+' 个训练时点':tracing?'核对自动选车…':
                 impact?'正在汇总品牌影响…':(task?groupLabels[task]+' · ':'')+'已完成 '+done+' / '+total+' 组';
             },
@@ -1892,11 +1908,14 @@ const ComparisonLab=(()=>{
         }catch(err){
           if(!job.cancelled){
             display(fixed?results.get(key(g,population.value,obj,hKey,runScopeMode,technique(),sampleSigOf(customRoles))):null);
+            status.classList.remove('ok','caution');status.classList.add('error');
+            if(progressBar)progressBar.hidden=true;
             status.textContent='寻优中止 · '+err.message;
           }
         }finally{
           if(job===searchJob){
             searchJob=null;setLocked(false);
+            if(progressBar)progressBar.hidden=true;
             if(fixed&&runBtn.textContent==='停止')display(results.get(key(g,population.value,obj,hKey,runScopeMode,technique(),sampleSigOf(customRoles))));
           }
         }
@@ -1949,6 +1968,7 @@ const ComparisonLab=(()=>{
           }
           const summary=group.querySelector('summary');
           let badge=summary?.querySelector('.drawer-changed-badge');
+          let resetBtn=summary?.querySelector('[data-reset-group]');
           if(changed>0){
             group.dataset.modified='true';
             if(!badge&&summary){
@@ -1957,9 +1977,18 @@ const ComparisonLab=(()=>{
               summary.append(badge);
             }
             if(badge)badge.textContent='已改 '+changed+' 项';
+            if(!resetBtn&&summary){
+              resetBtn=document.createElement('button');
+              resetBtn.type='button';
+              resetBtn.className='group-reset-btn';
+              resetBtn.dataset.resetGroup=k;
+              resetBtn.textContent='重置';
+              summary.append(resetBtn);
+            }
           }else{
             delete group.dataset.modified;
             badge?.remove();
+            resetBtn?.remove();
           }
         }
         const otherDetails=form.querySelector('[data-other-params]');
@@ -2021,6 +2050,8 @@ const ComparisonLab=(()=>{
           return;
         }
         const baseRef=formatRefKey(targetRow.referenceKey),basePred=baseline(targetRow);
+        const settled=!targetRow.pending&&number(targetRow.actual)&&targetRow.actual>0;
+        const baseAcc=settled?accuracy({...targetRow,prediction:basePred}):null;
         let candHtml='<span class="muted">计算中…</span>';
         if(live?.invalid)candHtml='<span class="muted">请先补全有效参数</span>';
         else if(live?.error)candHtml='<span class="muted">'+escape(live.error)+'</span>';
@@ -2028,20 +2059,25 @@ const ComparisonLab=(()=>{
           const candRef=formatRefKey(live.entry.referenceKey);
           const candPred=live.entry.prediction;
           const diffPred=number(candPred)&&number(basePred)?candPred-basePred:null;
+          const candAcc=settled?accuracy({...targetRow,prediction:candPred}):null;
+          const accDiff=number(baseAcc)&&number(candAcc)?Math.round((candAcc-baseAcc)*10)/10:null;
           const swapped=Boolean(targetRow.referenceKey&&live.entry.referenceKey&&live.entry.referenceKey!==targetRow.referenceKey);
           const badge=swapped?'<em class="ref-badge swapped">已换车</em>':(candRef||baseRef)?'<em class="ref-badge same">同 A</em>':'';
+          const accLine=number(candAcc)
+            ?' · 准确率 '+pct(candAcc)+(accDiff===null?'':' <b class="'+(accDiff>0?'improved':accDiff<0?'worse':'')+'">('+(accDiff>0?'+':'')+accDiff+' pp)</b>'):'';
           candHtml='<b>'+escape(candRef||baseRef||'—')+'</b>'+badge+
-            '<small>预测 '+num(candPred)+' 台'+(diffPred===null?'':'（较 A '+delta(diffPred)+' 台）')+'</small>';
+            '<small>预测 '+num(candPred)+' 台'+(diffPred===null?'':'（较 A '+delta(diffPred)+' 台）')+accLine+'</small>';
         }
         const pickerHtml=previewChoices.length>1
           ?'<select class="drawer-preview-select" data-preview-car aria-label="切换预览车型">'+
             previewChoices.map(c=>'<option value="'+escape(c.id)+'"'+(c.id===targetRow.id?' selected':'')+'>'+escape(c.model)+'</option>').join('')+'</select>'
           :'<small>'+escape(targetRow.label)+' · '+escape(targetRow.method)+'</small>';
+        const baseMeta='预测 '+num(basePred)+' 台'+(settled?' · 实绩 '+num(targetRow.actual)+' 台 · 准确率 '+pct(baseAcc):'');
         drawerRefsEl.hidden=false;
         drawerRefsEl.innerHTML='<div class="drawer-ref-head"><strong>参考车型实时预览'+(previewChoices.length>1?'':' · '+escape(targetRow.model))+'</strong>'+
           pickerHtml+'</div>'+
           '<div class="drawer-ref-rows">'+
-            '<div><span>现行 A</span><div>'+escape(baseRef||'—')+'<small>预测 '+num(basePred)+' 台</small></div></div>'+
+            '<div><span>现行 A</span><div>'+escape(baseRef||'—')+'<small>'+baseMeta+'</small></div></div>'+
             '<div><span>方案 '+codes[tab]+' 草稿</span><div>'+candHtml+'</div></div>'+
           '</div>'+cohortRefHtml();
         const picker=drawerRefsEl.querySelector('[data-preview-car]');
@@ -2124,6 +2160,23 @@ const ComparisonLab=(()=>{
       };
     }
     editor.onclick=e=>{
+      const resetGroupBtn=e.target.closest('[data-reset-group]');
+      if(resetGroupBtn){
+        e.preventDefault();e.stopPropagation();
+        const k=resetGroupBtn.dataset.resetGroup,schema=replay.schemas.get(k),form=editor.querySelector('form');
+        if(schema&&form){
+          for(const [key,val] of Object.entries(schema.defaults)){
+            const numInput=form.elements[k+'/'+key];
+            if(!numInput)continue;
+            const defVal=Math.round(val*100000)/1000;
+            numInput.value=String(defVal);
+            const slider=numInput.closest('.weight-row')?.querySelector('.weight-slider');
+            if(slider)slider.value=String(Math.min(100,Math.max(0,defVal)));
+          }
+          form.dispatchEvent(new Event('input',{bubbles:true}));
+        }
+        return;
+      }
       const d=e.target.dataset;
       if('dismiss' in d){stopSearch();editor.close()}
       if('exportPlan' in d&&readDraft()){
@@ -2247,17 +2300,15 @@ const ComparisonLab=(()=>{
         selectRecord(pick);
       }
     });
-    document.addEventListener('click',e=>{
-      for(const menu of document.querySelectorAll('details[data-action-menu][open]')){
-        if(!menu.contains(e.target))menu.open=false;
-      }
-    });
     el('results').addEventListener('click',e=>{
       const btn=e.target.closest('button');
       if(!btn)return;
-      const menu=btn.closest('details[data-action-menu]');
-      if(menu&&btn.closest('.action-menu-pop'))menu.open=false;
       const d=btn.dataset,s=current();
+      if('clearPlan' in d){
+        const i=+d.clearPlan;
+        if(s.configs[i]&&confirm('移除方案 '+codes[i]+' 及其试算结果？')){clearSlot(s,i);store();redraw()}
+        return;
+      }
       if('cutoffMode' in d){showAllCutoffs=!showAllCutoffs;detail();return}
       if(fleet&&btn.closest('.fleet')){
         const pick=fleet.handle(btn);

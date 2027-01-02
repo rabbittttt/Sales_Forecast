@@ -31,11 +31,6 @@ class ResearchUITests(unittest.TestCase):
         page.goto('http://report.invalid/')
         return page
 
-    def open_action_menu(self, page):
-        menu = page.locator('details[data-action-menu]')
-        if menu.count() and not menu.evaluate('el=>el.open'):
-            menu.locator(':scope > summary').click()
-
     def open_search_advanced(self, page):
         adv = page.locator('details[data-search-advanced]')
         if adv.count() and not adv.evaluate('el=>el.open'):
@@ -451,7 +446,6 @@ class ResearchUITests(unittest.TestCase):
     def test_fragile_candidate_is_a_flagged_trial_and_cannot_overwrite_b_silently(self):
         page = self.search_page(fragile=True)
         page.select_option('#brand', '智界')
-        self.open_action_menu(page)
         page.locator('[data-compare]').click()
         self.assertTrue(page.locator('[data-start-rules]').is_disabled())
         self.assertNotIn('固定 D1/D2', page.locator('.rule-picker').inner_text())
@@ -514,13 +508,11 @@ class ResearchUITests(unittest.TestCase):
         page.locator('[data-view=overview]').click()
         self.assertEqual(page.locator('.impacts tbody tr').count(), 4)
         self.assertEqual(page.locator('.impact-bar.improved').count(), 4)
-        self.open_action_menu(page)
-        page.locator('.action-menu-pop [data-validation]').click()
+        page.locator('[data-validation]').click()
         self.assertIn('可比 12/12', page.locator('[data-plan="1"]').inner_text())
         page.locator('[data-view=matrix]').click()
         self.assertEqual(page.locator('.matrix tbody').count(), 12)
-        self.open_action_menu(page)
-        page.locator('.action-menu-pop [data-validation]').click()
+        page.locator('[data-validation]').click()
         self.assertEqual(page.locator('.matrix tbody').count(), 4)
 
     def test_saved_plans_d3(self):
@@ -537,7 +529,6 @@ class ResearchUITests(unittest.TestCase):
             page.locator('[data-view=overview]').click()
             self.assertTrue(page.locator('.impact-context strong').evaluate(
                 'el=>el.getBoundingClientRect().right<=innerWidth'))
-            self.open_action_menu(page)
             page.locator('[data-compare]').click()
             page.locator('[name=planC]:enabled').wait_for()
             self.assertEqual(page.locator('[name=planC] option').count(), 3)
@@ -591,7 +582,6 @@ class ResearchUITests(unittest.TestCase):
             accuracy:()=>0,render,partial:()=>{}});
           render();
         }""")
-        self.open_action_menu(page)
         page.locator('[data-compare]').click()
         self.assertEqual(page.evaluate('calculated'), [])
         page.select_option('[name=planB]', '70')
@@ -599,7 +589,6 @@ class ResearchUITests(unittest.TestCase):
         page.locator('[data-start-rules]').click()
         page.wait_for_function("""()=>document.querySelectorAll('.job').length===2&&
           [...document.querySelectorAll('.job')].every(n=>n.innerText.includes('完成'))""")
-        self.open_action_menu(page)
         self.assertEqual(page.locator('[data-common]').get_attribute('aria-pressed'), 'true')
         # Source order is D3, D4. Both trials should start with the visible D4.
         for scoring in (70, 80):
@@ -621,7 +610,6 @@ class ResearchUITests(unittest.TestCase):
         self.open_other_params(page)
         self.assertEqual(page.locator('[name=main]').input_value(), '70')
         page.locator('[data-dismiss]').click()
-        self.open_action_menu(page)
         self.assertEqual(page.locator('[data-compare]').count(), 1)
 
     def steady_page(self, *, integrated=False):
@@ -1039,7 +1027,8 @@ class ResearchUITests(unittest.TestCase):
         self.assertEqual(page.locator('#search-horizon').input_value(), 'key')
         self.assertFalse(page.locator('#search-run').is_disabled())
         manifest = page.locator('[data-sample-manifest]')
-        manifest.locator('summary').click()
+        if not manifest.evaluate('el=>el.open'):
+            manifest.locator('summary').click()
         text = manifest.inner_text()
         self.assertIn('待结算车', text)
         self.assertIn('活动尚未结算', text)
@@ -1183,7 +1172,8 @@ class ResearchUITests(unittest.TestCase):
         page.select_option('#brand', '智界')
         page.locator('[data-optimize]').click()
         manifest = page.locator('[data-sample-manifest]')
-        manifest.locator('summary').click()
+        if not manifest.evaluate('el=>el.open'):
+            manifest.locator('summary').click()
         # Pending car has no role dropdown (read-only excluded).
         self.assertEqual(page.locator('[data-sample-role="act-pend"]').count(), 0)
         # Exclude 活动1, include overlapping 活动5 into train, move 活动6 to validation check.
@@ -1362,12 +1352,15 @@ class ResearchUITests(unittest.TestCase):
         </script>"""
         marker = '<script>const engineVersion='
         page = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
-        # Overview toolbar keeps only 2 direct buttons + 1 action menu.
-        self.assertEqual(page.locator('.comparison-tools .run-controls > button').count(), 2)
-        self.assertEqual(page.locator('details[data-action-menu]').count(), 1)
+        # Top toolbar has NO dropdown menu; all key entries are 1-click visible.
+        self.assertEqual(page.locator('details[data-action-menu]').count(), 0)
+        self.assertTrue(page.locator('[data-compare]').is_visible())
+        self.assertTrue(page.locator('[data-optimize]').is_visible())
+        self.assertTrue(page.locator('.add-plan').is_visible())
         # Filter bar places 品牌 first.
         self.assertEqual(page.locator('#filters label:not([hidden]) select').first.get_attribute('id'), 'brand')
-        # Manual editor: sticky preview sits outside .drawer-content, inactive group is collapsed in other-params.
+        # Manual editor: sticky preview sits outside .drawer-content, shows actual & accuracy diff,
+        # inactive group is collapsed in other-params, and modified group has a reset button.
         page.locator('.add-plan').click()
         self.assertTrue(page.evaluate("""()=>{
           const ref=document.querySelector('[data-drawer-refs]');
@@ -1375,16 +1368,26 @@ class ResearchUITests(unittest.TestCase):
           return ref && content && !content.contains(ref);
         }"""))
         self.assertFalse(page.locator('details[data-other-params]').evaluate('el=>el.open'))
-        # Dragging/updating weight slider syncs number input, share %, and live preview.
+        # Dragging/updating weight slider syncs number input, share %, live preview, actual/acc diff & reset button.
         slider = page.locator('[data-group="launch.small_progress"] .weight-slider').first
         slider.fill('80')
         slider.dispatch_event('input')
         self.assertEqual(page.locator('input[name="launch.small_progress/tier"]').input_value(), '80')
         self.assertIn('61.5%', page.locator('[data-group="launch.small_progress"] .weight-share').first.inner_text())
         page.wait_for_function("()=>document.querySelector('[data-drawer-refs]')?.innerText.includes('新优选车X')")
+        live_text = page.locator('[data-drawer-refs]').inner_text()
+        self.assertIn('实绩', live_text)
+        self.assertIn('准确率', live_text)
+        self.assertIn('pp', live_text)
+        reset_btn = page.locator('[data-reset-group="launch.small_progress"]')
+        self.assertTrue(reset_btn.is_visible())
+        reset_btn.click()
+        self.assertEqual(page.locator('input[name="launch.small_progress/tier"]').input_value(), '50')
         page.locator('#parameters [data-dismiss]').click()
-        # Historical search: advanced settings collapsed before run; 4 result tabs + non-clipping 3-col ref table after run.
+        # Historical search: stage progress pills & sample manifest open by default; 4 result tabs + non-clipping 3-col ref table after run.
         page.locator('[data-optimize]').click()
+        self.assertTrue(page.locator('.search-stage-pack').is_visible())
+        self.assertTrue(page.locator('[data-sample-manifest]').evaluate('el=>el.open'))
         self.assertFalse(page.locator('details[data-search-advanced]').evaluate('el=>el.open'))
         page.locator('#search-run').click()
         page.locator('#search-use:enabled').wait_for()
@@ -1398,4 +1401,18 @@ class ResearchUITests(unittest.TestCase):
             page.set_viewport_size(dict(width=width, height=860))
             self.assertTrue(page.locator('#parameters .drawer-content').evaluate('e=>e.scrollWidth<=e.clientWidth+1'))
             self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
+        # Commit Plan B -> verify direct plan action bar, add-C slot, and one-click remove B.
+        page.set_viewport_size(dict(width=1440, height=860))
+        page.locator('#search-use').click()
+        page.wait_for_selector('.plan-action-bar')
+        bar_text = page.locator('.plan-action-bar').inner_text()
+        self.assertIn('全阶段权重', bar_text)
+        self.assertIn('快速试算', bar_text)
+        self.assertIn('完整回测', bar_text)
+        self.assertIn('移除 B', bar_text)
+        self.assertTrue(page.locator('.plan-add-slot').is_visible())
+        page.once('dialog', lambda d: d.accept())
+        page.locator('[data-clear-plan="1"]').click()
+        self.assertEqual(page.locator('[data-plan="1"]').count(), 0)
+        self.assertEqual(page.locator('.plan-action-bar').count(), 0)
 
