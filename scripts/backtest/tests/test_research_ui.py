@@ -977,10 +977,11 @@ class ResearchUITests(unittest.TestCase):
         self.assertIn('方案 A 核对异常', text)
         self.assertIn('智界车5', text)
         self.assertIn('时间重叠', text)
-        # Switch to tiny brand: auto-boost shows borrowed helpers; switching to 'only' auto-opens manifest.
+        # Switch to tiny brand: auto-boost keeps manifest open (or expands if closed) and shows borrowed helpers.
         page.select_option('#search-brand', '尊界')
         self.assertEqual(page.locator('#search-scope-mode').input_value(), 'boost')
-        manifest.locator('summary').click()
+        if not manifest.evaluate('el=>el.open'):
+            manifest.locator('summary').click()
         self.assertIn('全系借力', manifest.inner_text())
         self.assertIn('智界车1', manifest.inner_text())
         page.select_option('#search-scope-mode', 'only')
@@ -1071,4 +1072,65 @@ class ResearchUITests(unittest.TestCase):
         self.assertTrue(any(r['阶段'] == '小订' and r['是否改动'] == '是' for r in exported))
         self.assertTrue(any(r['阶段'] == '首销' and r['是否改动'] == '是' for r in exported))
         self.assertTrue(any(r['阶段'] == '平销' and r['是否改动'] == '否' for r in exported))
+
+    def test_manual_sample_selection_updates_train_validation_and_runs_trial(self):
+        import json
+        import report
+        import study
+
+        version = study.version()
+        rows = []
+        for month in range(1, 9):
+            start = f'2025-{month:02d}'
+            settled = '2025-06-15' if month == 5 else f'{start}-20'
+            rows.append(dict(
+                id=str(month), stage='launch', model=f'智界车{month}', activity=f'活动{month}',
+                brand='智界', start=start+'-01', end=start+'-20', cutoff=start+'-03', asOf=start+'-04',
+                settled=settled, day=3, label='D3 收盘', method='进度法', metric='gross',
+                actual=100, prediction=120, baseline=120, error=20, params=version
+            ))
+        rows.append(dict(
+            id='pend', stage='launch', model='待结算车', activity='act-pend', brand='智界',
+            start='2025-09-01', end='2025-09-20', cutoff='2025-09-03', asOf='2025-09-04',
+            settled='2025-09-20', day=3, label='D3 收盘', method='进度法', metric='gross',
+            actual=None, prediction=120, baseline=120, error=None, pending=True, params=version
+        ))
+        data = dict(stages=report.STAGE, metrics=report.METRIC, rows=rows, archived=[], summary=[],
+                    inputs=dict(key='test', points={r['cutoff']: 1 for r in rows}))
+        mock = """<script>
+        ComparisonReplay.create=()=>({
+          schemas:new Map([['launch.small_progress',{defaults:{tier:.5,price:.5},labels:{tier:'档位',price:'价格'}}]]),
+          async calculate(r,cfg){
+            return {'进度法/gross':{prediction:cfg.scores?.['launch.small_progress']?.tier>50?100:120}};
+          }
+        });
+        </script>"""
+        marker = '<script>const engineVersion='
+        page = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
+        page.select_option('#brand', '智界')
+        page.locator('[data-optimize]').click()
+        manifest = page.locator('[data-sample-manifest]')
+        manifest.locator('summary').click()
+        # Pending car has no role dropdown (read-only excluded).
+        self.assertEqual(page.locator('[data-sample-role="act-pend"]').count(), 0)
+        # Exclude 活动1, include overlapping 活动5 into train, move 活动6 to validation check.
+        page.select_option('[data-sample-role="活动1"]', 'exclude')
+        self.assertTrue(manifest.evaluate('el=>el.open'))
+        self.assertIn('手动选样', manifest.locator('summary').inner_text())
+        self.assertEqual(page.locator('[data-sample-reset]').count(), 1)
+        page.select_option('[data-sample-role="活动5"]', 'train')
+        self.assertIn('时间重叠', page.locator('#search-summary').inner_text())
+        # Auto split had train=4 (活动1..4), val=3 (活动6..8); now train=4 (活动2,3,4,5), val=3 (活动6,7,8).
+        self.assertIn('按所选样本试算', page.locator('#search-run').inner_text())
+        page.locator('#search-run').click()
+        page.locator('#search-use:enabled').wait_for()
+        self.assertIn('手动选样试算', page.locator('#search-progress').inner_text())
+        self.assertEqual(page.locator('.search-evidence tbody tr').count(), 7)
+        for width in (1440, 390):
+            page.set_viewport_size(dict(width=width, height=860))
+            self.assertTrue(page.locator('#parameters .drawer-content').evaluate('e=>e.scrollWidth<=e.clientWidth+1'))
+        # Reset restores automatic split cleanly.
+        page.locator('[data-sample-reset]').click()
+        self.assertNotIn('手动选样', manifest.locator('summary').inner_text())
+        self.assertEqual(page.locator('[data-sample-reset]').count(), 0)
 

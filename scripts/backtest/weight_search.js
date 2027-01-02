@@ -334,13 +334,37 @@ const WeightSearch=(()=>{
   const toUnits=(items,isUnits)=>isUnits?items:items.map(r=>({
     activity:r.activity,model:r.model,id:r.id,asOf:r.asOf,settled:r.settled,actual:r.actual,rows:[r]
   }));
+  const unitKey=(u,isSteady)=>isSteady?String(u.id):u.activity;
+  const sortUnits=(a,b)=>(a.asOf||'').localeCompare(b.asOf||'')||String(a.activity||'').localeCompare(String(b.activity||''))||String(a.id||'').localeCompare(String(b.id||''));
+
   // First place the holdout using only the requested population. Earlier
   // outside activities may supply fitting examples, never validation votes.
-  function splitScope(rows,{mode='weights',joint=false,allowSmallSample=false,brand='',borrowRows=null}={}){
-    const partition=mode==='steady'||mode==='steadySuite'?splitSteadyWindows:joint?splitJoint:split;
+  function splitScope(rows,{mode='weights',joint=false,allowSmallSample=false,brand='',borrowRows=null,customSamples=null}={}){
+    const isSteady=mode==='steady'||mode==='steadySuite';
+    const partition=isSteady?splitSteadyWindows:joint?splitJoint:split;
     const target=brand?rows.filter(r=>brandOf(r)===brand):rows;
+    if(customSamples){
+      const targetUnitsRaw=partition(target,{sampleOnly:true});
+      const targetUnits=Array.isArray(targetUnitsRaw)?targetUnitsRaw:[];
+      const inScope=new Set(target.map(r=>r.activity));
+      const otherRaw=borrowRows?partition(borrowRows.filter(r=>!inScope.has(r.activity)),{sampleOnly:true}):[];
+      const otherUnits=Array.isArray(otherRaw)?otherRaw:[];
+      const inMap=new Map(targetUnits.map(u=>[unitKey(u,isSteady),u]));
+      const outMap=new Map(otherUnits.map(u=>[unitKey(u,isSteady),u]));
+      const valSet=new Set(customSamples.validation||[]);
+      const trainSet=new Set((customSamples.train||[]).filter(k=>!valSet.has(k)));
+      const helperSet=new Set((customSamples.helpers||[]).filter(k=>!valSet.has(k)&&!trainSet.has(k)));
+      const train=[...trainSet].map(k=>inMap.get(k)||outMap.get(k)).filter(Boolean).sort(sortUnits);
+      const validation=[...valSet].map(k=>inMap.get(k)||outMap.get(k)).filter(Boolean).sort(sortUnits);
+      const helpers=[...helperSet].map(k=>outMap.get(k)).filter(Boolean).sort(sortUnits);
+      const firstVal=validation[0]?.asOf||null;
+      const timeOverlap=Boolean(firstVal&&[...train,...helpers].some(u=>u.settled>=firstVal));
+      const reason=!validation.length?'请至少选择 1 个验证样本':!(train.length+helpers.length)?'请至少选择 1 个训练样本':'';
+      const smallSample=train.length<MIN_TRAIN||validation.length<MIN_VALIDATION||timeOverlap;
+      return {train,validation,helpers,eligible:targetUnits.length,units:true,smallSample,customSamples:true,timeOverlap,reason};
+    }
     const parts=partition(target,{allowSmallSample});
-    const result={...parts,units:true,helpers:[],
+    const result={...parts,units:true,helpers:[],customSamples:false,timeOverlap:false,
       train:toUnits(parts.train,!!parts.units),validation:toUnits(parts.validation,!!parts.units)};
     if(!borrowRows||!parts.eligible)return result;
     const inScope=new Set(target.map(r=>r.activity));
@@ -525,14 +549,14 @@ const WeightSearch=(()=>{
   }
 
   async function run({rows,scores,predict,mode='weights',objective='volume',joint=false,rounds=2,allowSmallSample=false,
-                      focusBrand='',focusWeight=3,brand='',crossRows=null,borrowRows=null,fixed=null,inferReferences=null,progress=()=>{},cancelled=()=>false}){
+                      focusBrand='',focusWeight=3,brand='',crossRows=null,borrowRows=null,customSamples=null,fixed=null,inferReferences=null,progress=()=>{},cancelled=()=>false}){
     const check=()=>{
       if(cancelled())throw Object.assign(new Error('已取消寻优'),{name:'AbortError'});
     };
     check();
     const isSteady=mode==='steady'||mode==='steadySuite';
     const partition=isSteady?splitSteadyWindows:joint?splitJoint:split;
-    const parts=splitScope(rows,{mode,joint,allowSmallSample,brand,
+    const parts=splitScope(rows,{mode,joint,allowSmallSample,brand,customSamples,
       borrowRows:borrowRows||(focusBrand&&brand?crossRows||rows:null)});
     const isSmall=!!parts.smallSample;
     const multWeight=focusBrand&&Number.isFinite(focusWeight)&&focusWeight>0?focusWeight:1;
@@ -547,7 +571,8 @@ const WeightSearch=(()=>{
     const cutoffBoundary=[...trainUnits,...helpers].reduce((date,r)=>date>r.settled?date:r.settled,null);
     const result={train,validation,borrowed:helpers.length,cutoffBoundary,ok:false,reason:'',config:null,
       tried:0,eligible:parts.eligible,complete:0,tied:0,rounds:0,mode,objective,joint:!!joint,
-      smallSample:isSmall,focusBrand:focusBrand||'',focusWeight:multWeight,focus:null};
+      smallSample:isSmall,customSamples:Boolean(parts.customSamples),timeOverlap:Boolean(parts.timeOverlap),
+      focusBrand:focusBrand||'',focusWeight:multWeight,focus:null};
     if(parts.reason)return {...result,reason:parts.reason};
     if(objective==='volume'&&!train.total&&!fittingOnly)return {...result,reason:'训练集实绩合计为零，无法比较加权准确率'};
     const tasks=isSteady?['steady.params']:Object.keys(scores||{});
@@ -724,6 +749,14 @@ const WeightSearch=(()=>{
       },crossRows.map(brandOf));
     }
     if(fixed)return {...result,merged:true,reason:'合并试算 · 已按合并后的参数复算，未经独立验证'};
+    if(parts.customSamples){
+      const reason=parts.timeOverlap
+        ?'手动选样试算 · 存在训练结算晚于验证起报的时间重叠，仅供参考'
+        :validation.scoreGain>EPS
+          ?'手动选样试算（训练 '+train.count+' / 验证 '+validation.count+'），不作为自动留出独立验证'
+          :'手动选样试算 · 所选验证样本未改善';
+      return {...result,ok:false,config:null,reason};
+    }
     if(isSmall){
       const reason=validation.scoreGain>EPS
         ?'小样本试算（训练 '+train.count+' / 验证 '+validation.count+'，未达正式 5+3 门槛），仅供方向参考'
@@ -746,25 +779,29 @@ const WeightSearch=(()=>{
     return '不满足可比条件';
   }
 
-  function diagnoseSamples(rows,splitResult,{mode='weights',joint=false}={}){
+  function diagnoseSamples(rows,splitResult,{mode='weights',joint=false,borrowRows=null,brand=''}={}){
     const isSteady=mode==='steady'||mode==='steadySuite';
     const partition=isSteady?splitSteadyWindows:joint?splitJoint:split;
+    const valFrom=splitResult?.validation?.[0]?.asOf||null;
     const summarizeUnit=u=>({
+      key:unitKey(u,isSteady),
+      eligible:true,
       activity:u.activity,
       model:u.model||u.rows?.[0]?.model||u.activity,
       brand:brandOf(u.rows?.[0]||u),
       label:u.rows?.length>1?u.rows.length+' 个关键时点':(u.rows?.[0]?.label||''),
       asOf:u.asOf||'',
       settled:u.settled||'',
-      checkpoints:u.rows?.length||1
+      checkpoints:u.rows?.length||1,
+      overlap:Boolean(valFrom&&u.settled>=valFrom)
     });
     const train=(splitResult?.train||[]).map(summarizeUnit);
-    const validation=(splitResult?.validation||[]).map(summarizeUnit);
+    const validation=(splitResult?.validation||[]).map(u=>({...summarizeUnit(u),overlap:false}));
     const helpers=(splitResult?.helpers||[]).map(summarizeUnit);
     const eligibleRaw=partition(rows||[],{sampleOnly:true});
     const eligibleList=Array.isArray(eligibleRaw)?eligibleRaw:[];
-    const valFrom=splitResult?.validation?.[0]?.asOf||null;
     const excluded=[];
+    const isCustom=Boolean(splitResult?.customSamples);
     if(!isSteady){
       const included=new Set([...(splitResult?.train||[]),...(splitResult?.validation||[])].map(u=>u.activity));
       const eligibleByAct=new Map(eligibleList.map(u=>[u.activity,u]));
@@ -778,14 +815,17 @@ const WeightSearch=(()=>{
         if(included.has(act))continue;
         if(eligibleByAct.has(act)){
           const u=eligibleByAct.get(act);
-          const reason=valFrom&&u.asOf<valFrom&&u.settled>=valFrom
-            ?'验证起报前未结算（时间重叠）'
-            :splitResult?.reason?'可比但样本或时间不足以切分':'未落入训练/验证切分';
-          excluded.push({...summarizeUnit(u),reason});
+          const reason=isCustom?'手动排除'
+            :valFrom&&u.asOf<valFrom&&u.settled>=valFrom
+              ?'验证起报前未结算（时间重叠）'
+              :splitResult?.reason?'可比但样本或时间不足以切分':'未落入训练/验证切分';
+          excluded.push({...summarizeUnit(u),overlap:false,reason});
         }else{
           const sorted=[...actRows].sort((a,b)=>(a.asOf||'').localeCompare(b.asOf||''));
           const first=sorted[0];
           excluded.push({
+            key:act,
+            eligible:false,
             activity:act,
             model:first.model||act,
             brand:brandOf(first),
@@ -793,6 +833,7 @@ const WeightSearch=(()=>{
             asOf:first.asOf||'',
             settled:first.settled||'',
             checkpoints:sorted.length,
+            overlap:false,
             reason:exclusionReason(sorted,false)
           });
         }
@@ -802,10 +843,11 @@ const WeightSearch=(()=>{
       const eligibleCars=new Set(eligibleList.map(u=>u.activity));
       for(const u of eligibleList){
         if(includedIds.has(u.id))continue;
-        const reason=valFrom&&u.asOf<valFrom&&u.settled>=valFrom
-          ?'验证起报前未结算（时间重叠）'
-          :splitResult?.reason?'可比但窗口或时间不足以切分':'未落入训练/验证切分';
-        excluded.push({...summarizeUnit(u),reason});
+        const reason=isCustom?'手动排除'
+          :valFrom&&u.asOf<valFrom&&u.settled>=valFrom
+            ?'验证起报前未结算（时间重叠）'
+            :splitResult?.reason?'可比但窗口或时间不足以切分':'未落入训练/验证切分';
+        excluded.push({...summarizeUnit(u),overlap:false,reason});
       }
       const byCar=new Map();
       for(const r of rows||[]){
@@ -817,6 +859,8 @@ const WeightSearch=(()=>{
         if(eligibleCars.has(car))continue;
         const first=carRows[0];
         excluded.push({
+          key:car,
+          eligible:false,
           activity:car,
           model:first.model||car,
           brand:brandOf(first),
@@ -824,12 +868,28 @@ const WeightSearch=(()=>{
           asOf:first.asOf||'',
           settled:first.settled||'',
           checkpoints:carRows.length,
+          overlap:false,
           reason:exclusionReason(carRows,true)
         });
       }
     }
+    const excludedHelpers=[];
+    if(borrowRows){
+      const target=brand?(rows||[]).filter(r=>brandOf(r)===brand):(rows||[]);
+      const inScope=new Set(target.map(r=>r.activity));
+      const usedKeys=new Set([...train,...validation,...helpers].map(u=>u.key));
+      const otherRaw=partition(borrowRows.filter(r=>!inScope.has(r.activity)),{sampleOnly:true});
+      const otherList=Array.isArray(otherRaw)?otherRaw:[];
+      for(const u of otherList){
+        const k=unitKey(u,isSteady);
+        if(usedKeys.has(k))continue;
+        const reason=isCustom?'手动排除（全系借力）':'验证起报前未结算（不可借力）';
+        excludedHelpers.push({...summarizeUnit(u),overlap:false,reason});
+      }
+      excludedHelpers.sort((a,b)=>(a.asOf||'9999').localeCompare(b.asOf||'9999')||a.model.localeCompare(b.model,'zh-CN'));
+    }
     excluded.sort((a,b)=>(a.asOf||'9999').localeCompare(b.asOf||'9999')||a.model.localeCompare(b.model,'zh-CN'));
-    return {train,validation,helpers,excluded};
+    return {train,validation,helpers,excluded,excludedHelpers};
   }
 
   return {run,candidates,steadyCandidates,split,splitJoint,splitSteadyWindows,splitScope,mergeConfig,diagnoseSamples};

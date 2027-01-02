@@ -239,7 +239,9 @@ const ComparisonLab=(()=>{
       const s=current();
       return !s.validation||s.searches.every(test=>!test||
         ((!test.year||Portfolio.year(r)===test.year)&&(!test.model||r.model===test.model)&&
-         (!test.brand||Portfolio.brand(r)===test.brand)&&r.asOf>=test.validation.from&&test.validation.activityKeys.includes(r.activity)));
+         (!test.brand||Portfolio.brand(r)===test.brand)&&
+         (test.customSamples||r.asOf>=test.validation.from)&&
+         test.validation.activityKeys.includes(r.activity)));
     }
     const dot=i=>'<i class="plan-dot" style="--ink-plan:'+inks[i]+'"></i>'+codes[i];
     let focusRow=null,cohort=[],chartToken=0;
@@ -285,8 +287,8 @@ const ComparisonLab=(()=>{
     }
     const searchName=t=>{
       if(t.merged)return (t.model||t.brand||'全系')+' · 合并试算 · 未独立验证';
-      const tags=[t.year,t.group==='suite'?'整套':'',t.group==='steady.params'?'平销参数':'',t.scopeMode==='boost'?'全系借力':'',t.objective==='equal'?'平权':'',t.horizon==='key'?'关键时点':''].filter(Boolean).join('·');
-      const suffix=t.ok?' 寻优':t.smallSample?' 小样本试算':' 试算 · 验证未通过';
+      const tags=[t.year,t.group==='suite'?'整套':'',t.group==='steady.params'?'平销参数':'',t.scopeMode==='boost'?'全系借力':'',t.objective==='equal'?'平权':'',t.horizon==='key'?'关键时点':'',t.customSamples?'手动选样':''].filter(Boolean).join('·');
+      const suffix=t.ok?' 寻优':t.customSamples?' 手动选样试算':t.smallSample?' 小样本试算':' 试算 · 验证未通过';
       return (t.model||t.brand||'全系')+(t.horizon==='key'||t.mode?.startsWith('steady')?'':' · '+t.label)+(tags?' · '+tags:'')+suffix;
     };
     function planContext(){
@@ -991,7 +993,7 @@ const ComparisonLab=(()=>{
       s.configs[i]=s.drafts[i]=config;
       s.searches[i]=test;s.names[i]=name;s.unverified[i]=test?!test.ok:unverified;
       if(test){
-        s.validation=!test.merged;s.common=true;s.selected=null;s.column=test.label;
+        s.validation=!test.merged&&!test.customSamples;s.common=true;s.selected=null;s.column=test.label;
         impactFilter='all';
       }else if(!s.searches.some(Boolean))s.validation=false;
       store();run(i,scope);
@@ -1252,7 +1254,8 @@ const ComparisonLab=(()=>{
       const brands=[...new Set(targetRows.filter(v=>isSteadyStage||v.label===r.label||(canJoint&&isQuick(v))).map(Portfolio.brand))]
         .sort((a,b)=>a.localeCompare(b,'zh-CN'));
       const results=new Map();
-      const key=(g,b,obj='volume',h='single',sm='only',strategy='direct')=>JSON.stringify([g,b,obj,h,sm,strategy]);
+      const sampleSigOf=cs=>cs?JSON.stringify([cs.train||[],cs.validation||[],cs.helpers||[]]):'';
+      const key=(g,b,obj='volume',h='single',sm='only',strategy='direct',cs='')=>JSON.stringify([g,b,obj,h,sm,strategy,cs]);
       const matches=t=>{
         if(!t||!groups.includes(t.group)||(t.year||'')!==year||(t.model||'')!==model)return false;
         if(t.target===label)return true;
@@ -1261,9 +1264,9 @@ const ComparisonLab=(()=>{
       };
       const compatible=matches(saved);
       for(const t of current().searches){
-        if(matches(t))results.set(key(t.group,t.brand||'',t.objective||'volume',t.horizon||'single',t.scopeMode||'only',t.strategy),t);
+        if(matches(t))results.set(key(t.group,t.brand||'',t.objective||'volume',t.horizon||'single',t.scopeMode||'only',t.strategy,sampleSigOf(t.customSamples)),t);
       }
-      if(compatible)results.set(key(saved.group,saved.brand||'',saved.objective||'volume',saved.horizon||'single',saved.scopeMode||'only',saved.strategy),saved);
+      if(compatible)results.set(key(saved.group,saved.brand||'',saved.objective||'volume',saved.horizon||'single',saved.scopeMode||'only',saved.strategy,sampleSigOf(saved.customSamples)),saved);
       editor.classList.add('seeking');
       editor.innerHTML='<div class="search-panel"><div class="drawer-title"><h2 id="editTitle">历史寻优</h2>'+
         '<div class="comparison-tools">'+(saved?'<button data-manual>手动调参</button>':'')+
@@ -1305,15 +1308,40 @@ const ComparisonLab=(()=>{
       const initHourly=selectedTasks(group.value).some(k=>k.endsWith('.hourly'));
       if(horizon)horizon.value=canJoint&&!initHourly&&(compatible?saved.horizon==='key':true)?'key':'single';
       let manualScopeMode=!!(compatible&&saved.scopeMode);
+      let customRoles=compatible&&saved.customSamples?structuredClone(saved.customSamples):null;
+      let manifestOpen=false;
+      let lastIsSteadyParams=selectedTasks(group.value).includes('steady.params');
       const weights=g=>Object.fromEntries(Object.entries(replay.schemas.get(g)?.defaults||{}).map(([k,w])=>[k,Math.round(w*100000)/1000]));
       let fullPool,trainingPool,source,split,reason,isSteadyParams,isJoint,obj,hKey,runScopeMode='only',isBoost=false,autoBoosted=false;
       const searchMode=()=>isSteadyParams?(group.value==='suite'?'steadySuite':'steady'):'weights';
-      const splitFor=borrow=>WeightSearch.splitScope(source,{mode:searchMode(),joint:isJoint,allowSmallSample:true,
-        brand:population.value,borrowRows:borrow?trainingPool:null});
+      const splitFor=(borrow,custom=customRoles)=>WeightSearch.splitScope(source,{mode:searchMode(),joint:isJoint,allowSmallSample:true,
+        brand:population.value,borrowRows:borrow?trainingPool:null,customSamples:custom});
+      function currentRoleMap(){
+        const idOf=u=>isSteadyParams?String(u.id):u.activity;
+        return {
+          train:new Set((split?.train||[]).map(idOf)),
+          validation:new Set((split?.validation||[]).map(idOf)),
+          helpers:new Set((split?.helpers||[]).map(idOf))
+        };
+      }
+      function updateSampleRole(sampleKey,role){
+        const map=currentRoleMap();
+        map.train.delete(sampleKey);map.validation.delete(sampleKey);map.helpers.delete(sampleKey);
+        if(role==='train')map.train.add(sampleKey);
+        else if(role==='validation')map.validation.add(sampleKey);
+        else if(role==='helper')map.helpers.add(sampleKey);
+        customRoles={train:[...map.train],validation:[...map.validation],helpers:[...map.helpers]};
+        manifestOpen=true;
+        selectPopulation();
+      }
       function selectPopulation(){
         const g=group.value;
         el('search-strategy-field').hidden=g==='steady.params'||!canInspect;
         isSteadyParams=selectedTasks(g).includes('steady.params');
+        if(isSteadyParams!==lastIsSteadyParams){
+          customRoles=null;
+          lastIsSteadyParams=isSteadyParams;
+        }
         const hourlyGroup=selectedTasks(g).some(k=>k.endsWith('.hourly'));
         if(horizon){
           const allowJoint=canJoint&&!hourlyGroup;
@@ -1329,15 +1357,15 @@ const ComparisonLab=(()=>{
         const limited=!!(population.value||year||model);
         scopeModeWrap.hidden=!limited;
         source=population.value?fullPool.filter(v=>Portfolio.brand(v)===population.value):fullPool;
-        const scoped=splitFor(false);
-        autoBoosted=limited&&!manualScopeMode&&!!scoped.reason&&!splitFor(true).reason;
+        const scoped=splitFor(false,null);
+        autoBoosted=limited&&!manualScopeMode&&!!scoped.reason&&!splitFor(true,null).reason;
         if(!limited||!manualScopeMode)scopeMode.value=autoBoosted?'boost':'only';
         runScopeMode=limited?scopeMode.value:'only';
         isBoost=runScopeMode==='boost';
-        split=isBoost?splitFor(true):scoped;
+        split=isBoost?splitFor(true,customRoles):splitFor(false,customRoles);
         reason=blocked||(!isSteadyParams&&!isJoint&&current().column!==r.label?'请选择具体分时、收盘日或平销起报周':null)||
           (!groups.length?'没有可还原的评分项':split.reason);
-        display(results.get(key(g,population.value,obj,hKey,runScopeMode,technique())));
+        display(results.get(key(g,population.value,obj,hKey,runScopeMode,technique(),sampleSigOf(customRoles))));
       }
       function comparison(test,after){
         if(!after)return '';
@@ -1356,23 +1384,37 @@ const ComparisonLab=(()=>{
           ' · 验证'+(isSteady?'窗口':'活动')+'重合 '+overlap+(isSteady?' 个':' 场')+'</p>';
       }
       function sampleManifestHtml(){
-        const diag=WeightSearch.diagnoseSamples(source,split,{mode:searchMode(),joint:isJoint});
+        const diag=WeightSearch.diagnoseSamples(source,split,{mode:searchMode(),joint:isJoint,borrowRows:isBoost?trainingPool:null,brand:population.value});
         const showBrand=!population.value||isBoost;
         const helperList=isBoost?diag.helpers:[];
-        const rowsHtml=[
-          ...diag.train.map(item=>[item,'训练','train',isJoint?item.label:'已纳入']),
-          ...diag.validation.map(item=>[item,'独立验证','val',isJoint?item.label:'留出验证']),
-          ...helperList.map(item=>[item,'全系借力','helper','仅用于拟合']),
-          ...diag.excluded.map(item=>[item,'未纳入','excluded',item.reason])
-        ].map(([item,tag,cls,detail])=>'<tr><td><span class="sample-tag '+cls+'">'+tag+'</span></td>'+
+        const excludedHelperList=isBoost?diag.excludedHelpers:[];
+        const roleSelect=(item,currentRole,scopeKind,cls)=>{
+          const options=scopeKind==='helper'
+            ?[['helper','全系借力'],['exclude','不参与']]
+            :[['train','训练'],['validation','独立验证'],['exclude','不参与']];
+          return '<select class="sample-role role-'+cls+'" data-sample-role="'+escape(item.key)+'" data-sample-scope="'+scopeKind+'" aria-label="设置 '+escape(item.model)+' 分组">'+
+            options.map(([v,t])=>'<option value="'+v+'"'+(v===currentRole?' selected':'')+'>'+t+'</option>').join('')+'</select>';
+        };
+        const entries=[
+          ...diag.train.map(item=>[item,'train','in','train',item.overlap?'时间重叠（手动纳入）':(isJoint?item.label:'已纳入')]),
+          ...diag.validation.map(item=>[item,'validation','in','val',isJoint?item.label:'留出验证']),
+          ...helperList.map(item=>[item,'helper','helper','helper',item.overlap?'时间重叠 · 仅拟合':'全系借力 · 仅用于拟合']),
+          ...diag.excluded.map(item=>[item,'exclude','in','excluded',item.reason]),
+          ...excludedHelperList.map(item=>[item,'exclude','helper','excluded',item.reason])
+        ];
+        const rowsHtml=entries.map(([item,role,scopeKind,cls,detail])=>'<tr><td>'+
+          (item.eligible?roleSelect(item,role,scopeKind,cls):'<span class="sample-tag excluded">未纳入</span>')+'</td>'+
           '<td>'+escape(item.model)+(showBrand&&item.brand?'<small>'+escape(item.brand)+'</small>':'')+'</td>'+
           '<td>'+escape(item.asOf||'—')+'<small>结算 '+escape(item.settled||'—')+'</small></td>'+
           '<td class="sample-reason">'+escape(detail)+'</td></tr>').join('');
         const labelParts=['训练 '+diag.train.length,'验证 '+diag.validation.length];
         if(helperList.length)labelParts.push('借力 '+helperList.length);
         if(diag.excluded.length)labelParts.push('未纳入 '+diag.excluded.length);
-        return '<details class="search-samples" data-sample-manifest'+(reason?' open':'')+'>'+
-          '<summary>样本构成 · '+labelParts.join(' · ')+'</summary>'+
+        const bar='<div class="sample-manifest-bar"><span>可切换可比样本的训练 / 验证 / 不参与状态（不可比记录不可纳入）</span>'+
+          (customRoles?'<button type="button" data-sample-reset>恢复自动分组</button>':'')+'</div>';
+        return '<details class="search-samples" data-sample-manifest'+(reason||manifestOpen?' open':'')+'>'+
+          '<summary>样本构成'+(customRoles?'（手动选样）':'')+' · '+labelParts.join(' · ')+'</summary>'+
+          bar+
           (rowsHtml?'<div class="scroll"><table><thead><tr><th>分组</th><th>车型</th><th>起报 / 结算</th><th>说明 / 排除原因</th></tr></thead><tbody>'+rowsHtml+'</tbody></table></div>':
             '<p class="muted">当前范围无可用记录</p>')+
           '</details>';
@@ -1418,7 +1460,11 @@ const ComparisonLab=(()=>{
         const boostNotice=isBoost?'<p class="search-notice info">'+(autoBoosted?'已自动切换 · ':'')+
           '全系借力 · 已结算历史 '+split.helpers.length+' '+unit+
           (split.train.length&&useReverse()?' · 范围内拟合权重 ×3':'')+' · 仅验证预测范围内车型</p>':'';
-        const smallNotice=split.smallSample&&!reason
+        const customNotice=split.customSamples
+          ?'<p class="search-notice">'+(split.timeOverlap
+            ?'当前为手动选样 · 存在训练结算晚于验证起报的时间重叠，结果仅作试算参考'
+            :'当前为手动选样（训练 '+split.train.length+' / 验证 '+split.validation.length+' '+unit+'），结果标为试算')+'</p>':'';
+        const smallNotice=!split.customSamples&&split.smallSample&&!reason
           ?'<p class="search-notice">范围内训练 '+split.train.length+' / 验证 '+split.validation.length+' '+unit+' · 未达正式 5+3 门槛，仅作小样本试算</p>':'';
         const focusCard=model?'':test?.impact?'<div class="search-focus">'+impactTable(test)+'</div>':test?.focus?(test.focus.count>0
           ?'<div class="search-focus"><strong>本品牌专项 · '+escape(test.focus.brand)+'（训练 '+test.focus.trainCount+' / 验证 '+test.focus.valCount+' '+unit+'）</strong>'+
@@ -1432,8 +1478,10 @@ const ComparisonLab=(()=>{
           (number(checkAcc)?'<p>验证集 <span class="improved">改善 '+check.win+' '+unit+'</span> · 持平 '+check.tie+' '+unit+' · <span class="worse">恶化 '+check.loss+' '+unit+'</span></p>':'')+
           focusCard+referenceEvidence(test)+comparison(test,after)+searchEvidence(test):
           '<p>'+scope+' · '+sizes+(useReverse()?'':' · 首轮候选 '+candidateCount+' 组')+'</p>';
-        note.innerHTML='<div class="search-method">'+methodText+'</div>'+steadyWarn+boostNotice+smallNotice+summary+
+        note.innerHTML='<div class="search-method">'+methodText+'</div>'+steadyWarn+boostNotice+customNotice+smallNotice+summary+
           (omitted>0?'<small>验证起报前尚未结算 '+omitted+' '+unit+'，已排除</small>':'')+sampleManifestHtml();
+        const detailsEl=note.querySelector('[data-sample-manifest]');
+        if(detailsEl)detailsEl.ontoggle=()=>{manifestOpen=detailsEl.open};
         const slotStatusLines=[];
         for(const i of [1,2]){
           const target=mergeTarget(current(),i);
@@ -1489,10 +1537,10 @@ const ComparisonLab=(()=>{
           test.ok?'通过留出验证':test.merged?'合并试算':'仅供试算');
         const savable=!!after&&number(checkAcc)&&!reason;
         status.classList.toggle('caution',!!test&&!test.ok);
-        status.textContent=test?(test.merged?test.reason:test.ok?'通过独立验证 · 逐'+(isSteadyParams?'窗口':'场')+'剔除后仍有改善':test.smallSample?test.reason:(savable?'仅供试算 · 验证未通过。':'')+test.reason):reason||'';
-        if(!test?.merged&&!test?.smallSample&&checkGain>0&&!check.stable&&check.largest)status.textContent+='。改善贡献最大的是'+check.largest;
+        status.textContent=test?(test.merged?test.reason:test.ok?'通过独立验证 · 逐'+(isSteadyParams?'窗口':'场')+'剔除后仍有改善':test.customSamples?test.reason:test.smallSample?test.reason:(savable?'仅供试算 · 验证未通过。':'')+test.reason):reason||'';
+        if(!test?.merged&&!test?.customSamples&&!test?.smallSample&&checkGain>0&&!check.stable&&check.largest)status.textContent+='。改善贡献最大的是'+check.largest;
         runBtn.disabled=!!reason;
-        runBtn.textContent=test?'重新寻优':(split.smallSample?'开始小样本试算':'开始寻优');
+        runBtn.textContent=test?'重新寻优':(split.customSamples?'按所选样本试算':split.smallSample?'开始小样本试算':'开始寻优');
         apply.forEach((button,index)=>{
           const i=index+1,existing=current().searches[i]===test&&!!test;
           button.disabled=!savable||existing;
@@ -1526,21 +1574,35 @@ const ComparisonLab=(()=>{
           };
         });
       }
-      population.onchange=group.onchange=()=>{manualScopeMode=false;selectPopulation()};
-      scopeMode.onchange=()=>{manualScopeMode=true;selectPopulation()};
+      note.addEventListener('change',e=>{
+        const sel=e.target.closest('[data-sample-role]');
+        if(!sel||searchJob)return;
+        updateSampleRole(sel.dataset.sampleRole,sel.value);
+      });
+      note.addEventListener('click',e=>{
+        const btn=e.target.closest('[data-sample-reset]');
+        if(!btn||searchJob)return;
+        customRoles=null;
+        manifestOpen=true;
+        selectPopulation();
+      });
+      population.onchange=()=>{manualScopeMode=false;customRoles=null;selectPopulation()};
+      group.onchange=()=>{manualScopeMode=false;selectPopulation()};
+      scopeMode.onchange=()=>{manualScopeMode=true;customRoles=null;selectPopulation()};
       strategy.onchange=objective.onchange=selectPopulation;
-      if(horizon)horizon.onchange=selectPopulation;
+      if(horizon)horizon.onchange=()=>{customRoles=null;selectPopulation()};
       selectPopulation();
       const setLocked=locked=>{
         population.disabled=locked||!!model;
         group.disabled=scopeMode.disabled=strategy.disabled=objective.disabled=locked;
         if(horizon)horizon.disabled=locked||!canJoint||selectedTasks(group.value).some(k=>k.endsWith('.hourly'));
+        for(const ctrl of note.querySelectorAll('[data-sample-role],[data-sample-reset]'))ctrl.disabled=locked;
       };
       runBtn.onclick=async()=>{
         if(searchJob){stopSearch();setLocked(false);display(null);status.textContent='已停止';return}
         const test=await execute(null);
         if(test){
-          results.set(key(test.group,test.brand,test.objective,test.horizon,test.scopeMode,test.strategy),test);
+          results.set(key(test.group,test.brand,test.objective,test.horizon,test.scopeMode,test.strategy,sampleSigOf(test.customSamples)),test);
           display(test);
         }
       };
@@ -1554,6 +1616,7 @@ const ComparisonLab=(()=>{
         try{
           const outcome=await WeightSearch.run({
             rows:source,fixed,crossRows:model?null:fullPool,brand:population.value,borrowRows:isBoost?trainingPool:null,
+            customSamples:customRoles,
             inferReferences:useReverse()?args=>ReferenceSearch.infer({...args,inspect:replay.inspect}):null,
             mode:searchMode(),
             objective:obj,joint:isJoint,allowSmallSample:true,
@@ -1574,17 +1637,18 @@ const ComparisonLab=(()=>{
           if(!job.cancelled){
             const commitLabel=isJoint&&r.preOpen?(fullPool.find(v=>v.label==='D3 收盘')?.label||fullPool[0]?.label||r.label):r.label;
             return {...outcome,year,model,strategy:technique(),group:g,groups:selected,brand:population.value,objective:obj,
-              horizon:hKey,scopeMode:runScopeMode,label:commitLabel,target:label,method:r.method,metric:r.metric};
+              horizon:hKey,scopeMode:runScopeMode,label:commitLabel,target:label,method:r.method,metric:r.metric,
+              customSamples:customRoles?structuredClone(customRoles):null};
           }
         }catch(err){
           if(!job.cancelled){
-            display(fixed?results.get(key(g,population.value,obj,hKey,runScopeMode,technique())):null);
+            display(fixed?results.get(key(g,population.value,obj,hKey,runScopeMode,technique(),sampleSigOf(customRoles))):null);
             status.textContent='寻优中止 · '+err.message;
           }
         }finally{
           if(job===searchJob){
             searchJob=null;setLocked(false);
-            if(fixed&&runBtn.textContent==='停止')display(results.get(key(g,population.value,obj,hKey,runScopeMode,technique())));
+            if(fixed&&runBtn.textContent==='停止')display(results.get(key(g,population.value,obj,hKey,runScopeMode,technique(),sampleSigOf(customRoles))));
           }
         }
       }

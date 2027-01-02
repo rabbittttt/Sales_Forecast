@@ -511,3 +511,39 @@ test('diagnoseSamples lists train, validation, borrowed helpers and exact exclus
   assert.equal(sdiag.validation.length,1);
   assert.equal(sdiag.excluded.find(x=>x.model==='平销未结')?.reason,'4 周窗口尚未结算');
 });
+
+test('customSamples lets users assign train, validation, helpers and exclusions honestly',async()=>{
+  const baseRows=rows().map((r,i)=>({...r,brand:'智界',model:'智界M'+i}));
+  baseRows[4].settled='2025-06-15'; // overlaps validation start (r5.asOf = 2025-06-04)
+  const pending={...baseRows[0],id:'p1',activity:'pend1',model:'待结算车',pending:true};
+  const pool=[...baseRows,pending];
+  // Missing train or missing validation fails clearly.
+  const noVal=await search({rows:pool,customSamples:{train:['a0'],validation:[]}});
+  assert.equal(noVal.ok,false);
+  assert.match(noVal.reason,/验证样本/);
+  const noTrain=await search({rows:pool,customSamples:{train:[],validation:['a5']}});
+  assert.equal(noTrain.ok,false);
+  assert.match(noTrain.reason,/训练样本/);
+  // Ineligible pending row is ignored even if passed in customSamples.
+  const clean=await search({
+    rows:pool,
+    customSamples:{train:['a0','a1','a2','pend1'],validation:['a6','a7']}
+  });
+  assert.equal(clean.customSamples,true);
+  assert.equal(clean.timeOverlap,false);
+  assert.equal(clean.ok,false);
+  assert.deepEqual(clean.train.activityKeys,['a0','a1','a2']);
+  assert.deepEqual(clean.validation.activityKeys,['a6','a7']);
+  assert.ok(clean.candidate);
+  assert.match(clean.reason,/手动选样试算/);
+  // Overlapping manual selection still runs, flags timeOverlap, and marks trial.
+  const overlap=await search({
+    rows:pool,
+    customSamples:{train:['a0','a4'],validation:['a5','a6']}
+  });
+  assert.equal(overlap.customSamples,true);
+  assert.equal(overlap.timeOverlap,true);
+  assert.equal(overlap.ok,false);
+  assert.ok(overlap.candidate);
+  assert.match(overlap.reason,/时间重叠/);
+});
