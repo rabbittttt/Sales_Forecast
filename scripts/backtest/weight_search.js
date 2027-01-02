@@ -554,7 +554,7 @@ const WeightSearch=(()=>{
     if(mode==='steadySuite')tasks.push('steady');
     const hasEarly=isSteady&&trainRows.some(r=>(Number.isFinite(r.week)&&r.week<=8)||(Number.isFinite(r.day)&&r.day<=56));
     const distOf=cfg=>weightDistance(cfg.scores,scores)+steadyDistance(cfg)*100000;
-    const baseLoss=fittingOnly?Infinity:unitLoss(rankUnits,trainRows.map(base),objective,focusBrand,multWeight);
+    const baseLoss=unitLoss(rankUnits,trainRows.map(base),objective,focusBrand,multWeight);
     let total=1,task=null;
     let last=Date.now();
     async function replay(batch,config){
@@ -639,12 +639,36 @@ const WeightSearch=(()=>{
         result.reference=inferred.report;
         trace=inferred.trace;
         result.rounds=1;
+        for(const cfg of inferred.choices)seen.add(JSON.stringify(cfg));
         total+=inferred.choices.length;
         await tryBatch(inferred.choices);
+        if(Array.isArray(inferred.paths)&&inferred.paths.length>1){
+          for(const {group:name,candidates:list} of inferred.paths){
+            task=name;
+            const seed=best?.config||{};
+            const batch=[];
+            for(const change of [{},...list.map(w=>({scores:{[name]:w}}))]){
+              const cfg=mergeConfig(seed,change,[name]);
+              if(cfg.scores?.[name]&&weightDistance({[name]:cfg.scores[name]},{[name]:scores?.[name]})===0){
+                delete cfg.scores[name];
+                if(!Object.keys(cfg.scores).length)delete cfg.scores;
+              }
+              const sig=JSON.stringify(cfg);
+              if(!seen.has(sig)){seen.add(sig);batch.push(cfg)}
+            }
+            if(!batch.length)continue;
+            total+=batch.length;
+            progress({done:result.tried,total,task});
+            await tryBatch(batch);
+          }
+          task=null;
+        }
         remaining=tasks.filter(k=>k==='steady.params');
         if(!remaining.length&&!result.tried){
-          const reason=!result.reference.cases.length?'当时可互换且能出数的参考车组合不足':
-            !result.reference.improved?'训练集未找到比现行误差更小的参考车组合':'有效评分项不足，无法反推出不同权重';
+          const reason=!result.reference.cases.length&&!helpers.length?'当时可互换且能出数的参考车组合不足':
+            !result.reference.improved&&!helpers.length?'训练集未找到比现行误差更小的参考车组合':
+            !inferred.choices.length&&!(inferred.paths?.length)?'借用历史未找到比现行误差更小的参考车组合':
+            '有效评分项不足，无法反推出不同权重';
           return {...result,reason};
         }
       }

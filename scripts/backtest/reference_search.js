@@ -30,9 +30,10 @@ const ReferenceSearch=(()=>{
     }};
   }
 
-  // Try all ordered pairs for small pools. For larger ones screen every
-  // primary, then vary the auxiliary of the best primary. A tie keeps A.
-  // Hour-distance tiers are a hard priority in both production rankers.
+  // Try all ordered pairs for small pools. For larger ones anchor to A's
+  // auxiliary, refine the winning primary's auxiliary, check swapping the pair
+  // when both share a tier, and run one alternating primary pass if error > 0.
+  // A tie keeps A. Hour-distance tiers are a hard priority in both rankers.
   async function findPair(control,read,actual,start,pause){
     const {pool,choose}=control,original=control.current();
     if(original.length!==2||!original.every(id=>pool.has(id)))return null;
@@ -43,7 +44,7 @@ const ReferenceSearch=(()=>{
     let best={pair:original,q:start,error:Math.abs(start-actual)},last=original;
     trials.set(JSON.stringify(original),best);
     async function visit(main,aux){
-      if(main===aux)return;
+      if(main===aux||!main||!aux)return;
       const pair=[main,aux],key=JSON.stringify(pair);
       if(trials.has(key))return;
       await pause();
@@ -55,13 +56,24 @@ const ReferenceSearch=(()=>{
       trials.set(key,trial);
       if(trial.error<best.error)best=trial;
     }
+    const anchorAux=original[1];
     for(const main of slots[0]){
-      if(bounded)await visit(main,slots[1].find(id=>id!==main));
+      if(bounded)await visit(main,main===anchorAux?slots[1].find(id=>id!==main):anchorAux);
       else for(const aux of slots[1])await visit(main,aux);
     }
     if(bounded){
       const primary=best.pair[0];
       for(const aux of slots[1])await visit(primary,aux);
+      if(tier[0]===tier[1])await visit(best.pair[1],best.pair[0]);
+      if(best.error>0&&best.pair[1]!==anchorAux){
+        const prevMain=best.pair[0],fixedAux=best.pair[1];
+        for(const main of slots[0])await visit(main,fixedAux);
+        if(best.pair[0]!==prevMain){
+          const nextMain=best.pair[0];
+          for(const aux of slots[1])await visit(nextMain,aux);
+          if(tier[0]===tier[1])await visit(best.pair[1],best.pair[0]);
+        }
+      }
     }
     if(!same(last,best.pair))choose(best.pair);
     if(read()!==best.q)throw Error('参考车组合复算结果不一致');
@@ -101,8 +113,10 @@ const ReferenceSearch=(()=>{
     return pairs;
   }
 
-  // Pairwise logistic loss with a pull toward A. Project onto the bounded
-  // simplex in thousandths of a percentage point. Disabled criteria stay off.
+  // Pairwise logistic loss with a pull toward A across multiple sharpness
+  // regimes so satisfied easy pairs do not drown out misranked targets.
+  // Project onto the bounded simplex in thousandths of a percentage point.
+  // Disabled criteria stay off.
   function fit(weights,pairs,small){
     if(!pairs.length)return [];
     const keys=Object.keys(weights),base=Object.values(weights).map(v=>Math.round(v*1000));
@@ -118,8 +132,15 @@ const ReferenceSearch=(()=>{
         if(total(vector.map((v,i)=>clamp(v-shift,i)))>budget)left=shift;
         else right=shift;
       }
-      const out=vector.map((v,i)=>Math.floor(clamp(v-right,i)));
+      const clamped=vector.map((v,i)=>clamp(v-right,i));
+      const out=clamped.map(Math.floor);
       let spare=budget-total(out);
+      const order=clamped.map((v,i)=>({i,frac:v-out[i]}))
+        .sort((a,b)=>b.frac-a.frac||a.i-b.i);
+      for(const {i} of order){
+        if(spare<=0)break;
+        if(out[i]<hi[i]){out[i]+=1;spare-=1;}
+      }
       for(let i=0;spare>0&&i<out.length;i++){
         const extra=Math.min(spare,hi[i]-out[i]);
         out[i]+=extra;
@@ -127,20 +148,33 @@ const ReferenceSearch=(()=>{
       }
       return out;
     }
-    let x=base;
-    const versions=[];
-    for(let step=1;step<=32;step++){
-      const gradient=x.map((v,i)=>.08*(base[i]-v)/budget);
-      for(const {diff,weight} of pairs){
-        const scale=weight/mass/(1+Math.exp(10*dot(x,diff)/budget));
-        diff.forEach((d,i)=>gradient[i]+=scale*d);
+    const collected=[],seen=new Set();
+    const record=vec=>{
+      if(same(vec,base))return;
+      const sig=JSON.stringify(vec);
+      if(seen.has(sig))return;
+      seen.add(sig);
+      const dist=total(vec.map((v,i)=>Math.abs(v-base[i])));
+      collected.push({vec,dist,order:collected.length});
+    };
+    const sweep=(beta,reg,stepScale,steps,marks)=>{
+      let x=base;
+      for(let step=1;step<=steps;step++){
+        const gradient=x.map((v,i)=>reg*(base[i]-v)/budget);
+        for(const {diff,weight} of pairs){
+          const z=Math.max(-40,Math.min(40,beta*dot(x,diff)/budget));
+          const scale=weight/mass/(1+Math.exp(z));
+          diff.forEach((d,i)=>gradient[i]+=scale*d);
+        }
+        x=project(x.map((v,i)=>v+budget*stepScale*gradient[i]));
+        if(marks.includes(step))record(x);
       }
-      x=project(x.map((v,i)=>v+budget*.6*gradient[i]));
-      if([1,4,12,32].includes(step)&&!same(x,base)){
-        versions.push(Object.fromEntries(keys.map((k,i)=>[k,x[i]/1000])));
-      }
-    }
-    return versions;
+    };
+    sweep(10,0.08,0.6,32,[1,4,12,32]);
+    sweep(28,0.03,0.5,small?24:36,small?[8,24]:[8,20,36]);
+    if(!small)sweep(60,0.01,0.45,36,[16,36]);
+    collected.sort((a,b)=>a.dist-b.dist||a.order-b.order);
+    return collected.map(({vec})=>Object.fromEntries(keys.map((k,i)=>[k,vec[i]/1000])));
   }
 
   // The calculator receives identifiers and cutoff only. Actuals never
@@ -151,7 +185,7 @@ const ReferenceSearch=(()=>{
     const groups=Object.keys(scores),targets=new Map();
     const pairs=new Map(groups.map(g=>[g,[]]));
     const report={cases:[],tried:0,bounded:0,improved:0,skipped:0};
-    const borrowedOnly=samples.every(s=>s.helper);
+    let anyImproved=false;
     let last=Date.now();
     async function pause(){
       if(Date.now()-last>=35){
@@ -182,6 +216,7 @@ const ReferenceSearch=(()=>{
         entry.groups.push(detail);
         targets.set(detail,best.pair);
       }
+      if(entry.q!==baseline)anyImproved=true;
       if(helper)continue;
       if(!entry.groups.length){report.skipped++;continue}
       if(entry.q!==baseline)report.improved++;
@@ -189,14 +224,23 @@ const ReferenceSearch=(()=>{
     }
     const paths=groups.map(g=>[g,fit(scores[g],pairs.get(g),small)]).filter(([,path])=>path.length);
     const choices=[],seen=new Set();
-    function add(items,i){
-      const scores=Object.fromEntries(items.map(([g,path])=>[g,path[Math.min(i,path.length-1)]]));
+    function add(items,pick){
+      const scores=Object.fromEntries(items.map(([g,path])=>[g,path[pick(path)]]));
       const key=JSON.stringify(scores);
       if(items.length&&!seen.has(key)){seen.add(key);choices.push({scores})}
     }
-    if(report.improved||borrowedOnly){
-      for(let i=0;i<4;i++)add(paths,i);
-      if(paths.length>1)for(const item of paths)add([item],3);
+    if(anyImproved){
+      if(paths.length===1){
+        const list=paths[0][1];
+        for(let i=0;i<list.length;i++)add(paths,()=>i);
+      }else if(paths.length>1){
+        const maxLen=Math.max(...paths.map(([,p])=>p.length));
+        const syncSteps=Math.min(maxLen,5);
+        for(let i=0;i<syncSteps;i++){
+          add(paths,path=>Math.round(i*(path.length-1)/Math.max(1,syncSteps-1)));
+        }
+        for(const item of paths)add([item],path=>path.length-1);
+      }
     }
     async function trace(config,values){
       report.matches=0;
@@ -215,7 +259,12 @@ const ReferenceSearch=(()=>{
         }
       }
     }
-    return {choices,report,trace};
+    return {
+      choices,
+      paths:anyImproved?paths.map(([group,candidates])=>({group,candidates})):[],
+      report,
+      trace
+    };
   }
   return {infer,selector};
 })();

@@ -463,3 +463,15 @@ test('earlier borrowed samples fit a single target but never count toward indepe
   assert.equal(res.train.accuracy,null);
   assert.equal(res.cutoffBoundary,all[5].settled);
 });
+
+test('fittingOnly borrowed search rejects candidates worse than baseline on borrowed history',async()=>{
+  const all=rows(),target=all[6];
+  const res=await search({
+    rows:[target],borrowRows:all,allowSmallSample:true,
+    predict:async()=>140
+  });
+  assert.equal(res.borrowed,6);
+  assert.equal(res.ok,false);
+  assert.equal(res.candidate,undefined);
+  assert.match(res.reason,/训练集未找到误差更低的候选/);
+});

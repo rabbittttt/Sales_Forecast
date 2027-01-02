@@ -127,3 +127,128 @@ test('borrowed cases can teach the ranking but never enter improvement counts, c
   assert.equal(res.validation.win,1);
   assert.equal(res.ok,false);
 });
+
+test('bounded scan escapes a poor baseline anchor via alternating refinement and pair swap',async()=>{
+  const ids=[...'ABCDEFGH'];
+  // Pairing with A's #1 ('A') looks bad; pairing with A's aux ('B') lets H stand out,
+  // and alternating refinement finds the true optimal [G, H] (error 0) from [H, G] (error 2).
+  const forecast=(m,a)=>{
+    if(m==='A'&&a==='B')return 120;
+    if(m==='G'&&a==='H')return 100;
+    if(m==='H'&&a==='G')return 102;
+    if(m==='H'&&a==='B')return 105;
+    if(a==='B')return 118;
+    if(a==='H')return 112;
+    return 120;
+  };
+  const inspect=async()=>mount({ids,forecast});
+  const res=await WeightSearch.run(args(inspect,{predict:async()=>120}));
+  assert.deepEqual(res.reference.cases[0].groups[0].target,['车型G','车型H']);
+  assert.equal(res.reference.cases[0].q,100);
+  // Swap check alone also turns [H, G] -> [G, H] even when error > 0 initially.
+  const swapOnly=async()=>mount({ids,forecast:(m,a)=>{
+    if(m==='A'&&a==='B')return 120;
+    if(m==='H'&&a==='G')return 104;
+    if(m==='G'&&a==='H')return 101;
+    if(m==='G'&&a==='B')return 119;
+    if(m==='H'&&a==='B')return 108;
+    return 120;
+  }});
+  const swapRes=await WeightSearch.run(args(swapOnly,{predict:async()=>120}));
+  assert.deepEqual(swapRes.reference.cases[0].groups[0].target,['车型G','车型H']);
+  assert.equal(swapRes.reference.cases[0].q,101);
+});
+
+test('multi-regime sharper fit flips a misranked target even when easy pairs already pass',async()=>{
+  const w={a:34,b:33,c:33,off:0};
+  const baseRows=rows().map((r,i)=>({...r,actual:i<4?100:100,prediction:i<4?100:140,baseline:i<4?100:140}));
+  const inspect=async(point,cfg)=>{
+    const idx=+point.activity.slice(1);
+    const ids=['X','Y','Z'];
+    const options=ids.map(v=>({value:v,textContent:'车型'+v,disabled:false}));
+    const cur=cfg.scores?.[group];
+    // For the hard case (idx===4), X wins over Y only when a exceeds 46% (needs sharp push past easy satisfied pairs).
+    const initial=idx===4&&cur&&cur.a>=46?['X','Z']:idx<4?['Y','Z']:['Y','Z'];
+    const selects=initial.map(value=>({value,options}));
+    const parts=id=>{
+      if(idx<4){
+        // Easy pairs where Y already clearly dominates X on b/c or ties favorably.
+        return [{key:'a',weight:.34,value:id==='Y'?0.9:0.1},
+                {key:'b',weight:.33,value:id==='Y'?0.9:0.2},
+                {key:'c',weight:.33,value:id==='Y'?0.9:0.2}];
+      }
+      // Hard case: X beats Y strongly on a, slightly worse on b/c.
+      return [{key:'a',weight:.34,value:id==='X'?1.0:0.0},
+              {key:'b',weight:.33,value:id==='X'?0.35:0.75},
+              {key:'c',weight:.33,value:id==='X'?0.35:0.75}];
+    };
+    const history=ids.map(model=>({item:{model},summary:{parts:parts(model)}}));
+    const current=()=>selects.map(s=>s.value);
+    const forecast=(m)=>idx<4?(m==='Y'?100:102):(m==='X'?100:140);
+    return {
+      tasks:{[group]:()=>ReferenceSearch.selector(history,selects,it=>it.model,()=>{})},
+      read:()=>({'参数法/gross':{prediction:forecast(...current())}})
+    };
+  };
+  const res=await WeightSearch.run({
+    rows:baseRows,scores:{[group]:w},allowSmallSample:true,
+    inferReferences:opts=>ReferenceSearch.infer({...opts,inspect}),
+    predict:async(r,cfg)=>{
+      const idx=+r.id.slice(1);
+      const cur=cfg.scores?.[group];
+      if(idx===4)return cur&&cur.a>=46?100:140;
+      if(idx>=5)return cur&&cur.a>=46?100:120;
+      return 100;
+    }
+  });
+  assert.equal(res.ok,true);
+  const out=res.candidate.scores[group];
+  assert.ok(out.a>=46&&out.a<=64);
+  assert.equal(Math.round((out.a+out.b+out.c)*1000),100000);
+  assert.equal(out.off,0);
+});
+
+test('multi-group inverse search selects mixed steps and keeps unhelpful group at baseline',async()=>{
+  const g1='launch.small_progress',g2='launch.direct_progress';
+  const twoScores={[g1]:{level:50,slope:50},[g2]:{level:50,slope:50}};
+  const inspect=async(_,cfg)=>{
+    const ids=['A','B'];
+    const options=ids.map(v=>({value:v,textContent:'车型'+v,disabled:false}));
+    const parts=id=>['level','slope'].map(key=>({key,weight:.5,value:Number((id==='B')===(key==='level'))}));
+    const history=ids.map(model=>({item:{model},summary:{parts:parts(model)}}));
+    const s1=[(cfg.scores?.[g1]?.level>50?'B':'A'),(cfg.scores?.[g1]?.level>50?'A':'B')].map(value=>({value,options}));
+    const s2=[(cfg.scores?.[g2]?.level>50?'B':'A'),(cfg.scores?.[g2]?.level>50?'A':'B')].map(value=>({value,options}));
+    const cur=()=>[s1[0].value,s2[0].value];
+    return {
+      tasks:{
+        [g1]:()=>ReferenceSearch.selector(history,s1,it=>it.model,()=>{}),
+        [g2]:()=>ReferenceSearch.selector(history,s2,it=>it.model,()=>{})
+      },
+      read:()=>({'参数法/gross':{prediction:120-(cur()[0]==='B'?15:0)-(cur()[1]==='B'?5:0)}})
+    };
+  };
+  const res=await WeightSearch.run({
+    rows:rows(),scores:twoScores,allowSmallSample:true,
+    inferReferences:opts=>ReferenceSearch.infer({...opts,inspect}),
+    predict:async(_,cfg)=>{
+      const g1Up=(cfg.scores?.[g1]?.level||50)>50;
+      const g2Changed=Boolean(cfg.scores?.[g2]);
+      return 120-(g1Up?15:0)+(g2Changed?10:0);
+    }
+  });
+  assert.equal(res.ok,true);
+  assert.ok(res.config.scores[g1].level>50);
+  assert.equal(res.config.scores[g2],undefined);
+});
+
+test('borrowed-only fitting produces no fake candidates when no borrowed sample improves',async()=>{
+  const all=rows();
+  const target=all[7];
+  const res=await WeightSearch.run(args(async()=>mount({forecast:()=>120}),{
+    rows:[target],borrowRows:all,allowSmallSample:true,predict:async()=>120
+  }));
+  assert.equal(res.ok,false);
+  assert.equal(res.tried,0);
+  assert.equal(res.candidate,undefined);
+  assert.match(res.reason,/借用历史未找到/);
+});
