@@ -734,6 +734,104 @@ const WeightSearch=(()=>{
     if(!validation.stable)return {...result,reason:'验证改善依赖个别'+(isSteady?'窗口':'活动')+'，建议维持现行参数'};
     return {...result,ok:true,config:best.config};
   }
-  return {run,candidates,steadyCandidates,split,splitJoint,splitSteadyWindows,splitScope,mergeConfig};
+  function exclusionReason(actRows,isSteady){
+    if(actRows.every(r=>r.source==='当日留档'))return '当日留档（非收盘回放）';
+    if(actRows.some(r=>r.pending))return isSteady?'4 周窗口尚未结算':'活动尚未结算';
+    if(actRows.some(r=>r.mismatch))return '方案 A 核对异常';
+    const skipped=actRows.find(r=>r.skip);
+    if(skipped)return String(skipped.skip||'跳过回放');
+    if(actRows.some(r=>!quantity(r.actual)))return '缺少实绩';
+    if(actRows.some(r=>!quantity(base(r))))return '方案 A 未出数';
+    if(actRows.some(r=>!iso(r.asOf)||!iso(r.settled)||r.settled<r.asOf))return '起报或结算日期异常';
+    return '不满足可比条件';
+  }
+
+  function diagnoseSamples(rows,splitResult,{mode='weights',joint=false}={}){
+    const isSteady=mode==='steady'||mode==='steadySuite';
+    const partition=isSteady?splitSteadyWindows:joint?splitJoint:split;
+    const summarizeUnit=u=>({
+      activity:u.activity,
+      model:u.model||u.rows?.[0]?.model||u.activity,
+      brand:brandOf(u.rows?.[0]||u),
+      label:u.rows?.length>1?u.rows.length+' 个关键时点':(u.rows?.[0]?.label||''),
+      asOf:u.asOf||'',
+      settled:u.settled||'',
+      checkpoints:u.rows?.length||1
+    });
+    const train=(splitResult?.train||[]).map(summarizeUnit);
+    const validation=(splitResult?.validation||[]).map(summarizeUnit);
+    const helpers=(splitResult?.helpers||[]).map(summarizeUnit);
+    const eligibleRaw=partition(rows||[],{sampleOnly:true});
+    const eligibleList=Array.isArray(eligibleRaw)?eligibleRaw:[];
+    const valFrom=splitResult?.validation?.[0]?.asOf||null;
+    const excluded=[];
+    if(!isSteady){
+      const included=new Set([...(splitResult?.train||[]),...(splitResult?.validation||[])].map(u=>u.activity));
+      const eligibleByAct=new Map(eligibleList.map(u=>[u.activity,u]));
+      const byAct=new Map();
+      for(const r of rows||[]){
+        const key=r.activity||r.model||String(r.id);
+        if(!byAct.has(key))byAct.set(key,[]);
+        byAct.get(key).push(r);
+      }
+      for(const [act,actRows] of byAct){
+        if(included.has(act))continue;
+        if(eligibleByAct.has(act)){
+          const u=eligibleByAct.get(act);
+          const reason=valFrom&&u.asOf<valFrom&&u.settled>=valFrom
+            ?'验证起报前未结算（时间重叠）'
+            :splitResult?.reason?'可比但样本或时间不足以切分':'未落入训练/验证切分';
+          excluded.push({...summarizeUnit(u),reason});
+        }else{
+          const sorted=[...actRows].sort((a,b)=>(a.asOf||'').localeCompare(b.asOf||''));
+          const first=sorted[0];
+          excluded.push({
+            activity:act,
+            model:first.model||act,
+            brand:brandOf(first),
+            label:sorted.length>1?sorted.length+' 个时点':(first.label||''),
+            asOf:first.asOf||'',
+            settled:first.settled||'',
+            checkpoints:sorted.length,
+            reason:exclusionReason(sorted,false)
+          });
+        }
+      }
+    }else{
+      const includedIds=new Set([...(splitResult?.train||[]),...(splitResult?.validation||[])].map(u=>u.id));
+      const eligibleCars=new Set(eligibleList.map(u=>u.activity));
+      for(const u of eligibleList){
+        if(includedIds.has(u.id))continue;
+        const reason=valFrom&&u.asOf<valFrom&&u.settled>=valFrom
+          ?'验证起报前未结算（时间重叠）'
+          :splitResult?.reason?'可比但窗口或时间不足以切分':'未落入训练/验证切分';
+        excluded.push({...summarizeUnit(u),reason});
+      }
+      const byCar=new Map();
+      for(const r of rows||[]){
+        const key=r.activity||r.model||String(r.id);
+        if(!byCar.has(key))byCar.set(key,[]);
+        byCar.get(key).push(r);
+      }
+      for(const [car,carRows] of byCar){
+        if(eligibleCars.has(car))continue;
+        const first=carRows[0];
+        excluded.push({
+          activity:car,
+          model:first.model||car,
+          brand:brandOf(first),
+          label:first.label||'',
+          asOf:first.asOf||'',
+          settled:first.settled||'',
+          checkpoints:carRows.length,
+          reason:exclusionReason(carRows,true)
+        });
+      }
+    }
+    excluded.sort((a,b)=>(a.asOf||'9999').localeCompare(b.asOf||'9999')||a.model.localeCompare(b.model,'zh-CN'));
+    return {train,validation,helpers,excluded};
+  }
+
+  return {run,candidates,steadyCandidates,split,splitJoint,splitSteadyWindows,splitScope,mergeConfig,diagnoseSamples};
 })();
 if(typeof module!=='undefined'&&module.exports)module.exports=WeightSearch;

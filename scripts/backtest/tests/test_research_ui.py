@@ -916,3 +916,159 @@ class ResearchUITests(unittest.TestCase):
         self.assertEqual(page.locator('.single-kpi-grid [data-plan="1"]').count(), 0)
         self.assertIn('90.8%', page.locator('#car-overall').inner_text())
 
+    def test_sample_manifest_shows_exclusions_and_joint_works_from_relative_column(self):
+        import json
+        import report
+        import study
+
+        version = study.version()
+        rows = []
+        for month in range(1, 9):
+            start = f'2025-{month:02d}'
+            settled = f'{start}-20'
+            if month == 5:
+                settled = '2025-06-15'
+            rows.append(dict(
+                id=str(month), stage='launch', model=f'智界车{month}', activity=f'活动{month}',
+                brand='智界', start=start+'-01', end=start+'-20', cutoff=start+'-03', asOf=start+'-04',
+                settled=settled, day=3, label='D3 收盘', method='进度法', metric='gross',
+                actual=100, prediction=120, baseline=120, error=20, params=version
+            ))
+        rows.extend([
+            dict(id='pend', stage='launch', model='待结算车', activity='act-pend', brand='智界',
+                 start='2025-09-01', end='2025-09-20', cutoff='2025-09-03', asOf='2025-09-04',
+                 settled='2025-09-20', day=3, label='D3 收盘', method='进度法', metric='gross',
+                 actual=None, prediction=120, baseline=120, error=None, pending=True, params=version),
+            dict(id='mis', stage='launch', model='异常车', activity='act-mis', brand='智界',
+                 start='2025-09-02', end='2025-09-21', cutoff='2025-09-04', asOf='2025-09-05',
+                 settled='2025-09-21', day=3, label='D3 收盘', method='进度法', metric='gross',
+                 actual=100, prediction=120, baseline=110, error=20, mismatch=True, check='不一致', params=version),
+            dict(id='tiny1', stage='launch', model='尊界样本1', activity='act-t1', brand='尊界',
+                 start='2025-10-01', end='2025-10-20', cutoff='2025-10-03', asOf='2025-10-04',
+                 settled='2025-10-20', day=3, label='D3 收盘', method='进度法', metric='gross',
+                 actual=100, prediction=120, baseline=120, error=20, params=version),
+        ])
+        data = dict(stages=report.STAGE, metrics=report.METRIC, rows=rows, archived=[], summary=[],
+                    inputs=dict(key='test', points={r['cutoff']: 1 for r in rows}))
+        mock = """<script>
+        ComparisonReplay.create=()=>({
+          schemas:new Map([['launch.small_progress',{defaults:{tier:.5,price:.5},labels:{tier:'档位',price:'价格'}}]]),
+          async calculate(r,cfg){
+            return {'进度法/gross':{prediction:cfg.scores?.['launch.small_progress']?.tier>50?100:120}};
+          }
+        });
+        </script>"""
+        marker = '<script>const engineVersion='
+        page = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
+        # Open search from relative column '结束前7天' — joint search must stay enabled!
+        page.select_option('#brand', '智界')
+        rel_cell = page.locator('.matrix thead th').filter(has_text='结束前7天')
+        if rel_cell.count():
+            page.locator('.matrix tbody td[data-col="结束前7天"]').first.click()
+        page.locator('[data-optimize]').click()
+        self.assertEqual(page.locator('#search-horizon').input_value(), 'key')
+        self.assertFalse(page.locator('#search-run').is_disabled())
+        manifest = page.locator('[data-sample-manifest]')
+        manifest.locator('summary').click()
+        text = manifest.inner_text()
+        self.assertIn('待结算车', text)
+        self.assertIn('活动尚未结算', text)
+        self.assertIn('异常车', text)
+        self.assertIn('方案 A 核对异常', text)
+        self.assertIn('智界车5', text)
+        self.assertIn('时间重叠', text)
+        # Switch to tiny brand: auto-boost shows borrowed helpers; switching to 'only' auto-opens manifest.
+        page.select_option('#search-brand', '尊界')
+        self.assertEqual(page.locator('#search-scope-mode').input_value(), 'boost')
+        manifest.locator('summary').click()
+        self.assertIn('全系借力', manifest.inner_text())
+        self.assertIn('智界车1', manifest.inner_text())
+        page.select_option('#search-scope-mode', 'only')
+        self.assertTrue(manifest.evaluate('el=>el.open'))
+        self.assertTrue(page.locator('#search-run').is_disabled())
+        for width in (1440, 390):
+            page.set_viewport_size(dict(width=width, height=860))
+            self.assertTrue(page.locator('#parameters .drawer-content').evaluate('e=>e.scrollWidth<=e.clientWidth+1'))
+
+    def test_full_stage_brand_export_and_slot_overlap_preview(self):
+        import csv
+        import json
+        from datetime import date, timedelta
+        import report
+        import study
+
+        version = study.version()
+        rows = []
+        for month in range(1, 9):
+            start = f'2025-{month:02d}'
+            rows.append(dict(
+                id=f'sm-{month}', stage='small', model=f'智界S{month}', activity=f'sm-{month}',
+                brand='智界', start=start+'-01', end=start+'-10', cutoff=start+'-03', asOf=start+'-04',
+                settled=start+'-10', day=3, label='D3 收盘', method='小订预测', metric='small_orders',
+                actual=100, prediction=120, baseline=120, error=20, params=version
+            ))
+            rows.append(dict(
+                id=f'la-{month}', stage='launch', model=f'智界L{month}', activity=f'la-{month}',
+                brand='智界', start=start+'-01', end=start+'-20', cutoff=start+'-03', asOf=start+'-04',
+                settled=start+'-20', day=3, label='D3 收盘', method='进度法', metric='gross',
+                actual=100, prediction=120, baseline=120, error=20, params=version
+            ))
+        for b in range(5):
+            as_of = date(2025, 1, 6) + timedelta(days=b * 35)
+            settled = as_of + timedelta(days=27)
+            rows.append(dict(
+                id=f'st-{b}', stage='steady', model='智界S1', activity='steady|智界S1',
+                brand='智界', periodStart=str(as_of), periodEnd=str(settled),
+                cutoff=str(as_of - timedelta(days=1)), asOf=str(as_of), settled=str(settled),
+                week=b * 5 + 1, label=f'W{b * 5 + 1}', method='滚动平销', metric='4W',
+                actual=100, prediction=120, baseline=120, error=20, params=version
+            ))
+        data = dict(stages=report.STAGE, metrics=report.METRIC, rows=rows, archived=[], summary=[],
+                    inputs=dict(key='test', points={r['cutoff']: 1 for r in rows}))
+        mock = """<script>
+        ComparisonReplay.create=()=>({
+          schemas:new Map([
+            ['small',{defaults:{tier:.5,size:.5},labels:{tier:'档位',size:'量级'}}],
+            ['launch.small_progress',{defaults:{tier:.5,price:.5},labels:{tier:'档位',price:'价格'}}],
+            ['launch.direct_progress',{defaults:{tier:.5,price:.5},labels:{tier:'档位',price:'价格'}}],
+            ['steady',{defaults:{tier:.5,node:.5},labels:{tier:'档位',node:'节点'}}]
+          ]),
+          async calculate(r,cfg){
+            if(r.stage==='small')return {'小订预测/small_orders':{prediction:cfg.scores?.small?.tier>50?100:120}};
+            if(r.stage==='steady')return {'滚动平销/4W':{prediction:cfg.trend===45?100:120}};
+            return {'进度法/gross':{prediction:cfg.scores?.['launch.small_progress']?.tier>50?100:120}};
+          }
+        });
+        </script>"""
+        marker = '<script>const engineVersion='
+        page = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
+        page.select_option('#brand', '智界')
+        # Save small-stage B via search.
+        page.locator('[data-stage="small"]').click()
+        page.locator('[data-optimize]').click()
+        page.locator('#search-run').click()
+        page.locator('#search-use:enabled').click()
+        # Save launch-stage B (small_progress only), then reopen suite to verify overlap preview.
+        page.locator('[data-stage="launch"]').click()
+        page.locator('[data-optimize]').click()
+        page.select_option('#search-group', 'launch.small_progress')
+        page.locator('#search-run').click()
+        page.locator('#search-use:enabled').click()
+        page.locator('[data-config="1"]').click()
+        page.select_option('#search-group', 'suite')
+        slot_text = page.locator('.search-slot-status').inner_text()
+        self.assertIn('方案 B 已有', slot_text)
+        self.assertIn('将覆盖', slot_text)
+        self.assertIn('小转大进度', slot_text)
+        self.assertIn('将新增', slot_text)
+        self.assertIn('直接大定进度', slot_text)
+        # Export full-stage bundle CSV combining small + launch + steady.
+        with page.expect_download() as download:
+            page.locator('#search-weights [data-export-suite="1"]').click()
+        with download.value.path().open(encoding='utf-8-sig', newline='') as file:
+            exported = list(csv.DictReader(file))
+        self.assertEqual({r['阶段'] for r in exported}, {'小订', '首销', '平销'})
+        self.assertTrue(any(r['阶段'] == '小订' and r['是否改动'] == '是' for r in exported))
+        self.assertTrue(any(r['阶段'] == '首销' and r['是否改动'] == '是' for r in exported))
+        self.assertTrue(any(r['阶段'] == '平销' and r['是否改动'] == '否' for r in exported))
+

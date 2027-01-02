@@ -475,3 +475,39 @@ test('fittingOnly borrowed search rejects candidates worse than baseline on borr
   assert.equal(res.candidate,undefined);
   assert.match(res.reason,/训练集未找到误差更低的候选/);
 });
+
+test('diagnoseSamples lists train, validation, borrowed helpers and exact exclusion reasons',()=>{
+  const baseRows=rows().map((r,i)=>({...r,brand:'智界',model:'智界M'+i}));
+  // Make r4 overlap validation start (r5.asOf = 2025-06-04).
+  baseRows[4].settled='2025-06-10';
+  const extras=[
+    {...baseRows[0],id:'p1',activity:'pend1',model:'待结算车',asOf:'2025-09-04',settled:'2025-09-20',pending:true},
+    {...baseRows[0],id:'m1',activity:'mis1',model:'异常车',asOf:'2025-09-05',settled:'2025-09-21',mismatch:true},
+    {...baseRows[0],id:'na1',activity:'noact1',model:'缺实绩车',asOf:'2025-09-06',settled:'2025-09-22',actual:null},
+  ];
+  const helperRow={...baseRows[0],id:'h1',activity:'help1',brand:'问界',model:'问界H1',asOf:'2024-11-01',settled:'2024-11-20'};
+  const pool=[...baseRows,...extras];
+  const sp=WeightSearch.splitScope(pool,{mode:'weights',allowSmallSample:true,brand:'智界',borrowRows:[...pool,helperRow]});
+  const diag=WeightSearch.diagnoseSamples(pool,sp,{mode:'weights',joint:false});
+  assert.equal(diag.train.length,4);
+  assert.equal(diag.validation.length,3);
+  assert.equal(diag.helpers.length,1);
+  assert.equal(diag.helpers[0].model,'问界H1');
+  const byModel=new Map(diag.excluded.map(x=>[x.model,x.reason]));
+  assert.match(byModel.get('智界M4'),/时间重叠/);
+  assert.equal(byModel.get('待结算车'),'活动尚未结算');
+  assert.equal(byModel.get('异常车'),'方案 A 核对异常');
+  assert.equal(byModel.get('缺实绩车'),'缺少实绩');
+  // Steady windows diagnose train/val plus pending car.
+  const steadyRows=[
+    {id:'s0',stage:'steady',model:'平销A',activity:'steady|A',brand:'智界',asOf:'2025-01-06',settled:'2025-02-02',label:'W1',method:'滚动平销',metric:'4W',actual:100,prediction:110,baseline:110},
+    {id:'s1',stage:'steady',model:'平销A',activity:'steady|A',brand:'智界',asOf:'2025-02-10',settled:'2025-03-09',label:'W6',method:'滚动平销',metric:'4W',actual:100,prediction:110,baseline:110},
+    {id:'s2',stage:'steady',model:'平销A',activity:'steady|A',brand:'智界',asOf:'2025-03-17',settled:'2025-04-13',label:'W11',method:'滚动平销',metric:'4W',actual:100,prediction:110,baseline:110},
+    {id:'sp1',stage:'steady',model:'平销未结',activity:'steady|P',brand:'智界',asOf:'2025-04-21',settled:'2025-05-18',label:'W1',method:'滚动平销',metric:'4W',actual:null,prediction:100,baseline:100,pending:true},
+  ];
+  const ssp=WeightSearch.splitScope(steadyRows,{mode:'steady',allowSmallSample:true});
+  const sdiag=WeightSearch.diagnoseSamples(steadyRows,ssp,{mode:'steady'});
+  assert.equal(sdiag.train.length,2);
+  assert.equal(sdiag.validation.length,1);
+  assert.equal(sdiag.excluded.find(x=>x.model==='平销未结')?.reason,'4 周窗口尚未结算');
+});
