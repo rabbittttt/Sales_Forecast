@@ -10,17 +10,17 @@
   const section=window.self!==window.top?query.get('section'):null;
   const integrated=['single','overview','ledger','review','tuning'].includes(section);
   const live=integrated && location.protocol!=='file:';
-  let activeSection=section==='single'?'single':section==='ledger'||query.get('panel')==='cases'?'ledger':['overview','annual'].includes(query.get('lens'))?query.get('lens'):'matrix';
-  let previousView='matrix',returnTo=null,shownColumn='';
+  let activeSection=section==='single'?'single':section==='ledger'||query.get('panel')==='cases'?'ledger':['overview','matrix','annual'].includes(query.get('lens'))?query.get('lens'):'annual';
+  let previousView='annual',returnTo=null,shownColumn='';
   let ledgerAll=activeSection==='ledger';
   function send(type,values){
     if(integrated)parent.postMessage({type,values},location.protocol==='file:'?'*':location.origin);
   }
-  function applySection(next){
+  function applySection(next,opts={}){
     if(next==='back')next=previousView;
     if(next==='single'&&activeSection!=='single'){
       previousView=activeSection;
-      returnTo={timeline,windowStart,column:shownColumn,point:point.value,method:method.value,model:model.value,
+      returnTo={timeline,windowStart,column:opts?.syncColumn||shownColumn,point:point.value,method:method.value,model:model.value,
         page:pageIndex,y:window.scrollY,scrolls:['.fleet-strip','.heat-wrap','.impacts','#case-table .scroll'].map(selector=>{
           const node=document.querySelector(selector);
           return [selector,node?.scrollLeft||0,node?.scrollTop||0];
@@ -30,10 +30,10 @@
     for(const k of ['overview','matrix','annual','single','ledger'])document.body.classList.toggle('section-'+k,k===activeSection);
     ledger.open=activeSection==='ledger';
   }
-  function openSection(next){
+  function openSection(next,opts={}){
     const back=next==='back'&&returnTo;
     if(next==='ledger')ledgerAll=false;
-    applySection(next);
+    applySection(next,opts);
     if(back){
       timeline=back.timeline;windowStart=back.windowStart;point.value=back.point;
       method.value=back.method;model.value=back.model;pageIndex=back.page;
@@ -385,9 +385,11 @@
       }
       function overallCell(g,m){
         const pool=allCarRows.get(g.key+'|'+m)||[];
+        const activeCol=lab.column();
         let n=0,total=0,absErr=0,signedErr=0,jump=null;
         for(const rawRow of pool){
-          if(!jump||['D3 收盘','W1'].includes(rawRow.label))jump=rawRow;
+          if(rawRow.label===activeCol)jump=rawRow;
+          else if(!jump||((jump.label!==activeCol)&&['D3 收盘','W1'].includes(rawRow.label)))jump=rawRow;
           const p=lab.project(rawRow);
           if(p.mismatch||p.pending||p.skip||!Number.isFinite(p.actual)||!Number.isFinite(p.prediction))continue;
           n++;total+=p.actual;absErr+=Math.abs(p.prediction-p.actual);signedErr+=p.prediction-p.actual;
@@ -429,14 +431,14 @@
         (stage.value==='launch'&&methods.length===1?' · '+escape(methods[0]):'');
       const info=displayed+' 个活动 · '+columns.length+' 个'+(steady?'起报周':'时点')+' · 有效 '+scored+'/'+seen.size;
       matrixMeta=info;
-      const tools='<div class="heat-tools">'+strip+'<div class="measure">'+[['accuracy','准确率'],['error','偏差（台）']].map(([id,label])=>
+      const tools='<div class="heat-tools"><span class="matrix-hint">点击列头可同步切换上方折线图与全局时点</span><div class="measure">'+[['accuracy','准确率'],['error','偏差（台）']].map(([id,label])=>
         '<button data-measure="'+id+'" aria-pressed="'+(measure===id)+'">'+label+'</button>').join('')+'</div>'+
         '<div class="legend">'+legend.map(([tone,label])=>'<span><i class="'+tone+'"></i>'+escape(label)+'</span>').join('')+'</div></div>';
       const head='<thead><tr><th class="axis" rowspan="'+span+'">车型 / 活动</th>'+(stacked?'<th class="method-axis">方法</th>':'')+
         '<th class="overall-col" colspan="'+span+'" scope="colgroup" rowspan="'+(span===1?1:1)+'">全时点整体</th>'+
-        columns.map(c=>'<th colspan="'+span+'" scope="colgroup" data-col="'+escape(c.label)+'"'+(c.before?' class="closing"':'')+'>'+escape(c.label)+'</th>').join('')+'</tr>'+
+        columns.map(c=>'<th colspan="'+span+'" scope="colgroup" data-col="'+escape(c.label)+'" role="button" tabindex="0" title="点击将上方概览与下方拆解切换至 '+escape(c.label)+'" class="col-switch'+(c.before?' closing':'')+'">'+escape(c.label)+'</th>').join('')+'</tr>'+
         (span===1?'':'<tr>'+methods.map(m=>'<th class="overall-col" scope="col">'+escape(m)+'</th>').join('')+
-          columns.map(c=>methods.map(m=>'<th scope="col" data-col="'+escape(c.label)+'">'+escape(m)+'</th>').join('')).join('')+'</tr>')+'</thead>';
+          columns.map(c=>methods.map(m=>'<th scope="col" data-col="'+escape(c.label)+'" class="col-switch" role="button" tabindex="0" title="点击切换至 '+escape(c.label)+'">'+escape(m)+'</th>').join('')).join('')+'</tr>')+'</thead>';
       const foot=measure==='error'?'偏差 = 预测量 − 实绩量':'准确率 = 1 − 绝对偏差 ÷ 实绩，最低 0%';
       const basis=progress?'周期按自然日计算，取首次达到对应比例的收盘日　·　':
         columns.some(c=>c.before)?'同一收盘日的重复记录只计一次　·　':'';
@@ -445,16 +447,19 @@
         '<div class="scroll heat-wrap"><table class="matrix '+style+(columns.length>10?' compact':'')+'" aria-label="'+title+' · '+(measure==='error'?'偏差台数':'预测准确率')+'">'+
         head+body+'</table></div><p class="muted heat-foot">'+basis+foot+'　·　— 无记录</p>';
     }
-    const summary=lab.toolbar(activeSection==='single'?'':jump);
+    const summary=lab.toolbar(activeSection==='single'?'':jump,activeSection==='single'?'':strip);
     if(activeSection==='single')return summary+'<div class="panel"><div id="single" class="single"></div></div>';
     const content=activeSection==='matrix'?matrix:activeSection==='annual'?'<div id="annual">'+lab.annual()+'</div>':
       activeSection==='ledger'?'':'<div id="impact">'+lab.impact()+'</div>';
     return summary+'<section class="panel breakdown">'+viewTabs(matrixMeta)+content+'</section>';
   }
   function viewTabs(meta=''){
-    return '<nav class="views" aria-label="分析维度">'+[['matrix','车型 × 时点'],['overview','车型影响'],['annual','品牌 × 年度'],['ledger','回放明细']].map(([id,label])=>
+    const syncText=activeSection==='ledger'
+      ?'A 原始回放与当日留档'
+      :'<span class="sync-badge"><i class="plan-dot" style="--ink-plan:'+lab.activeInk()+'"></i><b>方案 '+lab.activeCode()+'</b> · <em>'+escape(lab.column())+'</em> · '+escape(lab.activeModeLabel())+(meta?' · '+escape(meta):'')+'</span>';
+    return '<nav class="views" aria-label="分析维度">'+[['annual','品牌 × 年度'],['overview','车型影响'],['matrix','车型 × 时点'],['ledger','回放明细']].map(([id,label])=>
       '<button data-view="'+id+'" aria-pressed="'+(activeSection===id)+'">'+label+'</button>').join('')+
-      (activeSection==='overview'?'':'<small>'+(activeSection==='ledger'?'A 原始回放与当日留档':(meta?escape(meta)+' · ':'')+lab.activeCode()+' · '+escape(lab.column()))+'</small>')+'</nav>';
+      '<small>'+syncText+'</small></nav>';
   }
   function unavailable(tools){
     lab.resetFocus();
@@ -553,6 +558,8 @@
     if(!dialog.open)dialog.showModal();dialog.scrollTop=0;
   }
   document.addEventListener('click',event=>{
+    const colHead=event.target.closest?.('th.col-switch[data-col]');
+    if(colHead){lab.selectColumn(colHead.dataset.col);return}
     const d=event.target.closest?.('button')?.dataset;
     if(d?.view){openSection(d.view);return}
     if(d?.period){ledgerAll=d.period==='all';pageIndex=0;renderCases();return}
@@ -607,6 +614,11 @@
     if(event.target.dataset.move){pageIndex+=Number(event.target.dataset.move);renderCases();saveFilters();return}
     if(event.target.hasAttribute('data-close'))el('detail').close();
     if(event.target.dataset.entry&&!event.target.classList.contains('heat'))drill(recordIndex.get(event.target.dataset.entry));
+  });
+  document.addEventListener('keydown',event=>{
+    if(!['Enter',' '].includes(event.key))return;
+    const colHead=event.target.closest?.('th.col-switch[data-col]');
+    if(colHead){event.preventDefault();lab.selectColumn(colHead.dataset.col)}
   });
   function renderCases(){
     if(ledger.open)el('case-table').innerHTML=cases();

@@ -359,9 +359,10 @@ const ComparisonLab=(()=>{
         '<button type="button" data-compare-method="'+m+'" aria-pressed="'+(m===focusRow.method)+'">'+m+
         ' <b>'+pct(volume?stat.checks[i].totalAccuracy:stat.values[i].accuracy)+'</b><small>净偏差 '+delta(stat.values[i].bias)+' 台</small></button>').join('')+'</div>';
     }
-    let timeControls='';
-    function toolbar(timing=timeControls){
+    let timeControls='',savedStrip='';
+    function toolbar(timing=timeControls,strip=savedStrip){
       timeControls=timing;
+      savedStrip=strip;
       const s=current(),ids=enabled(s),plans=comparisonRows();
       const waiting=(r,i)=>i&&!r.skip&&!r.mismatch&&!get(r,i);
       const complete=i=>!cohort.some(r=>waiting(r,i));
@@ -441,7 +442,8 @@ const ComparisonLab=(()=>{
         '<details class="stability"><summary>样本与诊断</summary>'+extra.join('')+'</details>',
         notes.length?'<span class="sample-status">'+notes.join(' · ')+'</span>':'',
         timing,
-        mismatch?'<span class="high">A 核对异常，排除 '+mismatch+' 条</span>':''
+        mismatch?'<span class="high">A 核对异常，排除 '+mismatch+' 条</span>':'',
+        strip?'<div class="timeline-bridge">'+strip+'</div>':''
       ].filter(Boolean).join('');
       return '<section class="summary-panel">'+tools+'<div class="overview-grid"><div class="plan-list">'+
         '<div class="fleet fleet-head">'+(overview?.switcher||'')+'<strong>'+escape(s.column)+'</strong></div>'+
@@ -1440,6 +1442,7 @@ const ComparisonLab=(()=>{
       const canJoint=!isSteadyStage&&historyRows.some(isQuick);
       const brands=[...new Set(targetRows.filter(v=>isSteadyStage||v.label===r.label||(canJoint&&isQuick(v))).map(Portfolio.brand))]
         .sort((a,b)=>a.localeCompare(b,'zh-CN'));
+      const inspecting=Boolean(saved);
       const results=new Map();
       const sampleSigOf=cs=>cs?JSON.stringify([cs.train||[],cs.validation||[],cs.helpers||[]]):'';
       const key=(g,b,obj='volume',h='single',sm='only',strategy='direct',cs='')=>JSON.stringify([g,b,obj,h,sm,strategy,cs]);
@@ -1449,11 +1452,13 @@ const ComparisonLab=(()=>{
         if(t.metric!==r.metric||t.method!==r.method)return false;
         return (canJoint&&t.horizon==='key')||(isSteadyStage&&['steady','steadySuite'].includes(t.mode));
       };
-      const compatible=matches(saved);
-      for(const t of current().searches){
-        if(matches(t))results.set(key(t.group,t.brand||'',t.objective||'volume',t.horizon||'single',t.scopeMode||'only',t.strategy,sampleSigOf(t.customSamples)),t);
+      const compatible=inspecting&&matches(saved);
+      if(inspecting){
+        for(const t of current().searches){
+          if(matches(t))results.set(key(t.group,t.brand||'',t.objective||'volume',t.horizon||'single',t.scopeMode||'only',t.strategy,sampleSigOf(t.customSamples)),t);
+        }
+        if(compatible)results.set(key(saved.group,saved.brand||'',saved.objective||'volume',saved.horizon||'single',saved.scopeMode||'only',saved.strategy,sampleSigOf(saved.customSamples)),saved);
       }
-      if(compatible)results.set(key(saved.group,saved.brand||'',saved.objective||'volume',saved.horizon||'single',saved.scopeMode||'only',saved.strategy,sampleSigOf(saved.customSamples)),saved);
       const stageList=['small','launch','steady'].filter(st=>data.stages[st]);
       const stageSlot=configuredSlot(tab)||tab||1;
       const stagePackHtml='<div class="search-stage-pack" aria-label="方案 '+codes[stageSlot]+' 全阶段配置进度">'+
@@ -1463,9 +1468,11 @@ const ComparisonLab=(()=>{
           return '<span class="stage-pill'+(cur?' current':'')+(done?' configured':'')+'">'+
             escape(data.stages[st])+' '+(done?'✓已配':cur?'当前·未配':'未配')+'</span>';
         }).join('')+'</div>';
+      const drawerTitle=inspecting?'方案 '+codes[tab]+' 寻优详情':(current().configs[1]||current().configs[2]?'新建历史寻优':'历史寻优');
+      const manualLabel=inspecting?'手动微调方案 '+codes[tab]:'手动调参';
       editor.classList.add('seeking');
-      editor.innerHTML='<div class="search-panel"><div class="drawer-title"><h2 id="editTitle">历史寻优</h2>'+
-        '<div class="comparison-tools">'+(saved?'<button data-manual>手动调参</button>':'')+
+      editor.innerHTML='<div class="search-panel"><div class="drawer-title"><h2 id="editTitle">'+escape(drawerTitle)+'</h2>'+
+        '<div class="comparison-tools">'+(inspecting?'<button data-manual>'+escape(manualLabel)+'</button>':'')+
         '<button data-dismiss>关闭</button></div></div><div class="drawer-content">'+
         '<div class="search-scope"><strong>'+escape(label)+'</strong><span>'+escape([year||'全部年度',model].filter(Boolean).join(' · '))+'</span></div>'+
         stagePackHtml+
@@ -1572,7 +1579,8 @@ const ComparisonLab=(()=>{
       }
       function comparison(test,after){
         if(!after)return '';
-        const other=[...results.values()].reverse().find(t=>
+        const pool=[...current().searches.filter(Boolean),...results.values()].reverse();
+        const other=pool.find(t=>
           t.group===test.group&&(t.strategy||'direct')===(test.strategy||'direct')&&(t.objective||'volume')===(test.objective||'volume')&&
           (t.horizon||'single')===(test.horizon||'single')&&
           (t.brand!==test.brand||(t.scopeMode||'only')!==(test.scopeMode||'only'))&&t.candidate);
@@ -2370,7 +2378,8 @@ const ComparisonLab=(()=>{
       if('cancel' in d){const j=jobs.get(visible()+d.cancel);if(j)j.cancelled=true}
       if(btn.classList.contains('heat')){
         s.selected=d.entry;s.column=d.column;
-        if(openSection)openSection('single');else redraw();
+        const syncCol=btn.classList.contains('overall')?undefined:d.column;
+        if(openSection)openSection('single',{syncColumn:syncCol});else redraw();
       }
     });
     return {savedButton:()=>savedPlans?.button()||'',hasValidation:()=>current().validation,
@@ -2378,6 +2387,9 @@ const ComparisonLab=(()=>{
       resetFocus(){cohort=[];focusRow=null;current().selected=null},
       project,choose,toolbar,revealCutoff,inValidation,impact,annual:()=>annual,
       focus:()=>focusRow,column:()=>current().column,activeCode:()=>codes[current().active],
+      activeInk:()=>inks[current().active],
+      activeModeLabel:()=>({weighted:'加权准确率',volume:'总量准确率',gain:'较 A 提升'})[fleet?.mode()]||'加权准确率',
+      selectColumn(col){const s=current();if(!col||s.column===col)return;s.column=col;s.selected=null;redraw()},
       clearValidation(){current().validation=false;store()},restoreIssue(label){current().column=label},
       clearSelection(keepColumn=false){current().selected=null;if(!keepColumn)current().column='';impactFilter='all'},
       hasRecord:id=>byId.has(id),selectRecord:id=>selectRecord(byId.get(id)),

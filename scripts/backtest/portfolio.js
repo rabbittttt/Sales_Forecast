@@ -114,7 +114,7 @@ const Portfolio=(()=>{
       const note=(source[0].stage==='steady'?'目标窗口开始年':'活动开始年')+' · 可比 / 记录'+
         ((points.some(p=>p.partial)||source.some(r=>plans.some(i=>waiting(r,i))))?' · * 未算完':'');
       const annual='<div class="fleet annual"><div class="fleet-head"><b>'+escape(column)+' · 方案 '+codes[active]+
-        '</b><small>'+note+'</small>'+(filtered()?'<button type="button" data-fleet-reset>清除筛选</button>':'')+'</div>'+table+'</div>';
+        '</b><small>'+note+' · 点击任意格子同步筛选上方并下钻至车型影响</small>'+(filtered()?'<button type="button" data-fleet-reset>清除筛选</button>':'')+'</div>'+table+'</div>';
       const chart='<div class="fleet overview-plot">'+title+plot+'<small>可比活动数 · 各时点独立取样'+(points.some(p=>p.partial)?' · * 未算完':'')+'</small></div>';
       return {annual,chart,switcher};
     }

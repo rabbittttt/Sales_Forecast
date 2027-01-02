@@ -76,8 +76,11 @@ class ResearchUITests(unittest.TestCase):
                                      actual=actual, prediction=q, error=q-actual))
         data = dict(stages=report.STAGE, metrics=report.METRIC, rows=rows, archived=[], summary=[])
         page = self.page(report.render_view('测试', '', json.dumps(data)))
+        self.assertTrue(page.locator('.annual .fleet-table').is_visible())
+        self.assertEqual(page.locator('.views button').evaluate_all("els=>els.map(e=>e.dataset.view)"),
+                         ['annual', 'overview', 'matrix', 'ledger'])
+        page.locator('[data-view=matrix]').click()
         self.assertTrue(page.locator('.matrix').is_visible())
-        self.assertEqual(page.locator('.views button').first.get_attribute('data-view'), 'matrix')
         self.assertIn('D3 收盘', page.locator('.scope-label').inner_text())
         self.assertIn('同批 3 场', page.locator('.launch-pair').inner_text())
         self.assertIn('90%', page.locator('[data-compare-method="进度法"]').inner_text())
@@ -461,6 +464,7 @@ class ResearchUITests(unittest.TestCase):
         page.locator('#search-use-c').click()
         self.assertIn('验证未通过', page.locator('[data-plan="2"]').inner_text())
         self.assertEqual(page.locator('[data-plan="1"]').count(), 0)
+        page.locator('[data-view=matrix]').click()
         self.assertEqual(page.locator('.matrix tbody').count(), 3)
         page.locator('[data-config="2"]').click()
         self.assertTrue(page.locator('#search-use-c').is_disabled())
@@ -941,6 +945,7 @@ class ResearchUITests(unittest.TestCase):
         page = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
         # In matrix view, verify the new 全时点整体 column shows overall accuracy across all 4 cutoffs.
         # Actual sum=40000, absErr=2000+1000+500+200=3700 -> 1 - 3700/40000 = 90.75 -> 90.8%
+        page.locator('[data-view=matrix]').click()
         self.assertIn('全时点整体', page.locator('.matrix thead').inner_text())
         rx_row = page.locator('.matrix tbody').filter(has_text='智界 RX 2027款')
         self.assertIn('90.8%', rx_row.locator('.overall-col .heat.overall').inner_text())
@@ -1019,6 +1024,7 @@ class ResearchUITests(unittest.TestCase):
         page = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
         # Open search from relative column '结束前7天' — joint search must stay enabled!
         page.select_option('#brand', '智界')
+        page.locator('[data-view=matrix]').click()
         rel_cell = page.locator('.matrix thead th').filter(has_text='结束前7天')
         if rel_cell.count():
             page.locator('.matrix tbody td[data-col="结束前7天"]').first.click()
@@ -1415,4 +1421,76 @@ class ResearchUITests(unittest.TestCase):
         page.locator('[data-clear-plan="1"]').click()
         self.assertEqual(page.locator('[data-plan="1"]').count(), 0)
         self.assertEqual(page.locator('.plan-action-bar').count(), 0)
+
+    def test_search_vs_detail_separation_and_bidirectional_cutoff_linkage(self):
+        import json
+        import report
+        import study
+
+        version = study.version()
+        rows = []
+        for month in range(1, 9):
+            start = f'2025-{month:02d}'
+            brand = '智界' if month <= 5 else '问界'
+            for day in (1, 3, 7):
+                rows.append(dict(
+                    id=f'{month}-{day}', stage='launch', model=f'车{month}', activity=f'活动{month}',
+                    brand=brand, start=start+'-01', end=start+'-20', cutoff=start+f'-0{day}', asOf=start+f'-0{day+1}',
+                    settled=start+'-20', day=day, label=f'D{day} 收盘', method='进度法', metric='gross',
+                    actual=100, prediction=120, baseline=120, error=20, params=version,
+                    referenceKey='[["老参考A"]]'
+                ))
+        data = dict(stages=report.STAGE, metrics=report.METRIC, rows=rows, archived=[], summary=[],
+                    inputs=dict(key='test', points={r['cutoff']: 1 for r in rows}))
+        mock = """<script>
+        ComparisonReplay.create=()=>({
+          schemas:new Map([['launch.small_progress',{defaults:{tier:.5,price:.5},labels:{tier:'档位',price:'价格'}}]]),
+          async calculate(r,cfg){
+            const swapped=cfg.scores?.['launch.small_progress']?.tier>50;
+            return {'进度法/gross':{prediction:swapped?100:120,referenceKey:swapped?'[["新优选车"]]':r.referenceKey}};
+          }
+        });
+        </script>"""
+        marker = '<script>const engineVersion='
+        page = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
+        # 1) Default landing tab is 品牌 × 年度, order is macro -> micro.
+        self.assertEqual(page.locator('.views button').evaluate_all("els=>els.map(e=>e.dataset.view)"),
+                         ['annual', 'overview', 'matrix', 'ledger'])
+        self.assertTrue(page.locator('.annual .fleet-table').is_visible())
+        # Clicking a brand cell drills down into 车型影响 and syncs #brand.
+        page.locator('.fleet-table tbody tr').filter(has_text='智界').locator('button').first.click()
+        self.assertEqual(page.locator('#brand').input_value(), '智界')
+        self.assertTrue(page.locator('.impacts').is_visible())
+        page.select_option('#brand', '')
+        # 2) Matrix column header click syncs top chart, scope label, sync badge, and 全时点整体 jump target.
+        page.locator('[data-view=matrix]').click()
+        page.locator('th.col-switch[data-col="D7 收盘"]').click()
+        self.assertIn('D7 收盘', page.locator('.scope-label').inner_text())
+        self.assertIn('D7 收盘', page.locator('.sync-badge').inner_text())
+        page.locator('.matrix .heat.overall').first.click()
+        self.assertIn('D7 收盘', page.locator('.single-kpi-card.actual').text_content())
+        page.locator('[data-view=back]').click()
+        # Clicking concrete matrix cell D1 收盘 -> single opens on D1 -> back keeps D1 synced!
+        page.locator('.matrix tbody td[data-col="D1 收盘"] button.heat').first.click()
+        self.assertIn('D1 收盘', page.locator('.single-kpi-card.actual').text_content())
+        page.locator('[data-view=back]').click()
+        self.assertIn('D1 收盘', page.locator('.scope-label').inner_text())
+        self.assertIn('D1 收盘', page.locator('.sync-badge').inner_text())
+        # 3) Search Detail B vs New Historical Search are completely distinct drawers.
+        page.locator('[data-optimize]').click()
+        page.locator('#search-run').click()
+        page.locator('#search-use:enabled').click()
+        page.locator('[data-config="1"]').click()
+        self.assertIn('方案 B 寻优详情', page.locator('#editTitle').inner_text())
+        self.assertGreater(page.locator('.search-check').count(), 0)
+        page.locator('#parameters [data-dismiss]').click()
+        page.locator('[data-optimize]').click()
+        self.assertIn('新建历史寻优', page.locator('#editTitle').inner_text())
+        self.assertEqual(page.locator('.search-check').count(), 0)
+        self.assertTrue(page.locator('[data-sample-manifest]').evaluate('el=>el.open'))
+        # 4) Verify no horizontal overflow on desktop & narrow mobile.
+        page.locator('#parameters [data-dismiss]').click()
+        for width in (1440, 390):
+            page.set_viewport_size(dict(width=width, height=860))
+            self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
 
