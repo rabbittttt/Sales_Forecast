@@ -403,7 +403,7 @@ const ComparisonLab=(()=>{
           :'';
         return '<button data-plan="'+i+'" style="--plan:'+inks[i]+'" aria-pressed="'+(s.active===i)+'">'+
           '<span class="plan-code">'+codes[i]+'</span><span class="plan-id">'+escape(name)+
-          (stat.count?'<small>预测 '+num(stat.total+v.bias)+' · 实绩 '+num(stat.total)+'</small><small>净偏差 '+delta(v.bias)+' 台</small>':
+          (stat.count?'<small>预测 '+num(stat.total+v.bias)+' · 实绩 '+num(stat.total)+' · 净偏差 '+delta(v.bias)+' 台</small>':
             '<small>'+(!done?'当前时点待试算':'暂无可比活动')+'</small>')+refStatLine+'</span>'+
           '<span class="plan-score"><b>'+pct(rate(k))+'</b><small class="'+(change>0?'improved':change<0?'worse':'')+'">'+
           (i?(change===null?'暂无可比结果':delta(change)+' 个百分点'):(standalone?'A 单独 · ':'')+'可比 '+stat.count+'/'+cohort.length)+
@@ -413,15 +413,19 @@ const ComparisonLab=(()=>{
       const primary=s.active||ids[1]||1;
       const suiteSlot=configuredSlot(primary);
       const shortcut=savedPlans&&data.inputs
-        ?'<button data-compare>对比评分规则</button>':'';
-      const filter=s.searches.some(Boolean)?'<button data-validation aria-pressed="'+s.validation+'">'+(s.validation?'仅留出验证活动':'全部历史活动')+'</button>':'';
+        ?'<button data-compare class="btn-subtle">对比评分规则</button>':'';
+      const filter=s.searches.some(Boolean)?'<button data-validation class="btn-subtle" aria-pressed="'+s.validation+'">'+(s.validation?'仅留出验证活动':'全部历史活动')+'</button>':'';
+      const subtleTools=(savedPlans?.button()||'')+filter+shortcut;
+      const primaryTools=(data.inputs&&focusRow?'<button data-optimize="'+(add||primary)+'" class="btn-accent">历史寻优</button>':'')+
+        (ids.length>1?'<button data-config="'+primary+'">'+(s.searches[primary]?'寻优详情 '+codes[primary]:'调整方案 '+codes[primary])+'</button>':'')+
+        (add?'<button data-config="'+add+'" class="main add-plan">＋ 新建方案 '+codes[add]+'</button>':'');
       const tools='<div class="comparison-tools"><span class="scope-label">'+escape(fleet?.caption(model)||'全部')+' · '+escape(focusRow?.method)+' · '+escape(s.column)+'</span>'+
-        '<div class="run-controls">'+(savedPlans?.button()||'')+filter+shortcut+
-        (data.inputs&&suiteSlot?'<button type="button" data-export-suite="'+suiteSlot+'">导出方案 '+codes[suiteSlot]+' 全阶段</button>':'')+
-        (data.inputs&&focusRow?'<button data-optimize="'+(add||primary)+'">历史寻优</button>':'')+
-        (ids.length>1?'<button data-config="'+primary+'">'+(s.searches[primary]?'寻优详情 '+codes[primary]:'调整方案 '+codes[primary])+'</button><button data-run="quick">快速试算</button><button data-run="full">完整回测</button>':'')+
-        (add?'<button data-config="'+add+'" class="main add-plan">＋ 新建方案 '+codes[add]+'</button>':'')+'</div></div>';
+        '<div class="run-controls">'+subtleTools+(subtleTools&&primaryTools?'<span class="tool-sep" aria-hidden="true"></span>':'')+primaryTools+'</div></div>';
       const pairSwitch=ids.length>1?'<button data-common aria-pressed="'+s.common+'">'+(ids.length===3?'三':'两')+'方案同样本</button>':'';
+      const moreActions=[
+        ids.length>1?'<button data-run="quick" class="btn-subtle">快速试算</button><button data-run="full" class="btn-subtle">完整回测</button>':'',
+        data.inputs&&suiteSlot?'<button type="button" data-export-suite="'+suiteSlot+'" class="btn-subtle">导出方案 '+codes[suiteSlot]+' 全阶段</button>':''
+      ].filter(Boolean).join('');
       const sameTrials=ids.length===3&&sameConfig(s.configs[1],s.configs[2]);
       const notes=[sameTrials?'B、C 试算参数相同':'',s.searches.some(Boolean)?
         (s.validation?'仅留出活动 · 多方案取交集':'全部历史 · 含训练样本'):''].filter(Boolean);
@@ -430,7 +434,8 @@ const ComparisonLab=(()=>{
         '<div class="fleet fleet-head">'+(overview?.switcher||'')+'<strong>'+escape(s.column)+'</strong></div>'+
         '<div class="plan-row">'+summary+'</div>'+(ids.length===1?launchMethods():'')+'</div>'+(overview?.chart||'')+'</div>'+
         impactLine(s.searches[s.active],s.active)+
-        '<div class="more-stats">'+pairSwitch+filterText+'<details class="stability"><summary>样本与诊断</summary>'+extra.join('')+'</details>'+timing+'</div>'+
+        '<div class="more-stats">'+pairSwitch+filterText+'<details class="stability"><summary>样本与诊断</summary>'+extra.join('')+'</details>'+
+        (moreActions?'<span class="more-actions">'+moreActions+'</span>':'')+timing+'</div>'+
         (mismatch?'<p class="high">A 核对异常，排除 '+mismatch+' 条</p>':'')+'<div id="job-status" role="status"></div></section>';
     }
     function impact(){
@@ -807,17 +812,17 @@ const ComparisonLab=(()=>{
       const accTone=score=>score==null?'missing':score>=95?'best':score>=85?'good':score>=70?'fair':score>=50?'poor':'crit';
       const workbenchControls=integrated?
         '<div class="single-workbench-bar">'+
-          '<div class="single-nav-controls"><button data-view="back">← 返回</button>'+
-            '<button type="button" data-car-step="-1" title="上一款">‹ 上一款</button>'+
+          '<div class="single-nav-controls"><button data-view="back" class="btn-subtle">← 返回</button>'+
+            '<button type="button" data-car-step="-1" class="btn-subtle" title="上一款">‹ 上一款</button>'+
             '<select data-single-car aria-label="切换车型">'+carList.map(c=>'<option value="'+escape(c.key)+'"'+(c.key===activeCarKey?' selected':'')+'>'+escape(c.model)+'</option>').join('')+'</select>'+
-            '<button type="button" data-car-step="1" title="下一款">下一款 ›</button>'+
+            '<button type="button" data-car-step="1" class="btn-subtle" title="下一款">下一款 ›</button>'+
             jobBadge+
           '</div>'+
           '<div class="single-actions">'+
             '<button type="button" data-config="'+(active||1)+'" data-config-scope="single" class="main">本车试算</button>'+
-            (isTrial(active)?'<button data-discard="'+active+'">撤销本车试算</button><button data-promote="'+active+'">'+
+            (isTrial(active)?'<button data-discard="'+active+'" class="btn-subtle">撤销本车试算</button><button data-promote="'+active+'">'+
               (s.configs[active]?'替换 '+codes[active]+' 并':'')+'验证全系</button>':'')+
-            '<button type="button" data-entry="'+escape(r.id)+'">原始回放</button>'+
+            '<button type="button" data-entry="'+escape(r.id)+'" class="btn-subtle">原始回放</button>'+
           '</div>'+
         '</div>'+
         carOverallHtml(cutoffs,ids,s)+
@@ -1541,7 +1546,7 @@ const ComparisonLab=(()=>{
         return '<p class="search-cross">与'+escape(otherLabel)+'的'+(isSteady?'候选参数':'候选权重')+(same?'相同':'不同')+
           ' · 验证'+(isSteady?'窗口':'活动')+'重合 '+overlap+(isSteady?' 个':' 场')+'</p>';
       }
-      function sampleManifestHtml(){
+      function sampleManifestHtml(omitted=0){
         const diag=WeightSearch.diagnoseSamples(source,split,{mode:searchMode(),joint:isJoint,borrowRows:isBoost?trainingPool:null,brand:population.value});
         const showBrand=!population.value||isBoost;
         const helperList=isBoost?diag.helpers:[];
@@ -1567,7 +1572,7 @@ const ComparisonLab=(()=>{
           '<td class="sample-reason">'+escape(detail)+'</td></tr>').join('');
         const labelParts=['训练 '+diag.train.length,'验证 '+diag.validation.length];
         if(helperList.length)labelParts.push('借力 '+helperList.length);
-        if(diag.excluded.length)labelParts.push('未纳入 '+diag.excluded.length);
+        if(diag.excluded.length)labelParts.push('未纳入 '+diag.excluded.length+(omitted>0?'（含 '+omitted+' 未结算）':''));
         const bar='<div class="sample-manifest-bar"><span>可切换可比样本的训练 / 验证 / 不参与状态（不可比记录不可纳入）</span>'+
           (customRoles?'<button type="button" data-sample-reset>恢复自动分组</button>':'')+'</div>';
         return '<details class="search-samples" data-sample-manifest'+(reason||manifestOpen?' open':'')+'>'+
@@ -1586,7 +1591,7 @@ const ComparisonLab=(()=>{
         const after=isSteadyParams||g==='suite'?rawCandidate:rawCandidate?.scores?.[g];
         const omitted=split.eligible-split.train.length-split.validation.length;
         const sizes='训练 '+split.train.length+' '+unit+' · 独立验证 '+split.validation.length+' '+unit;
-        const block=(title,b)=>{
+        const block=(title,b,wlHtml='')=>{
           if(!b.count)return '<div><strong>'+title+' · 范围内 0 '+unit+'</strong><small>仅借用已结算历史拟合</small></div>';
           const baseScore=obj==='equal'?(b.scoreBase??b.equalBase??b.base):b.base;
           const candScore=obj==='equal'?(b.scoreAccuracy??b.equalAccuracy??b.accuracy):b.accuracy;
@@ -1597,7 +1602,7 @@ const ComparisonLab=(()=>{
           ].filter(Boolean).join(' · ');
           return '<div><strong>'+title+' · '+b.count+' '+unit+'</strong><small>'+escape(b.from||'—')+' 至 '+escape(b.to||'—')+
             '</small><b>'+pct(baseScore)+' → '+pct(candScore)+'</b>'+secondary+
-            (changeMeta?'<small>'+changeMeta+'</small>':'')+'</div>';
+            (changeMeta?'<small>'+changeMeta+'</small>':'')+wlHtml+'</div>';
         };
         const scopeName=[model||population.value||'鸿蒙智行全系',year].filter(Boolean).join(' · ');
         const scope=escape(scopeName);
@@ -1631,13 +1636,12 @@ const ComparisonLab=(()=>{
           :'<div class="search-focus"><strong>本品牌专项 · '+escape(test.focus.brand)+'</strong><span>当前切分范围内暂未落入已结算的本品牌样本</span></div>'):'';
         const checkAcc=check?(obj==='equal'?(check.scoreAccuracy??check.equalAccuracy??check.accuracy):check.accuracy):null;
         const checkGain=check?(obj==='equal'?(check.scoreGain??check.equalGain??check.gain):check.gain):null;
+        const wlHtml=number(checkAcc)?'<small class="check-wl"><span class="improved">改善 '+check.win+'</span> · 持平 '+check.tie+' · <span class="worse">恶化 '+check.loss+' '+unit+'</span></small>':'';
         const summary=test?'<p>'+scope+(test.merged?' · 合并复算':' · 已试 '+test.tried+' 组')+(test.rounds>1?'（'+test.rounds+' 轮）':'')+(test.tied>1?' · 训练最优并列 '+test.tied+' 组':'')+
-          ' · '+metricLabel+'（现行 → 候选）</p><div class="search-check">'+block('训练',test.train)+block('独立验证',check)+'</div>'+
-          (number(checkAcc)?'<p>验证集 <span class="improved">改善 '+check.win+' '+unit+'</span> · 持平 '+check.tie+' '+unit+' · <span class="worse">恶化 '+check.loss+' '+unit+'</span></p>':'')+
+          ' · '+metricLabel+'（现行 → 候选）</p><div class="search-check">'+block('训练',test.train)+block('独立验证',check,wlHtml)+'</div>'+
           refSpotlightHtml(test)+focusCard+referenceEvidence(test)+comparison(test,after)+searchEvidence(test):
           '<p>'+scope+' · '+sizes+(useReverse()?'':' · 首轮候选 '+candidateCount+' 组')+'</p>';
-        note.innerHTML='<div class="search-method">'+methodText+'</div>'+steadyWarn+boostNotice+customNotice+smallNotice+summary+
-          (omitted>0?'<small>验证起报前尚未结算 '+omitted+' '+unit+'，已排除</small>':'')+sampleManifestHtml();
+        note.innerHTML='<div class="search-method">'+methodText+'</div>'+steadyWarn+boostNotice+customNotice+smallNotice+summary+sampleManifestHtml(omitted);
         const detailsEl=note.querySelector('[data-sample-manifest]');
         if(detailsEl)detailsEl.ontoggle=()=>{manifestOpen=detailsEl.open};
         const slotStatusLines=[];
@@ -1685,8 +1689,8 @@ const ComparisonLab=(()=>{
         if(retained.length)sections.push(parameterTable('保留参数',retained));
         const suiteSlot=configuredSlot(tab);
         const exportBar=(after||suiteSlot)?'<div class="search-export-bar">'+
-          (after?'<button type="button" data-export-candidate>导出候选清单</button>':'')+
-          (suiteSlot?'<button type="button" data-export-suite="'+suiteSlot+'">导出方案 '+codes[suiteSlot]+' 全阶段</button>':'')+
+          (after?'<button type="button" data-export-candidate class="btn-subtle">导出候选清单</button>':'')+
+          (suiteSlot?'<button type="button" data-export-suite="'+suiteSlot+'" class="btn-subtle">导出方案 '+codes[suiteSlot]+' 全阶段</button>':'')+
           '</div>':'';
         const weightsEl=el('search-weights');
         weightsEl.innerHTML=exportBar+slotStatusHtml+sections.join('');
@@ -1827,12 +1831,12 @@ const ComparisonLab=(()=>{
         '<div class="measure"><button type="button" data-trial="1" aria-pressed="'+(tab===1)+'">方案 B</button>'+
         '<button type="button" data-trial="2" aria-pressed="'+(tab===2)+'">方案 C</button></div>'+
         '<div class="drawer-content">'+banner+'<section class="drawer-ref-live" data-drawer-refs hidden></section>'+fields(drafts[tab],stage,singleMode)+'</div>'+
-        '<div class="drawer-end"><p role="alert" class="high"></p><div class="comparison-tools"><button type="button" data-default>恢复现行参数</button>'+
+        '<div class="drawer-end"><p role="alert" class="high"></p><div class="comparison-tools drawer-links"><button type="button" data-default>恢复现行参数</button>'+
         (!singleMode?'<button type="button" data-export-plan>导出权重清单</button><button type="button" data-export-suite="'+tab+'">导出全阶段参数包</button>':'')+
-        (removable?'<button type="button" data-drop>移除方案 '+codes[tab]+'</button>':'')+'</div>'+
+        (removable?'<button type="button" data-drop class="danger-link">移除方案 '+codes[tab]+'</button>':'')+'</div>'+
         (singleMode
-          ?'<p class="muted">仅试算本车（不影响全系）· 关键截点含当前截点及 '+(stage==='steady'?'W1–W4':'D1、3、7、14、21、28')+'</p>'
-          :'<p class="muted">全系 · 快速试算含当前截点及 '+(stage==='steady'?'W1–W4':'D1、3、7、14、21、28')+'</p>')+
+          ?'<p class="muted drawer-hint">仅试算本车 · 关键截点含当前及 '+(stage==='steady'?'W1–W4':'D1/3/7/14/21/28')+'</p>'
+          :'<p class="muted drawer-hint">全系 · 快速试算含当前及 '+(stage==='steady'?'W1–W4':'D1/3/7/14/21/28')+'</p>')+
         '<div class="run-controls">'+actions+'</div></div></form>';
       const form=editor.querySelector('form');
       const updateGroupBadges=()=>{
