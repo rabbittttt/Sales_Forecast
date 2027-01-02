@@ -52,7 +52,8 @@ try {
     const [, sha, ref, previous] = line.split(' ');
     if (!ref.startsWith('refs/heads/') || /^0+$/.test(sha) || checked.has(sha)) continue;
     const changed = /^0+$/.test(previous) ? null : git('diff','--name-only',previous,sha,'--',
-      'scripts/backtest/report_job.py','scripts/generate_html/templates','scripts/generate_html/tests','.githooks','.github/workflows');
+      'scripts/backtest/report_job.py','scripts/backtest/*.js','scripts/backtest/*.html',
+      'scripts/generate_html/templates','scripts/generate_html/tests','.githooks','.github/workflows');
     if (changed === '') continue;
     const reportFiles = new Set(['scripts/backtest/report_job.py', 'scripts/generate_html/tests/test_report_route.py']);
     const paths = changed?.split(/\r?\n/);

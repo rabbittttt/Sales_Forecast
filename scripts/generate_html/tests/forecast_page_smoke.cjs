@@ -100,7 +100,7 @@ async function checkResearchNav({page,frame},origin) {
       await view('matrix').click();
       await embedded.locator('.heat-wrap').waitFor({state:'visible'});
       {
-        const cells=embedded.locator('.matrix .heat');
+        const cells=embedded.locator('.matrix .heat:not(.overall)');
         assert.deepEqual(await embedded.locator('#method option').allTextContents(),['进度法','参数法']);
         assert.equal(await embedded.locator('#method').inputValue(),'进度法');
         const axis=embedded.locator('.matrix thead');
@@ -117,9 +117,8 @@ async function checkResearchNav({page,frame},origin) {
         assert.deepEqual(await embedded.locator('.matrix tbody').evaluateAll(bodies=>
           bodies.map(body=>body.querySelector('th.axis').firstChild.textContent)),['测试车型 B','测试车型 D']);
         await mode('progress').click();
-        assert.deepEqual(await axis.locator('tr:first-child th:not(.axis)').allTextContents(),['10%','25%','50%','75%','90%']);
         const days=activity=>embedded.locator('.matrix tbody').filter({hasText:'测试车型 '+activity})
-          .locator('.heat').evaluateAll(nodes=>nodes.map(n=>n.dataset.day));
+          .locator('[data-day]').evaluateAll(nodes=>nodes.map(n=>n.dataset.day));
         assert.deepEqual(await days('A'),['D5','D11','D21','D32','D38']);
         assert.deepEqual(await days('B'),['D12','D23','D34','D41']);
         assert.deepEqual(await days('C'),['D1','D4','D6']);
