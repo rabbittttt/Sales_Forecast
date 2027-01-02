@@ -1494,3 +1494,91 @@ class ResearchUITests(unittest.TestCase):
             page.set_viewport_size(dict(width=width, height=860))
             self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
 
+    def test_single_model_homepage_reference_sync_inline_detail_and_stage_jump(self):
+        import json
+        import report
+        import study
+
+        version = study.version()
+        rows = []
+        for month in range(1, 9):
+            start = f'2025-{month:02d}'
+            brand = '智界' if month <= 5 else '问界'
+            rows.append(dict(
+                id=f'sm-{month}', stage='small', model=f'车{month}', activity=f'sm-{month}',
+                brand=brand, start=start+'-01', end=start+'-10', cutoff=start+'-03', asOf=start+'-04',
+                settled=start+'-10', day=3, label='D3 收盘', method='小订预测', metric='small_orders',
+                actual=100, prediction=110, baseline=110, error=10, params=version
+            ))
+            for day in (1, 3, 7):
+                ref_a = f'[["A参考_D{day}"]]'
+                rows.append(dict(
+                    id=f'la-{month}-{day}', stage='launch', model=f'车{month}', activity=f'la-{month}',
+                    brand=brand, start=start+'-01', end=start+'-20', cutoff=start+f'-0{day}', asOf=start+f'-0{day+1}',
+                    settled=start+'-20', day=day, label=f'D{day} 收盘', method='进度法', metric='gross',
+                    actual=100, prediction=120, baseline=120, error=20, params=version, referenceKey=ref_a
+                ))
+        data = dict(stages=report.STAGE, metrics=report.METRIC, rows=rows, archived=[], summary=[],
+                    inputs=dict(key='test', points={r['cutoff']: 1 for r in rows}))
+        mock = """<script>
+        ComparisonReplay.create=()=>({
+          schemas:new Map([
+            ['small',{defaults:{tier:.5,price:.5},labels:{tier:'档位',price:'价格'}}],
+            ['launch.small_progress',{defaults:{tier:.5,price:.5},labels:{tier:'档位',price:'价格'}}]
+          ]),
+          async calculate(r,cfg){
+            if(r.stage==='small')return {'小订预测/small_orders':{prediction:105}};
+            const swapped=cfg.scores?.['launch.small_progress']?.tier>50;
+            return {'进度法/gross':{
+              prediction:swapped?100:120,
+              referenceKey:swapped?`[["B参考_D${r.day}"]]`:r.referenceKey
+            }};
+          }
+        });
+        </script>"""
+        marker = '<script>const engineVersion='
+        page = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
+        # Step 1: Selecting a brand auto-advances from 品牌 × 年度 -> 车型影响.
+        page.select_option('#brand', '智界')
+        self.assertTrue(page.locator('.impacts').is_visible())
+        # Step 2: Create Plan B via search (D3), then drill into a single model 车1.
+        page.locator('[data-optimize]').click()
+        page.locator('#search-run').click()
+        page.locator('#search-use:enabled').click()
+        page.wait_for_function("()=>document.querySelector('[data-plan=\"1\"]')!==null")
+        # 智界's latest car 车5 is in the holdout validation set (so it stays visible under 仅留出验证).
+        page.select_option('#model', '车5')
+        # Single-model mode stays on homepage, switches tabs to [本车详情, 车型 × 时点, 回放明细],
+        # hides redundant .single-kpi-grid and .cutoff-row, and shows Plan A & B references directly on top cards!
+        self.assertEqual(page.locator('.views button').evaluate_all("els=>els.map(e=>e.dataset.view)"),
+                         ['car', 'matrix', 'ledger'])
+        self.assertEqual(page.locator('.single-kpi-grid').count(), 0)
+        self.assertEqual(page.locator('.cutoff-row').count(), 0)
+        self.assertIn('A参考_D3', page.locator('[data-plan="0"]').inner_text())
+        page.wait_for_function("()=>document.querySelector('[data-plan=\"1\"]')?.innerText.includes('B参考_D3')")
+        self.assertIn('B参考_D3', page.locator('#plan-refs').inner_text())
+        # Clicking D7 on the top line chart updates BOTH top Plan A/B reference cards AND bottom #plan-refs!
+        page.locator('.fleet-plot button').filter(has_text='D7').click()
+        page.wait_for_function("()=>document.querySelector('[data-plan=\"0\"]')?.innerText.includes('A参考_D7')")
+        page.wait_for_function("()=>document.querySelector('[data-plan=\"1\"]')?.innerText.includes('B参考_D7')")
+        self.assertIn('A参考_D7', page.locator('#plan-refs').inner_text())
+        self.assertIn('B参考_D7', page.locator('#plan-refs').inner_text())
+        # Clear single-model pill returns to multi-car 车型影响.
+        page.locator('[data-clear-model]').click()
+        self.assertEqual(page.locator('#model').input_value(), '')
+        self.assertTrue(page.locator('.impacts').is_visible())
+        # Clicking clickable blue car name in 车型 × 时点 opens single car analysis.
+        page.locator('[data-view=matrix]').click()
+        page.locator('th.car-link').first.click()
+        self.assertTrue(page.locator('body.section-single').is_visible())
+        page.locator('[data-view=back]').click()
+        # Clicking 小订 pill inside 历史寻优 jumps stage cleanly to 小订 and reopens search.
+        page.locator('[data-optimize]').click()
+        page.locator('.search-stage-pack [data-jump-stage="small"]').click()
+        page.wait_for_function("()=>document.querySelector('#stage')?.value==='small' && document.querySelector('#parameters')?.open")
+        self.assertIn('小订', page.locator('#search-scope, .search-scope').inner_text())
+        page.locator('#parameters [data-dismiss]').click()
+        for width in (1440, 390):
+            page.set_viewport_size(dict(width=width, height=860))
+            self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
+

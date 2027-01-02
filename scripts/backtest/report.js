@@ -26,8 +26,8 @@
           return [selector,node?.scrollLeft||0,node?.scrollTop||0];
         })};
     }
-    activeSection=['matrix','annual','ledger','single'].includes(next)?next:'overview';
-    for(const k of ['overview','matrix','annual','single','ledger'])document.body.classList.toggle('section-'+k,k===activeSection);
+    activeSection=['matrix','annual','ledger','single','car'].includes(next)?next:'overview';
+    for(const k of ['overview','matrix','annual','single','ledger','car'])document.body.classList.toggle('section-'+k,k===activeSection);
     ledger.open=activeSection==='ledger';
   }
   function openSection(next,opts={}){
@@ -132,6 +132,7 @@
     if(change==='stage'){
       choices(metric,byStage().map(r=>r.metric),null,data.metrics,businessLabel[stage.value]);
       point.value=method.value=model.value='';
+      if(activeSection==='car')applySection(el('brand').value?'overview':'annual');
     }
     const list=byMetric();
     choices(point,unique(list.map(r=>r.label)).sort(orderLabels),'全部时点');
@@ -141,6 +142,11 @@
     method.closest('label').hidden=names.length<2;
     if(['stage','metric','point'].includes(change))windowStart='';
     choices(model,list.filter(fleet.visible).map(r=>r.model),'全部活动');
+    if(!restoring){
+      if(change==='brand'&&el('brand').value&&activeSection==='annual')applySection('overview');
+      else if(change==='model'&&model.value&&['annual','overview'].includes(activeSection))applySection('car');
+      else if(change==='model'&&!model.value&&activeSection==='car')applySection(el('brand').value?'overview':'annual');
+    }
     el('stage-tabs').innerHTML=[...stage.options].map(o=>'<button data-stage="'+o.value+'" aria-pressed="'+o.selected+'">'+escape(o.textContent)+'</button>').join('');
     if(!restoring&&change!=='record')render();
   }
@@ -420,7 +426,10 @@
         if(windowStart&&!columns.some(c=>!c.before&&methods.some(m=>lookup(g,c,m).row)))return '';
         if(fleet.filtered()&&!columns.some(c=>methods.some(m=>{const r=lookup(g,c,m).row;return r&&fleet.visible(r)})))return '';
         displayed++;
-        const axis='<th scope="'+(stacked?'rowgroup':'row')+'" class="axis" rowspan="'+(stacked?2:1)+'">'+escape(g.model)+
+        const carPool=methods.flatMap(m=>allCarRows.get(g.key+'|'+m)||[]);
+        const carTarget=carPool.find(r=>r.label===lab.column())||carPool.find(r=>['D3 收盘','W1'].includes(r.label))||carPool[0];
+        const axisAttr=carTarget?' class="axis car-link" data-car-jump="'+escape(carTarget.id)+'" data-car-col="'+escape(carTarget.label)+'" role="button" tabindex="0" title="点击进入 '+escape(g.model)+' 单车分析"':' class="axis"';
+        const axis='<th scope="'+(stacked?'rowgroup':'row')+'"'+axisAttr+' rowspan="'+(stacked?2:1)+'">'+escape(g.model)+
           (!steady&&g.days?'<small>'+g.days+' 天</small>':'')+'</th>';
         if(stacked)return '<tbody>'+methods.map((m,i)=>'<tr>'+(i?'':axis)+'<th class="method-axis" scope="row">'+escape(m)+'</th>'+
           overallCell(g,m)+columns.map(c=>cell(g,c,m)).join('')+'</tr>').join('')+'</tbody>';
@@ -450,14 +459,19 @@
     const summary=lab.toolbar(activeSection==='single'?'':jump,activeSection==='single'?'':strip);
     if(activeSection==='single')return summary+'<div class="panel"><div id="single" class="single"></div></div>';
     const content=activeSection==='matrix'?matrix:activeSection==='annual'?'<div id="annual">'+lab.annual()+'</div>':
+      activeSection==='car'?'<div id="single" class="single single-inline"></div>':
       activeSection==='ledger'?'':'<div id="impact">'+lab.impact()+'</div>';
     return summary+'<section class="panel breakdown">'+viewTabs(matrixMeta)+content+'</section>';
   }
   function viewTabs(meta=''){
+    const singleMode=Boolean(model.value);
+    const items=singleMode
+      ?[['car','本车详情'],['matrix','车型 × 时点'],['ledger','回放明细']]
+      :[['annual','品牌 × 年度'],['overview','车型影响'],['matrix','车型 × 时点'],['ledger','回放明细']];
     const syncText=activeSection==='ledger'
       ?'A 原始回放与当日留档'
       :'<span class="sync-badge"><i class="plan-dot" style="--ink-plan:'+lab.activeInk()+'"></i><b>方案 '+lab.activeCode()+'</b> · <em>'+escape(lab.column())+'</em> · '+escape(lab.activeModeLabel())+(meta?' · '+escape(meta):'')+'</span>';
-    return '<nav class="views" aria-label="分析维度">'+[['annual','品牌 × 年度'],['overview','车型影响'],['matrix','车型 × 时点'],['ledger','回放明细']].map(([id,label])=>
+    return '<nav class="views" aria-label="分析维度">'+items.map(([id,label])=>
       '<button data-view="'+id+'" aria-pressed="'+(activeSection===id)+'">'+label+'</button>').join('')+
       '<small>'+syncText+'</small></nav>';
   }
@@ -558,9 +572,12 @@
     if(!dialog.open)dialog.showModal();dialog.scrollTop=0;
   }
   document.addEventListener('click',event=>{
+    const carJump=event.target.closest?.('th.car-link[data-car-jump]');
+    if(carJump){lab.openCar(carJump.dataset.carJump,carJump.dataset.carCol);return}
     const colHead=event.target.closest?.('th.col-switch[data-col]');
     if(colHead){lab.selectColumn(colHead.dataset.col);return}
     const d=event.target.closest?.('button')?.dataset;
+    if(d&&'clearModel' in d){model.value='';sync('model');return}
     if(d?.view){openSection(d.view);return}
     if(d?.period){ledgerAll=d.period==='all';pageIndex=0;renderCases();return}
     if(d?.comparable){
@@ -617,6 +634,8 @@
   });
   document.addEventListener('keydown',event=>{
     if(!['Enter',' '].includes(event.key))return;
+    const carJump=event.target.closest?.('th.car-link[data-car-jump]');
+    if(carJump){event.preventDefault();lab.openCar(carJump.dataset.carJump,carJump.dataset.carCol);return}
     const colHead=event.target.closest?.('th.col-switch[data-col]');
     if(colHead){event.preventDefault();lab.selectColumn(colHead.dataset.col)}
   });
