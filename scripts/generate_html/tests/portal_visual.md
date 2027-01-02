@@ -4,18 +4,25 @@
 
 ## 自动检查
 
-GitHub Actions 和本地推送前检查运行合成数据交互测试，再用 `portal_visual.cjs --functional` 通过真实门户代理检查车型选择、阶段切换、响应式菜单与键盘操作。标题栏截图仅供查看，样式、间距和截图差异不影响自动验收。以下像素比对仅供手动复查，人工确认设计变更后才更新浏览器截图基准。
+本地推送前仅检查本次提交涉及的 JavaScript 语法。GitHub 上的推送和拉取请求检查 Python 编译、JavaScript 语法和核心预测计算。仅改 Markdown 时跳过。
 
-在新电脑上从销量预测仓库根目录安装开发依赖并启用本仓库的钩子。已有其他钩子时先检查兼容性。
+需要完整验收时，在 GitHub Actions 的 Forecast regression tests 中选择 Run workflow。该模式运行全量单测、合成数据交互和真实门户代理测试。以下像素比对仅供手动复查，人工确认设计变更后才更新浏览器截图基准。
+
+在新电脑上从销量预测仓库根目录启用本仓库的钩子。已有其他钩子时先检查兼容性。
 
 ```powershell
-npm install --prefix .test_runtime --no-save --ignore-scripts --no-package-lock playwright@1.56.1 pngjs@7.0.0
 git config --local core.hooksPath .githooks
 ```
 
-推送涉及模板、测试、钩子或 CI 工作流的分支时，钩子会从本地 Git 创建临时检出，验证待推送的提交。依赖同级计划工作台仓库中已有的门户版本、共享 Python 和 Edge。失败时保留本地提交，修复后重新推送。界面与配套测试应一起推送，避免单独触发中间版本的验收。
+钩子直接读取待推送提交中的脚本，使用 Node.js 检查语法。失败时保留本地提交，修复后重新推送。
 
 ## 本地复验
+
+本地浏览器复验需先在仓库根目录安装开发依赖。
+
+```powershell
+npm install --prefix .test_runtime --no-save --ignore-scripts --no-package-lock playwright@1.56.1 pngjs@7.0.0
+```
 
 在当前销量预测仓库，把 `portal_visual_refs.json` 里的预测基准提交检出到 `.test_runtime/visual-baseline`。默认从同级的 `计划工作台` 目录读取固定门户提交；也可以通过 `PLANHUB_TEST_ROOT` 指向独立的干净检出，`FORECAST_VISUAL_BASELINE` 可覆盖预测基准目录。基准代码仅供验收，生产启动时不依赖计划工作台源码。
 

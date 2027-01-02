@@ -1,5 +1,10 @@
 name: Forecast regression tests
-on: [push, pull_request]
+on:
+  push:
+    paths-ignore: ['**/*.md']
+  pull_request:
+    paths-ignore: ['**/*.md']
+  workflow_dispatch:
 permissions:
   contents: read
 
@@ -21,22 +26,28 @@ jobs:
           node-version: "22"
       - run: python -m pip install -r ../../requirements.txt
       - run: python -m compileall -q core modules tools main.py server.py
-      - name: Check JavaScript templates
+      - name: Check forecast and research JavaScript
         run: |
-          foreach ($file in Get-ChildItem templates -Filter *.js) {
+          foreach ($file in Get-ChildItem -Path templates,../backtest -Filter *.js) {
             node --check $file.FullName
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+      - name: Check forecast calculations
+        if: github.event_name != 'workflow_dispatch'
+        run: python -m unittest tests.test_forecast_math tests.test_small_daily_reference
       - name: Run workbook fixtures and independent database contract tests
+        if: github.event_name == 'workflow_dispatch'
         env:
           ORDER_SOURCE_MODE: excel
         run: python -m unittest discover -s tests
       - name: Read portal reference version
+        if: github.event_name == 'workflow_dispatch'
         id: visual
         run: |
           $refs = Get-Content tests/portal_visual_refs.json -Raw | ConvertFrom-Json
           "portal=$($refs.portal)" >> $env:GITHUB_OUTPUT
       - uses: actions/checkout@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           repository: rabbittttt/PlanHub
           ref: ${{ steps.visual.outputs.portal }}
@@ -47,6 +58,7 @@ jobs:
             portal
             scripts
       - name: Test embedded forecast with synthetic data
+        if: github.event_name == 'workflow_dispatch'
         env:
           FORECAST_TEST_PYTHON: python
           FORECAST_SCREENSHOTS: ${{ runner.temp }}/forecast-screenshots
@@ -60,7 +72,7 @@ jobs:
           $env:PLANHUB_TEST_ROOT = (Resolve-Path ../../.test_runtime/planhub).Path
           node tests/portal_visual.cjs --functional
       - name: Save synthetic header screenshots
-        if: always()
+        if: always() && github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: forecast-header

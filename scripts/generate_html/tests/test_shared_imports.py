@@ -42,7 +42,17 @@ class SharedImportTests(TestCase):
         update = {"revision": 0, "record": self.record}
         headers = {"Content-Type": "application/json", "X-Forecast-Import": "1"}
         for site in ("cross-site", "same-site"):
-            self.assertEqual(self.request(update, headers={**headers, "Sec-Fetch-Site": site})[0], 403)
+            # Site checks run before the handler reads any body. Avoid closing
+            # a Windows socket with unread request bytes during rejection.
+            conn = HTTPConnection(*self.server.server_address, timeout=5)
+            try:
+                conn.request("POST", "/forecast/api/imports?model=A",
+                             headers={**headers, "Sec-Fetch-Site": site})
+                response = conn.getresponse()
+                self.assertEqual(response.status, 403)
+                response.read()
+            finally:
+                conn.close()
         self.assertEqual(self.request(update, headers={**headers, "Sec-Fetch-Site": "same-origin"})[0], 200)
         self.assertEqual(self.request()[1]["revision"], 1)
 
