@@ -323,6 +323,7 @@
     }
     const point=r.stage==='steady'?r.label+' · '+r.asOf+' 起报 · '+r.periodStart+' 至 '+r.periodEnd:r.cutoff+' · '+r.label;
     const hint=[r.model,point,r.method+' · '+data.metrics[r.metric],
+      r.ref&&('参考车 '+r.ref),
       '预测 '+num(r.prediction)+' 台　实绩 '+num(r.pending?null:r.actual)+' 台',
       error==null?status:'偏差 '+delta(error)+' 台'+(score==null?'':'　准确率 '+pct(score)),
       !r.pending&&r.reason].filter(Boolean).join('\n');

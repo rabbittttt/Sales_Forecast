@@ -173,10 +173,11 @@ const ComparisonLab=(()=>{
     const amount=(r,i)=>r.skip?null:i===0?baseline(r):item(r,i)?.prediction;
     function project(r){
       const i=state(r.stage).active;
-      if(r.mismatch)return {...r,prediction:null,error:null,reason:r.check};
-      if(!i||r.skip)return r;
+      if(r.mismatch)return {...r,prediction:null,error:null,ref:'',reason:r.check};
+      if(!i||r.skip)return {...r,ref:formatRefKey(r.referenceKey)};
       const entry=item(r,i),q=entry?.prediction??null;
       return {...r,prediction:q,error:number(q)&&number(r.actual)?q-r.actual:null,
+        ref:formatRefKey(entry?.referenceKey),
         waiting:!get(r,i),reason:r.skip||get(r,i)?.failure||entry?.reason||(!entry?'待试算':'')};
     }
     const byId=new Map(),byPoint=new Map(),closes=new Map();
@@ -387,10 +388,23 @@ const ComparisonLab=(()=>{
           ' 台　总量准确率 '+pct(check.totalAccuracy)+'　WAPE '+pct(check.wape)+'　出数率 '+coverage+' ('+produced+'/'+total+')'+
           (comparable?'　较前日换车 '+pct(changed*100/comparable)+' ('+changed+'/'+comparable+')':'')+
           (i&&stat.count?'　最近 '+stat.recentN+' 场 '+pct(check.recent)+'　逐场剔除后 '+(!done?'试算未完成':check.stable||'样本不足'):'')+'</div>');
+        let refTotal=0,refSwapped=0;
+        if(i){
+          for(const r of cohort){
+            const oldRef=r.referenceKey,newRef=references(r,i);
+            if(oldRef&&newRef){
+              refTotal++;
+              if(newRef!==oldRef)refSwapped++;
+            }
+          }
+        }
+        const refStatLine=i&&refTotal
+          ?'<small class="plan-ref-stat'+(refSwapped?' swapped':'')+'">'+(refSwapped?'较 A 换参考车 '+refSwapped+'/'+refTotal+' 场':'参考车同 A（'+refTotal+' 场）')+'</small>'
+          :'';
         return '<button data-plan="'+i+'" style="--plan:'+inks[i]+'" aria-pressed="'+(s.active===i)+'">'+
           '<span class="plan-code">'+codes[i]+'</span><span class="plan-id">'+escape(name)+
           (stat.count?'<small>预测 '+num(stat.total+v.bias)+' · 实绩 '+num(stat.total)+'</small><small>净偏差 '+delta(v.bias)+' 台</small>':
-            '<small>'+(!done?'当前时点待试算':'暂无可比活动')+'</small>')+'</span>'+
+            '<small>'+(!done?'当前时点待试算':'暂无可比活动')+'</small>')+refStatLine+'</span>'+
           '<span class="plan-score"><b>'+pct(rate(k))+'</b><small class="'+(change>0?'improved':change<0?'worse':'')+'">'+
           (i?(change===null?'暂无可比结果':delta(change)+' 个百分点'):(standalone?'A 单独 · ':'')+'可比 '+stat.count+'/'+cohort.length)+
           (i?' · 可比 '+stat.count+'/'+cohort.length:'')+(i&&!shared?' · 同批 A '+pct(rate(0)):'')+(!done?' · 未算完':'')+'</small></span></button>';
@@ -440,6 +454,7 @@ const ComparisonLab=(()=>{
       const tone=positive=>a?(positive?'improved':'worse'):(positive?'overage':'shortfall');
       const subtotals=labels.map((name,i)=>'<span class="'+tone(!i)+'">'+name+' '+counts[i]+' 场 · '+num(totals[i])+' 台</span>').join('');
       const chartLabel=a?'较 A 绝对误差变化':'净偏差';
+      const showRefCol=cohort.some(r=>r.referenceKey||(a&&references(r,a)));
       const barHeading='<div class="bar-axis"><span>'+labels[1]+'</span><span>0</span><span>'+labels[0]+'</span></div>';
       return '<div class="impact-context"><strong>统计时点　'+escape(s.column)+'</strong><span>'+
         escape([label(visible()),data.metrics[focusRow?.metric],focusRow?.method].filter(Boolean).join(' · '))+'</span></div>'+
@@ -447,7 +462,7 @@ const ComparisonLab=(()=>{
         '<div class="measure">'+buttons+'</div></div><div class="scroll impacts"><table><thead><tr><th>车型 / 活动</th>'+
         '<th class="impact-bar-col" aria-label="'+chartLabel+'">'+barHeading+'</th><th>'+(a?'误差减少':'净偏差')+' · 台</th>'+
         '<th>实绩 · 台</th>'+ids.map(i=>'<th>'+codes[i]+' 预测</th>').join('')+(a?'<th>'+codes[a]+' 净偏差</th>':'')+
-        '<th>'+codes[a]+' 准确率</th><th></th></tr></thead><tbody>'+
+        '<th>'+codes[a]+' 准确率</th>'+(showRefCol?'<th class="impact-ref-col">参考车型</th>':'')+'<th></th></tr></thead><tbody>'+
         shown.map(({r,y,d,value})=>{
           const p=project(r);
           const issue=r.mismatch?'核对异常':r.pending?'待结算':!number(y)?'缺实绩':p.waiting?'待试算':!number(p.prediction)?'未出数':y===0?'实绩为零':null;
@@ -455,12 +470,21 @@ const ComparisonLab=(()=>{
           const width=50*Math.abs(value||0)/max;
           const bar=value?'<i style="'+(value>0?'left':'right')+':50%;width:'+width+'%"></i>':'';
           const link=' data-impact-car="'+escape(r.id)+'"';
+          let refCell='';
+          if(showRefCol){
+            const oldRef=r.referenceKey||null,newRef=a?references(r,a):oldRef;
+            if(!a)refCell='<td class="impact-ref-col">'+(oldRef?escape(formatRefKey(oldRef)):'—')+'</td>';
+            else if(p.waiting)refCell='<td class="impact-ref-col"><span class="muted">待试算</span>'+(oldRef?'<small>原 A：'+escape(formatRefKey(oldRef))+'</small>':'')+'</td>';
+            else if(oldRef&&newRef&&oldRef!==newRef)refCell='<td class="impact-ref-col"><b>'+escape(formatRefKey(newRef))+'</b> <em class="ref-badge swapped">已换车</em><small>原 A：'+escape(formatRefKey(oldRef))+'</small></td>';
+            else if(newRef||oldRef)refCell='<td class="impact-ref-col">'+escape(formatRefKey(newRef||oldRef))+' <em class="ref-badge same">同 A</em></td>';
+            else refCell='<td class="impact-ref-col">—</td>';
+          }
           return '<tr><td><button'+link+'>'+escape(r.model)+'</button></td>'+
             '<td class="impact-bar-col"><div class="impact-bar '+color+'">'+bar+'</div></td>'+
             '<td class="impact-value '+color+'">'+(value==null?issue||'不可比':delta(value))+'</td><td>'+num(y)+'</td>'+
             ids.map(i=>'<td class="'+(i===a?'chosen':'')+'">'+(r.mismatch?'—':i&&!r.skip&&!get(r,i)?'待试算':num(amount(r,i)))+'</td>').join('')+
             (a?'<td>'+delta(d)+'</td>':'')+'<td title="'+escape(p.reason||p.check||'')+'">'+(issue||pct(accuracy(p)))+
-            '</td><td><button'+link+'>分析 ›</button></td></tr>';
+            '</td>'+refCell+'<td><button'+link+'>分析 ›</button></td></tr>';
         }).join('')+'</tbody></table>'+(!shown.length?'<p class="muted empty-impact">当前范围无匹配记录</p>':'')+'</div>';
     }
 
@@ -998,9 +1022,46 @@ const ComparisonLab=(()=>{
       }else if(!s.searches.some(Boolean))s.validation=false;
       store();run(i,scope);
     }
-    let searchJob=null;
-    const stopSearch=()=>{if(searchJob)searchJob.cancelled=true;searchJob=null};
+    let searchJob=null,previewToken=0,previewTimer=null;
+    const stopPreview=()=>{previewToken++;if(previewTimer){clearTimeout(previewTimer);previewTimer=null}};
+    const stopSearch=()=>{stopPreview();if(searchJob)searchJob.cancelled=true;searchJob=null};
     editor.addEventListener('close',stopSearch);
+    function peekDraft(form){
+      if(!form)return null;
+      const values=new FormData(form),config={calendar:{},scores:{}};
+      const scoring=values.get('scoring');
+      if(scoring&&scoring!=='current'&&rules[visible()]?.[scoring])config.scoring=scoring;
+      if(values.get('auto')==='fixed'){
+        const m=Number(values.get('main'));
+        if(!number(m)||m<0||m>100)return null;
+        config.main=m;
+      }
+      for(const k of ['trend','blendWeeks','cumulative']){
+        if(!values.has(k))continue;
+        const v=Number(values.get(k));
+        if(!number(v))return null;
+        config[k]=v;
+      }
+      for(const k of ['workday','weekend','holiday']){
+        const v=Number(values.get(k));
+        if(!number(v)||v<=0)return null;
+        config.calendar[k]=v;
+      }
+      for(const group of form.querySelectorAll('[data-group]')){
+        const k=group.dataset.group,schema=replay.schemas.get(k);
+        if(!schema||group.hidden)continue;
+        const {defaults}=schema;
+        const weights=Object.fromEntries(Object.keys(defaults).map(key=>[key,Number(values.get(k+'/'+key))]));
+        if(Object.values(weights).some(n=>!number(n)||n<0)||!Object.values(weights).some(n=>n>0))return null;
+        if(Object.keys(defaults).some(key=>weights[key]!==Math.round(defaults[key]*100000)/1000))config.scores[k]=weights;
+      }
+      if(config.blendWeeks===2)delete config.blendWeeks;
+      if(config.trend===100)delete config.trend;
+      if(config.cumulative===50)delete config.cumulative;
+      if(!Object.keys(config.scores).length)delete config.scores;
+      if(config.calendar.workday===1&&config.calendar.weekend===1.15&&config.calendar.holiday===1.3)delete config.calendar;
+      return config;
+    }
     function relevantGroups(r){
       const hourly=Number.isInteger(r.hourEnd)||r.hours;
       if(r.stage==='steady')return ['steady'];
@@ -1765,7 +1826,7 @@ const ComparisonLab=(()=>{
       editor.innerHTML='<form><div class="drawer-title"><h2 id="editTitle">'+escape(heading)+'</h2><button type="button" data-dismiss>关闭</button></div>'+
         '<div class="measure"><button type="button" data-trial="1" aria-pressed="'+(tab===1)+'">方案 B</button>'+
         '<button type="button" data-trial="2" aria-pressed="'+(tab===2)+'">方案 C</button></div>'+
-        '<div class="drawer-content">'+banner+fields(drafts[tab],stage,singleMode)+'</div>'+
+        '<div class="drawer-content">'+banner+'<section class="drawer-ref-live" data-drawer-refs hidden></section>'+fields(drafts[tab],stage,singleMode)+'</div>'+
         '<div class="drawer-end"><p role="alert" class="high"></p><div class="comparison-tools"><button type="button" data-default>恢复现行参数</button>'+
         (!singleMode?'<button type="button" data-export-plan>导出权重清单</button><button type="button" data-export-suite="'+tab+'">导出全阶段参数包</button>':'')+
         (removable?'<button type="button" data-drop>移除方案 '+codes[tab]+'</button>':'')+'</div>'+
@@ -1802,6 +1863,73 @@ const ComparisonLab=(()=>{
           }
         }
       };
+      const drawerRefsEl=form.querySelector('[data-drawer-refs]');
+      const cohortRefHtml=()=>{
+        if(singleMode)return '';
+        const list=cohort.filter(r=>r.referenceKey||references(r,tab));
+        if(!list.length)return '';
+        const rowsHtml=list.map(r=>{
+          const oldRef=r.referenceKey||null,newRef=references(r,tab);
+          const swapped=Boolean(oldRef&&newRef&&oldRef!==newRef);
+          const statusCell=!get(r,tab)?'<span class="muted">待试算</span>':
+            newRef?'<b>'+escape(formatRefKey(newRef))+'</b> '+(swapped?'<em class="ref-badge swapped">已换车</em>':'<em class="ref-badge same">同 A</em>'):'—';
+          return '<tr><td>'+escape(r.model)+'</td><td>'+(oldRef?escape(formatRefKey(oldRef)):'—')+'</td><td>'+statusCell+'</td></tr>';
+        }).join('');
+        return '<details class="drawer-cohort-refs"><summary>当前列参考车对照（'+escape(current().column)+' · '+list.length+' 场）</summary>'+
+          '<div class="scroll"><table><thead><tr><th>车型</th><th>现行 A 参考</th><th>方案 '+codes[tab]+' 已算参考</th></tr></thead><tbody>'+rowsHtml+'</tbody></table></div></details>';
+      };
+      const renderDrawerRefs=live=>{
+        if(!drawerRefsEl)return;
+        if(!focusRow||focusRow.skip||focusRow.mismatch||focusRow.stage==='steady'){
+          drawerRefsEl.hidden=true;
+          return;
+        }
+        const baseRef=formatRefKey(focusRow.referenceKey),basePred=baseline(focusRow);
+        let candHtml='<span class="muted">计算中…</span>';
+        if(live?.invalid)candHtml='<span class="muted">请先补全有效参数</span>';
+        else if(live?.error)candHtml='<span class="muted">'+escape(live.error)+'</span>';
+        else if(live?.entry){
+          const candRef=formatRefKey(live.entry.referenceKey);
+          const candPred=live.entry.prediction;
+          const diffPred=number(candPred)&&number(basePred)?candPred-basePred:null;
+          const swapped=Boolean(focusRow.referenceKey&&live.entry.referenceKey&&live.entry.referenceKey!==focusRow.referenceKey);
+          const badge=swapped?'<em class="ref-badge swapped">已换车</em>':(candRef||baseRef)?'<em class="ref-badge same">同 A</em>':'';
+          candHtml='<b>'+escape(candRef||baseRef||'—')+'</b>'+badge+
+            '<small>预测 '+num(candPred)+' 台'+(diffPred===null?'':'（较 A '+delta(diffPred)+' 台）')+'</small>';
+        }
+        drawerRefsEl.hidden=false;
+        drawerRefsEl.innerHTML='<div class="drawer-ref-head"><strong>参考车型实时预览 · '+escape(focusRow.model)+'</strong>'+
+          '<small>'+escape(focusRow.label)+' · '+escape(focusRow.method)+'</small></div>'+
+          '<div class="drawer-ref-rows">'+
+            '<div><span>现行 A</span><div>'+escape(baseRef||'—')+'<small>预测 '+num(basePred)+' 台</small></div></div>'+
+            '<div><span>方案 '+codes[tab]+' 草稿</span><div>'+candHtml+'</div></div>'+
+          '</div>'+cohortRefHtml();
+      };
+      const refreshDrawerRefs=(immediate=false)=>{
+        if(!drawerRefsEl||blocked||!focusRow||focusRow.skip||focusRow.mismatch||focusRow.stage==='steady'){
+          if(drawerRefsEl)drawerRefsEl.hidden=true;
+          return;
+        }
+        stopPreview();
+        const cfg=peekDraft(form);
+        if(!cfg){renderDrawerRefs({invalid:true});return}
+        const token=previewToken;
+        renderDrawerRefs({loading:true});
+        const runPreview=async()=>{
+          previewTimer=null;
+          try{
+            const res=await calculate(focusRow,cfg);
+            if(token!==previewToken||!editor.open||!form.isConnected)return;
+            if(res.failure)renderDrawerRefs({error:res.failure});
+            else renderDrawerRefs({entry:res[metricKey(focusRow)]||null});
+          }catch(err){
+            if(token!==previewToken||!editor.open||!form.isConnected)return;
+            renderDrawerRefs({error:err.message||'试算失败'});
+          }
+        };
+        if(immediate)runPreview();
+        else previewTimer=setTimeout(runPreview,180);
+      };
       const ratio=()=>{
         const legacy=['previousLaunch','levels','adaptive'].includes(form.elements.scoring?.value);
         const lock=form.querySelector('[data-group="launch.lock"]');
@@ -1813,8 +1941,10 @@ const ComparisonLab=(()=>{
         el('pair').hidden=auto;form.elements.main.disabled=auto;
         el('pair').querySelector('output').value=100-Number(form.elements.main.value);
         updateGroupBadges();
+        refreshDrawerRefs(false);
       };
-      form.oninput=ratio;ratio();
+      form.oninput=()=>{ratio()};ratio();
+      refreshDrawerRefs(true);
       if(blocked){
         form.querySelector('[role=alert]').textContent=blocked;
         form.querySelector('[data-default]').hidden=true;

@@ -1194,3 +1194,62 @@ class ResearchUITests(unittest.TestCase):
         dpage.locator('.search-evidence summary').click()
         self.assertIn('未换车 · 老参考A、老参考B', dpage.locator('.search-evidence').inner_text())
 
+    def test_reference_cars_visible_in_overview_impact_cards_and_live_editor(self):
+        import json
+        import report
+        import study
+
+        version = study.version()
+        rows = []
+        for month in range(1, 5):
+            start = f'2025-{month:02d}'
+            rows.append(dict(
+                id=str(month), stage='launch', model=f'车{month}', activity=f'活动{month}',
+                brand='智界', start=start+'-01', end=start+'-20', cutoff=start+'-03', asOf=start+'-04',
+                settled=start+'-20', day=3, label='D3 收盘', method='进度法', metric='gross',
+                actual=100, prediction=120, baseline=120, error=20, params=version,
+                referenceKey='[["老参考A","老参考B"]]'
+            ))
+        data = dict(stages=report.STAGE, metrics=report.METRIC, rows=rows, archived=[], summary=[],
+                    inputs=dict(key='test', points={r['cutoff']: 1 for r in rows}))
+        mock = """<script>
+        ComparisonReplay.create=()=>({
+          schemas:new Map([['launch.small_progress',{defaults:{tier:.5,price:.5},labels:{tier:'档位',price:'价格'}}]]),
+          async calculate(r,cfg){
+            const tier=cfg.scores?.['launch.small_progress']?.tier;
+            const swapped=tier>50;
+            return {'进度法/gross':{prediction:swapped?100:120,
+              referenceKey:swapped?'[["新参考X","老参考B"]]':r.referenceKey}};
+          }
+        });
+        </script>"""
+        marker = '<script>const engineVersion='
+        page = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
+        # Open + 新建方案 B (manual editor): live reference preview shows A immediately.
+        page.locator('.add-plan').click()
+        live = page.locator('[data-drawer-refs]')
+        live.wait_for(state='visible')
+        self.assertIn('老参考A、老参考B', live.inner_text())
+        # Edit weight without submitting -> live preview updates with new reference car & 已换车 badge.
+        page.fill('input[name="launch.small_progress/tier"]', '70')
+        page.wait_for_function("()=>document.querySelector('[data-drawer-refs]')?.innerText.includes('新参考X')")
+        self.assertIn('已换车', live.inner_text())
+        for width in (1440, 390):
+            page.set_viewport_size(dict(width=width, height=860))
+            self.assertTrue(page.locator('#parameters .drawer-content').evaluate('e=>e.scrollWidth<=e.clientWidth+1'))
+        page.locator('[value="quick"]').click()
+        page.wait_for_function("()=>document.querySelector('[data-job]')?.innerText.includes('完成')")
+        # Overview plan B card shows swapped count.
+        self.assertIn('较 A 换参考车', page.locator('[data-plan="1"]').inner_text())
+        # Overview impact table includes 参考车型 column with old & new reference names.
+        page.locator('[data-view="overview"]').click()
+        self.assertIn('参考车型', page.locator('.impacts thead').inner_text())
+        impacts_text = page.locator('.impacts tbody').inner_text()
+        self.assertIn('新参考X', impacts_text)
+        self.assertIn('已换车', impacts_text)
+        self.assertIn('原 A：老参考A、老参考B', impacts_text)
+        # Matrix tooltip contains active plan B reference car.
+        page.locator('[data-view="matrix"]').click()
+        title = page.locator('.matrix .heat:not(.overall)').first.get_attribute('title')
+        self.assertIn('参考车 新参考X', title)
+
