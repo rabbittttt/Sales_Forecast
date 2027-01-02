@@ -1202,8 +1202,8 @@ const ComparisonLab=(()=>{
       if(compatible)results.set(key(saved.group,saved.brand||'',saved.objective||'volume',saved.horizon||'single',saved.scopeMode||'only',saved.strategy),saved);
       editor.classList.add('seeking');
       editor.innerHTML='<div class="search-panel"><div class="drawer-title"><h2 id="editTitle">历史寻优</h2>'+
-        '<button data-dismiss>关闭</button></div><div class="drawer-content">'+
-        '<div class="measure"><button data-manual>手动调参</button><button aria-pressed="true" disabled>历史寻优</button></div>'+
+        '<div class="comparison-tools">'+(saved?'<button data-manual>手动调参</button>':'')+
+        '<button data-dismiss>关闭</button></div></div><div class="drawer-content">'+
         '<div class="search-scope"><strong>'+escape(label)+'</strong><span>'+escape([year||'全部年度',model].filter(Boolean).join(' · '))+'</span></div>'+
         '<div class="search-selectors"><label>预测范围<select id="search-brand">'+
           (model?'<option value="'+escape(compatible?saved.brand||'':brand)+'">'+escape(model)+'</option>':
@@ -1477,8 +1477,7 @@ const ComparisonLab=(()=>{
       const singleMode=integrated && editorScope==='single';
       const removable=singleMode?preview(current(),tab,focusRow):current().configs[tab]||current().drafts[tab];
       const heading=integrated ? (singleMode ? '单车调参 · '+focusRow.model : label(stage)+' · 调整全局方案参数') : label(stage)+' · 调整参数';
-      const banner=singleMode?'<div class="drawer-scope-banner single">仅本车 · '+escape(focusRow.label)+' · '+escape(focusRow.method)+'</div>':
-        '<div class="measure"><button type="button" aria-pressed="true">手动调参</button><button type="button" data-search>历史寻优</button></div>';
+      const banner=singleMode?'<div class="drawer-scope-banner single">仅本车 · '+escape(focusRow.label)+' · '+escape(focusRow.method)+'</div>':'';
       const actions=integrated ? (singleMode
         ? '<button type="submit" value="single">仅当前截点</button><button type="submit" value="single-quick" class="main">本车关键截点</button><button type="submit" value="single-all">本车全部截点</button>'
         : '<button type="submit" value="full">完整回测（全时点）</button><button type="submit" value="quick" class="main">快速试算（关键时点）</button>')
@@ -1560,7 +1559,6 @@ const ComparisonLab=(()=>{
     editor.onclick=e=>{
       const d=e.target.dataset;
       if('dismiss' in d){stopSearch();editor.close()}
-      if('search' in d&&readDraft())searchPanel(current().searches[tab]);
       if('exportPlan' in d&&readDraft()){
         const keys=[...replay.schemas.keys()].filter(k=>k.split('.')[0]===visible()&&groupLabels[k]);
         if(visible()==='steady')keys.push('steady.params');

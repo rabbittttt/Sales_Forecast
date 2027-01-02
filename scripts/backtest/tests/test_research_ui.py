@@ -244,6 +244,23 @@ class ResearchUITests(unittest.TestCase):
             mock = mock.replace('tier>50?', "tier>50 && +r.id<=6?")
         return self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
 
+    def test_new_plan_and_history_search_have_separate_entry_points(self):
+        page = self.search_page()
+        for width in (1440, 390):
+            page.set_viewport_size(dict(width=width, height=860))
+            self.assertEqual(page.get_by_role('button', name='历史寻优', exact=True).count(), 1)
+            page.locator('.add-plan').click()
+            dialog = page.locator('#parameters')
+            for slot in (1, 2):
+                dialog.locator(f'[data-trial="{slot}"]').click()
+                self.assertTrue(dialog.locator('[name=auto]').is_visible())
+                self.assertNotIn('历史寻优', dialog.inner_text())
+            dialog.locator('[data-dismiss]').click()
+            page.locator('[data-optimize]').click()
+            self.assertTrue(dialog.locator('#search-run').is_visible())
+            self.assertEqual(dialog.locator('[data-manual]').count(), 0)
+            dialog.locator('[data-dismiss]').click()
+
     def test_inverse_search_shows_training_pairs_and_reopens_without_mixing_strategies(self):
         page = self.search_page(reverse=True)
         page.locator('[data-optimize]').click()
@@ -376,7 +393,8 @@ class ResearchUITests(unittest.TestCase):
         self.assertIn('分品牌影响', page.locator('.brand-impact').inner_text())
         self.assertIn('4/4', page.locator('.brand-impact tr').filter(has_text='问界').inner_text())
         self.assertIn('0/0', page.locator('.brand-impact tr').filter(has_text='智界').inner_text())
-        page.locator('[data-manual]').click()
+        page.locator('#parameters [data-dismiss]').click()
+        page.locator('.add-plan').click()
         page.select_option('[name=auto]', 'fixed')
         page.fill('[name=main]', '0')
         page.fill('[name=weekend]', '1.22')
@@ -396,8 +414,7 @@ class ResearchUITests(unittest.TestCase):
         page.locator('#parameters .drawer-end [data-dismiss]').click()
         self.assertEqual(page.locator('[data-plan]').count(), 1)
         self.assertEqual(page.locator('.job').count(), 0)
-        page.locator('[data-config="1"]').click()
-        page.locator('[data-search]').click()
+        page.locator('[data-optimize]').click()
         page.locator('#search-run').click()
         page.locator('#search-use-c:enabled').wait_for()
         self.assertIn('验证未通过', page.locator('#search-progress').inner_text())
@@ -420,8 +437,7 @@ class ResearchUITests(unittest.TestCase):
     def test_search_scopes_and_validated_plan_keep_training_out_of_results(self):
         page = self.search_page()
         page.select_option('#brand', '智界')
-        page.locator('[data-config="1"]').click()
-        page.locator('[data-search]').click()
+        page.locator('[data-optimize]').click()
         self.assertEqual(page.locator('#search-brand').input_value(), '智界')
         self.assertIn('训练 5 场 · 独立验证 3 场', page.locator('#search-summary').inner_text())
         page.locator('#search-run').click()
@@ -709,8 +725,7 @@ class ResearchUITests(unittest.TestCase):
         </script>"""
         marker = '<script>const engineVersion='
         page = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
-        page.locator('[data-config="1"]').click()
-        page.locator('[data-search]').click()
+        page.locator('[data-optimize]').click()
         self.assertEqual(page.locator('#search-objective').input_value(), 'volume')
         page.locator('#search-run').click()
         page.locator('#search-use:enabled').wait_for()
@@ -771,8 +786,7 @@ class ResearchUITests(unittest.TestCase):
 
     def test_steady_search_defaults_to_rolling_params_and_commits_trend(self):
         page = self.steady_search_page()
-        page.locator('[data-config="1"]').click()
-        page.locator('[data-search]').click()
+        page.locator('[data-optimize]').click()
         self.assertEqual(page.locator('#search-group').input_value(), 'steady.params')
         self.assertIn('不重叠 4 周窗口', page.locator('.search-method').inner_text())
         page.locator('#search-run').click()
@@ -814,8 +828,7 @@ class ResearchUITests(unittest.TestCase):
         marker = '<script>const engineVersion='
         page = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
         page.select_option('#brand', '尊界')
-        page.locator('[data-config="1"]').click()
-        page.locator('[data-search]').click()
+        page.locator('[data-optimize]').click()
         self.assertEqual(page.locator('#search-scope-mode').input_value(), 'boost')
         self.assertIn('已自动切换', page.locator('#search-summary').inner_text())
         page.locator('#search-run').click()
