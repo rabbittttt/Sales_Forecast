@@ -341,10 +341,11 @@
       cell.closest('td').outerHTML=heatCell(r,'',cell.dataset.day!=null,cell.dataset.column);
       changed=true;
     }
-    if(!changed)return;
-    const label=result.querySelector('.heat-title small');
-    const valid=new Set([...result.querySelectorAll('.heat:not(.waiting):not(.missing)')].map(c=>c.dataset.entry));
-    if(label)label.textContent=label.textContent.replace(/有效记录 \d+ /,'有效记录 '+valid.size+' ');
+    if(changed&&result.querySelector('.views small')){
+      const valid=new Set([...result.querySelectorAll('.heat:not(.waiting):not(.missing):not(.overall)')].map(c=>c.dataset.entry));
+      const small=result.querySelector('.views small');
+      small.textContent=small.textContent.replace(/有效 \d+\//,'有效 '+valid.size+'/');
+    }
   }
   function methods(target){
     const list=byMetric().filter(r=>atPoint(r)&&byModel(r)&&withMethod(r)&&lab.inValidation(r));
@@ -369,7 +370,7 @@
         .sort((a,b)=>orderLabels(a.label,b.label))[0]:null;
     const jump=next?'<button class="jump-comparable" data-comparable="'+escape(next.id)+'">首个可比起报周 '+escape(next.label)+' ›</button>':'';
     if(!lab.focus())return unavailable(strip+jump);
-    let matrix='';
+    let matrix='',matrixMeta='';
     if(activeSection==='matrix'){
       const stacked=methods.length===2&&!progress&&!point.value;
       const span=stacked?1:methods.length;
@@ -424,36 +425,36 @@
         return '<tbody><tr>'+axis+methods.map(m=>overallCell(g,m)).join('')+columns.map(c=>methods.map(m=>cell(g,c,m)).join('')).join('')+'</tr></tbody>';
       }).join('');
       const legend=measure==='error'?[['under','低估'],['exact','准确'],['over','高估']]:[...bands,['missing','未出数']];
-      const tools='<div class="heat-tools"><div class="legend">'+legend.map(([tone,label])=>
-        '<span><i class="'+tone+'"></i>'+escape(label)+'</span>').join('')+'</div>'+
-        '<div class="measure">'+[['accuracy','准确率'],['error','偏差（台）']].map(([id,label])=>
-          '<button data-measure="'+id+'" aria-pressed="'+(measure===id)+'">'+label+'</button>').join('')+'</div></div>';
+      const title=stage.value==='small'?'小订预测':escape(data.stages[stage.value]+' · '+data.metrics[metric.value])+
+        (stage.value==='launch'&&methods.length===1?' · '+escape(methods[0]):'');
+      const info=displayed+' 个活动 · '+columns.length+' 个'+(steady?'起报周':'时点')+' · 有效 '+scored+'/'+seen.size;
+      matrixMeta=info;
+      const tools='<div class="heat-tools">'+strip+'<div class="measure">'+[['accuracy','准确率'],['error','偏差（台）']].map(([id,label])=>
+        '<button data-measure="'+id+'" aria-pressed="'+(measure===id)+'">'+label+'</button>').join('')+'</div>'+
+        '<div class="legend">'+legend.map(([tone,label])=>'<span><i class="'+tone+'"></i>'+escape(label)+'</span>').join('')+'</div></div>';
       const head='<thead><tr><th class="axis" rowspan="'+span+'">车型 / 活动</th>'+(stacked?'<th class="method-axis">方法</th>':'')+
         '<th class="overall-col" colspan="'+span+'" scope="colgroup" rowspan="'+(span===1?1:1)+'">全时点整体</th>'+
         columns.map(c=>'<th colspan="'+span+'" scope="colgroup" data-col="'+escape(c.label)+'"'+(c.before?' class="closing"':'')+'>'+escape(c.label)+'</th>').join('')+'</tr>'+
         (span===1?'':'<tr>'+methods.map(m=>'<th class="overall-col" scope="col">'+escape(m)+'</th>').join('')+
           columns.map(c=>methods.map(m=>'<th scope="col" data-col="'+escape(c.label)+'">'+escape(m)+'</th>').join('')).join('')+'</tr>')+'</thead>';
-      const title=stage.value==='small'?'小订预测':escape(data.stages[stage.value]+' · '+data.metrics[metric.value])+
-        (stage.value==='launch'&&methods.length===1?' · '+escape(methods[0]):'');
-      const info=displayed+' 个活动　'+columns.length+' 个'+(steady?'起报周':'时点')+'　有效记录 '+scored+' / '+seen.size;
       const foot=measure==='error'?'偏差 = 预测量 − 实绩量':'准确率 = 1 − 绝对偏差 ÷ 实绩，最低 0%';
       const basis=progress?'周期按自然日计算，取首次达到对应比例的收盘日　·　':
         columns.some(c=>c.before)?'同一收盘日的重复记录只计一次　·　':'';
       const style=stacked?'stacked':span===2?'paired':'';
-      matrix='<h2 class="heat-title">'+title+'<small>'+info+'</small></h2>'+tools+
+      matrix=tools+
         '<div class="scroll heat-wrap"><table class="matrix '+style+(columns.length>10?' compact':'')+'" aria-label="'+title+' · '+(measure==='error'?'偏差台数':'预测准确率')+'">'+
         head+body+'</table></div><p class="muted heat-foot">'+basis+foot+'　·　— 无记录</p>';
     }
-    const summary=lab.toolbar(activeSection==='single'?'':jump+strip);
+    const summary=lab.toolbar(activeSection==='single'?'':jump);
     if(activeSection==='single')return summary+'<div class="panel"><div id="single" class="single"></div></div>';
     const content=activeSection==='matrix'?matrix:activeSection==='annual'?'<div id="annual">'+lab.annual()+'</div>':
       activeSection==='ledger'?'':'<div id="impact">'+lab.impact()+'</div>';
-    return summary+'<section class="panel breakdown">'+viewTabs()+content+'</section>';
+    return summary+'<section class="panel breakdown">'+viewTabs(matrixMeta)+content+'</section>';
   }
-  function viewTabs(){
+  function viewTabs(meta=''){
     return '<nav class="views" aria-label="分析维度">'+[['matrix','车型 × 时点'],['overview','车型影响'],['annual','品牌 × 年度'],['ledger','回放明细']].map(([id,label])=>
       '<button data-view="'+id+'" aria-pressed="'+(activeSection===id)+'">'+label+'</button>').join('')+
-      (activeSection==='overview'?'':'<small>'+(activeSection==='ledger'?'A 原始回放与当日留档':lab.activeCode()+' · '+escape(lab.column())+' · '+escape(data.metrics[metric.value]))+'</small>')+'</nav>';
+      (activeSection==='overview'?'':'<small>'+(activeSection==='ledger'?'A 原始回放与当日留档':(meta?escape(meta)+' · ':'')+lab.activeCode()+' · '+escape(lab.column()))+'</small>')+'</nav>';
   }
   function unavailable(tools){
     lab.resetFocus();

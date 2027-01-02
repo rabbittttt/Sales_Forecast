@@ -286,10 +286,10 @@ def render_view(meta, appendix, payload, legacy_brands=None):
       <nav id="stage-tabs" aria-label="预测阶段"></nav>
       <div class="mobile-filter-bar"><button type="button" id="filterToggle" aria-expanded="false" aria-controls="filters"><span id="filterSummary"></span><em class="filter-toggle-caret">展开筛选</em></button></div>
       <section id="filters">
-        <label hidden>阶段<select id="stage"></select></label><label>目标<select id="metric"></select></label>
-        <label>方法<select id="method"></select></label><label>时点范围<select id="point"></select></label>
-        <label>年度<select id="year"></select></label><label>品牌<select id="brand"></select></label>
-        <label>车型或活动<select id="model"></select></label>
+        <label hidden>阶段<select id="stage"></select></label><label>品牌<select id="brand"></select></label>
+        <label>目标<select id="metric"></select></label><label>方法<select id="method"></select></label>
+        <label>年度<select id="year"></select></label><label>车型或活动<select id="model"></select></label>
+        <label>时点范围<select id="point"></select></label>
       </section>
       <div class="report-status"><strong>预测准确率</strong><p class="report-meta">{meta}</p><button type="button" id="basisToggle" class="basis-trigger" hidden>ⓘ 口径说明</button></div>
     </div>

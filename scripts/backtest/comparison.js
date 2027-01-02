@@ -406,37 +406,52 @@ const ComparisonLab=(()=>{
           (stat.count?'<small>预测 '+num(stat.total+v.bias)+' · 实绩 '+num(stat.total)+' · 净偏差 '+delta(v.bias)+' 台</small>':
             '<small>'+(!done?'当前时点待试算':'暂无可比活动')+'</small>')+refStatLine+'</span>'+
           '<span class="plan-score"><b>'+pct(rate(k))+'</b><small class="'+(change>0?'improved':change<0?'worse':'')+'">'+
-          (i?(change===null?'暂无可比结果':delta(change)+' 个百分点'):(standalone?'A 单独 · ':'')+'可比 '+stat.count+'/'+cohort.length)+
+          (i?(change===null?'暂无可比结果':delta(change)+' pp'):(standalone?'A 单独 · ':'')+'可比 '+stat.count+'/'+cohort.length)+
           (i?' · 可比 '+stat.count+'/'+cohort.length:'')+(i&&!shared?' · 同批 A '+pct(rate(0)):'')+(!done?' · 未算完':'')+'</small></span></button>';
       }).join('');
       const add=[1,2].find(i=>!s.configs[i]);
       const primary=s.active||ids[1]||1;
       const suiteSlot=configuredSlot(primary);
       const shortcut=savedPlans&&data.inputs
-        ?'<button data-compare class="btn-subtle">对比评分规则</button>':'';
-      const filter=s.searches.some(Boolean)?'<button data-validation class="btn-subtle" aria-pressed="'+s.validation+'">'+(s.validation?'仅留出验证活动':'全部历史活动')+'</button>':'';
-      const subtleTools=(savedPlans?.button()||'')+filter+shortcut;
-      const primaryTools=(data.inputs&&focusRow?'<button data-optimize="'+(add||primary)+'" class="btn-accent">历史寻优</button>':'')+
-        (ids.length>1?'<button data-config="'+primary+'">'+(s.searches[primary]?'寻优详情 '+codes[primary]:'调整方案 '+codes[primary])+'</button>':'')+
-        (add?'<button data-config="'+add+'" class="main add-plan">＋ 新建方案 '+codes[add]+'</button>':'');
-      const tools='<div class="comparison-tools"><span class="scope-label">'+escape(fleet?.caption(model)||'全部')+' · '+escape(focusRow?.method)+' · '+escape(s.column)+'</span>'+
-        '<div class="run-controls">'+subtleTools+(subtleTools&&primaryTools?'<span class="tool-sep" aria-hidden="true"></span>':'')+primaryTools+'</div></div>';
-      const pairSwitch=ids.length>1?'<button data-common aria-pressed="'+s.common+'">'+(ids.length===3?'三':'两')+'方案同样本</button>':'';
-      const moreActions=[
-        ids.length>1?'<button data-run="quick" class="btn-subtle">快速试算</button><button data-run="full" class="btn-subtle">完整回测</button>':'',
-        data.inputs&&suiteSlot?'<button type="button" data-export-suite="'+suiteSlot+'" class="btn-subtle">导出方案 '+codes[suiteSlot]+' 全阶段</button>':''
-      ].filter(Boolean).join('');
+        ?'<button type="button" data-compare>对比评分规则</button>':'';
+      const filter=s.searches.some(Boolean)?'<button type="button" data-validation aria-pressed="'+s.validation+'">'+(s.validation?'仅留出验证活动':'全部历史活动')+'</button>':'';
+      const pairSwitch=ids.length>1?'<button type="button" data-common aria-pressed="'+s.common+'">'+(ids.length===3?'三':'两')+'方案同样本</button>':'';
+      const menuGroups=[
+        ['方案',[
+          ids.length>1&&add?'<button type="button" data-config="'+add+'" class="add-plan">＋ 新建方案 '+codes[add]+'</button>':'',
+          savedPlans?.button()||'',
+          shortcut
+        ].filter(Boolean).join('')],
+        ['试算与口径',[
+          filter,
+          pairSwitch,
+          ids.length>1?'<button type="button" data-run="quick">快速试算</button><button type="button" data-run="full">完整回测</button>':''
+        ].filter(Boolean).join('')],
+        ['导出与诊断',[
+          data.inputs&&suiteSlot?'<button type="button" data-export-suite="'+suiteSlot+'">导出方案 '+codes[suiteSlot]+' 全阶段</button>':'',
+          '<details class="stability"><summary>样本与诊断</summary>'+extra.join('')+'</details>'
+        ].filter(Boolean).join('')]
+      ].filter(([,html])=>html);
+      const moreMenu='<details class="action-menu" data-action-menu><summary>更多</summary><div class="action-menu-pop">'+
+        menuGroups.map(([title,html])=>'<div class="action-menu-group"><span class="action-menu-label">'+title+'</span>'+html+'</div>').join('')+
+        '</div></details>';
+      const mainAction=ids.length>1
+        ?'<button type="button" data-config="'+primary+'" class="main">'+(s.searches[primary]?'寻优详情 '+codes[primary]:'调整方案 '+codes[primary])+'</button>'
+        :(add?'<button type="button" data-config="'+add+'" class="main add-plan">＋ 手动调参</button>':'');
+      const scopePill=s.searches.some(Boolean)&&s.validation
+        ?'<button type="button" class="scope-pill" data-validation aria-pressed="true" title="点击切回全部历史活动">仅留出验证 ×</button>':'';
+      const tools='<div class="comparison-tools"><span class="scope-label">'+escape(fleet?.caption(model)||'全部')+' · '+escape(focusRow?.method)+' · '+escape(s.column)+scopePill+'</span>'+
+        '<div class="run-controls">'+(data.inputs&&focusRow?'<button type="button" data-optimize="'+(add||primary)+'" class="btn-accent">历史寻优</button>':'')+
+        mainAction+moreMenu+'</div></div>';
       const sameTrials=ids.length===3&&sameConfig(s.configs[1],s.configs[2]);
-      const notes=[sameTrials?'B、C 试算参数相同':'',s.searches.some(Boolean)?
-        (s.validation?'仅留出活动 · 多方案取交集':'全部历史 · 含训练样本'):''].filter(Boolean);
-      const filterText=notes.length?'<span class="sample-status">'+notes.join(' · ')+'</span>':'';
+      const notes=[sameTrials?'B、C 试算参数相同':'',s.searches.some(Boolean)&&!s.validation?'当前含训练样本':''].filter(Boolean);
+      const notices=[notes.length?'<span class="sample-status">'+notes.join(' · ')+'</span>':'',timing,mismatch?'<span class="high">A 核对异常，排除 '+mismatch+' 条</span>':''].filter(Boolean).join('');
       return '<section class="summary-panel">'+tools+'<div class="overview-grid"><div class="plan-list">'+
         '<div class="fleet fleet-head">'+(overview?.switcher||'')+'<strong>'+escape(s.column)+'</strong></div>'+
         '<div class="plan-row">'+summary+'</div>'+(ids.length===1?launchMethods():'')+'</div>'+(overview?.chart||'')+'</div>'+
         impactLine(s.searches[s.active],s.active)+
-        '<div class="more-stats">'+pairSwitch+filterText+'<details class="stability"><summary>样本与诊断</summary>'+extra.join('')+'</details>'+
-        (moreActions?'<span class="more-actions">'+moreActions+'</span>':'')+timing+'</div>'+
-        (mismatch?'<p class="high">A 核对异常，排除 '+mismatch+' 条</p>':'')+'<div id="job-status" role="status"></div></section>';
+        (notices?'<div class="summary-notices">'+notices+'</div>':'')+
+        '<div id="job-status" role="status"></div></section>';
     }
     function impact(){
       const s=current(),ids=enabled(s),plans=comparisonRows(),a=s.active;
@@ -810,6 +825,10 @@ const ComparisonLab=(()=>{
         ?'<span id="single-job-status" class="single-job">本车试算 '+codes[activeJob.i]+' '+activeJob.done+'/'+activeJob.total+' <button type="button" data-cancel-single="'+activeJob.i+'">停止</button></span>'
         :'';
       const accTone=score=>score==null?'missing':score>=95?'best':score>=85?'good':score>=70?'fair':score>=50?'poor':'crit';
+      const hasCutoffFilter=cutoffs.length>10&&cutoffs.some(isQuick);
+      const visibleCutoffs=(hasCutoffFilter&&!showAllCutoffs)?cutoffs.filter(c=>isQuick(c)||c.id===r.id):cutoffs;
+      const cutoffFilterBtn=hasCutoffFilter
+        ?'<button type="button" class="btn-subtle cutoff-filter-btn" data-cutoff-mode>'+(showAllCutoffs?'仅看关键截点':'全部 '+cutoffs.length+' 个')+'</button>':'';
       const workbenchControls=integrated?
         '<div class="single-workbench-bar">'+
           '<div class="single-nav-controls"><button data-view="back" class="btn-subtle">← 返回</button>'+
@@ -826,8 +845,8 @@ const ComparisonLab=(()=>{
           '</div>'+
         '</div>'+
         carOverallHtml(cutoffs,ids,s)+
-        (cutoffs.length>1?'<div class="cutoff-row"><span class="cutoff-label">切换截点</span><div class="cutoff-strip">'+
-          cutoffs.map(c=>{
+        (cutoffs.length>1?'<div class="cutoff-row"><span class="cutoff-label">切换截点</span>'+cutoffFilterBtn+'<div class="cutoff-strip">'+
+          visibleCutoffs.map(c=>{
             return '<button type="button" class="cutoff-pill'+(isQuick(c)?' key-point':'')+'" data-single-entry="'+escape(c.id)+'" aria-pressed="'+(c.id===r.id)+'">'+
               '<strong>'+escape(c.label)+'</strong><span>'+cutoffAccuracy(c)+'</span></button>';
           }).join('')+'</div></div>':''):'';
@@ -930,8 +949,8 @@ const ComparisonLab=(()=>{
       'launch.daily':'到天分配','launch.daily_slope':'到天斜率'
     };
     const editor=el('parameters');
-    let tab=1,drafts,blocked='',editorScope='global';
-    const singleGroupState=(k,r)=>{
+    let tab=1,drafts,blocked='',editorScope='global',showAllCutoffs=false;
+    const groupRelevance=(k,r)=>{
       if(!r)return {relevant:true,tag:'',tip:''};
       const intraday=Number.isInteger(r.hourEnd)||!!r.hours;
       if(r.stage==='small'){
@@ -949,43 +968,47 @@ const ComparisonLab=(()=>{
     };
     const fields=(config,stage,singleMode=false)=>{
       const input=(name,title,v,min,max,step=1)=>'<label>'+escape(title)+'<input name="'+escape(name)+'" type="number" min="'+min+'" max="'+max+'" step="'+step+'" required value="'+escape(v)+'"></label>';
+      const weightRow=(name,title,v)=>{
+        const numVal=number(v)?v:0;
+        const sliderVal=Math.min(100,Math.max(0,numVal));
+        return '<div class="weight-row"><div class="weight-row-head"><span>'+escape(title)+'</span><span class="weight-share">—</span></div>'+
+          '<div class="weight-row-ctrl"><input type="range" class="weight-slider" min="0" max="100" step="0.5" value="'+escape(sliderVal)+'" aria-label="'+escape(title)+' 权重滑块">'+
+          '<input name="'+escape(name)+'" type="number" min="0" max="1000" step="any" required value="'+escape(numVal)+'"></div></div>';
+      };
       const intraday=focusRow&&(Number.isInteger(focusRow.hourEnd)||!!focusRow.hours);
-      const smallD1Close=singleMode&&stage==='small'&&focusRow?.day===1&&!intraday;
-      let scores=[...replay.schemas].filter(([k])=>k.split('.')[0]===stage&&groupLabels[k]);
-      if(singleMode){
-        scores=scores.map((entry,idx)=>({entry,idx,meta:singleGroupState(entry[0],focusRow)}))
-          .sort((a,b)=>(Number(b.meta.relevant)-Number(a.meta.relevant))||a.idx-b.idx);
-      }else{
-        scores=scores.map(entry=>({entry,meta:{relevant:true,tag:'',tip:''}}));
-      }
+      const ranked=[...replay.schemas].filter(([k])=>k.split('.')[0]===stage&&groupLabels[k])
+        .map((entry,idx)=>({entry,idx,meta:groupRelevance(entry[0],focusRow)}));
+      const activeScores=ranked.filter(item=>item.meta.relevant);
+      const otherScores=ranked.filter(item=>!item.meta.relevant);
       const legacy=rules[stage]?.[config.scoring];
       const options=legacy&&config.scoring!=='current'?{current:rules[stage].current,[config.scoring]:legacy}:null;
       const scoring=options?'<label>参考车评分规则<select name="scoring">'+Object.entries(options).map(([key,title])=>
         '<option value="'+key+'" '+(config.scoring===key?'selected':'')+'>'+title+'</option>').join('')+'</select></label>':'';
       const cumField=stage==='small'?input('cumulative','D1 分时累计权重（%），其余取近 3 小时',config.cumulative??50,0,100):'';
-      const cumBlock=stage==='small'
-        ?(singleMode&&!intraday
-          ?'<details class="drawer-extra"><summary>D1 分时参数<span class="drawer-group-tag">仅 D1 盘中分时生效</span></summary>'+cumField+'</details>'
-          :cumField)
-        :'';
-      const calFields='<div class="calendar">'+[['workday','工作日',1],['weekend','周末',1.15],['holiday','节假日',1.3]].map(
+      const ratioFields='<label class="mode">参考车配比<select name="auto"><option value="auto">现行自动（70/30 或 80/20）</option><option value="fixed" '+(number(config.main)?'selected':'')+'>固定主辅权重</option></select></label>'+
+        '<div class="field-pair" id="pair">'+input('main','主参考（%）',config.main??70,0,100)+'<label>辅助参考（%）<output></output></label></div>';
+      const calFields='<h4 class="drawer-subhead">日历系数</h4><div class="calendar">'+[['workday','工作日',1],['weekend','周末',1.15],['holiday','节假日',1.3]].map(
         ([k,t,v])=>input(k,t,config.calendar?.[k]??v,.01,5,.01)).join('')+'</div>';
-      const calBlock=smallD1Close
-        ?'<details class="drawer-extra"><summary>日历系数<span class="drawer-group-tag">仅影响每日曲线</span></summary>'+calFields+'</details>'
-        :'<h3>日历系数</h3>'+calFields;
-      return scoring+'<label class="mode">参考车配比<select name="auto"><option value="auto">现行自动（70/30 或 80/20）</option><option value="fixed" '+(number(config.main)?'selected':'')+'>固定主辅权重</option></select></label>'+
-        '<div class="field-pair" id="pair">'+input('main','主参考（%）',config.main??70,0,100)+'<label>辅助参考（%）<output></output></label></div>'+
-        cumBlock+
-        (stage==='steady'?input('blendWeeks','本车实绩权重升至 100% 的周数',config.blendWeeks??2,1,13):'')+
-        (stage==='steady'?input('trend','趋势延续系数（%）',config.trend??100,0,100):'')+
-        calBlock+
-        (scores.length?'<h3>基础评分权重（按比例归一）</h3>':'')+scores.map(({entry:[k,{defaults,labels}],meta})=>
-          '<details'+(meta.relevant?' open':'')+' data-group="'+escape(k)+'"><summary>'+escape(groupLabels[k])+
-          (meta.tag?'<span class="drawer-group-tag">'+escape(meta.tag)+'</span>':'')+'</summary>'+
-          (meta.tip?'<p class="drawer-tip">'+escape(meta.tip)+'</p>':'')+
-          '<div class="field-pair">'+
-          Object.keys(defaults).map(key=>input(k+'/'+key,labels[key]||key,config.scores?.[k]?.[key]??Math.round(defaults[key]*100000)/1000,0,1000,'any')).join('')+
-          '</div></details>').join('');
+      const renderScoreGroup=({entry:[k,{defaults,labels}],meta},isOpen)=>
+        '<details'+(isOpen?' open':'')+' data-group="'+escape(k)+'"><summary>'+escape(groupLabels[k])+
+        (meta.tag?'<span class="drawer-group-tag">'+escape(meta.tag)+'</span>':'')+'</summary>'+
+        (meta.tip?'<p class="drawer-tip">'+escape(meta.tip)+'</p>':'')+
+        '<div class="weight-list">'+
+        Object.keys(defaults).map(key=>weightRow(k+'/'+key,labels[key]||key,config.scores?.[k]?.[key]??Math.round(defaults[key]*100000)/1000)).join('')+
+        '</div></details>';
+      const steadyCore=stage==='steady'
+        ?input('blendWeeks','本车实绩权重升至 100% 的周数',config.blendWeeks??2,1,13)+input('trend','趋势延续系数（%）',config.trend??100,0,100):'';
+      const activeCum=(stage==='small'&&intraday)?cumField:'';
+      const otherCum=(stage==='small'&&!intraday)?cumField:'';
+      const otherSummary='更多参数（配比、日历'+(otherScores.length?'及其他评分组':'')+'）';
+      const otherBlock='<details class="drawer-other-params" data-other-params><summary>'+otherSummary+'</summary>'+
+        ratioFields+otherCum+calFields+
+        otherScores.map(item=>renderScoreGroup(item,false)).join('')+
+        '</details>';
+      return scoring+steadyCore+activeCum+
+        (activeScores.length?'<h3>当前生效评分权重（拖动实时预览参考车）</h3>':'')+
+        activeScores.map(item=>renderScoreGroup(item,true)).join('')+
+        otherBlock;
     };
     function readDraft(){
       const form=editor.querySelector('form'),values=new FormData(form);
@@ -1325,6 +1348,16 @@ const ComparisonLab=(()=>{
       if(!test||test.group==='steady.params')return '';
       const counts=new Map();
       const bump=name=>{if(name)counts.set(name,(counts.get(name)||0)+1)};
+      const renderRefCell=(cleanTarget,cleanBefore,cleanChosen)=>{
+        const targetText=cleanTarget.join(' / ')||'—';
+        if(!cleanChosen.length)return '<div><small>优选：</small><b>'+escape(targetText)+'</b></div><div class="muted">选中：沿用现行 A</div>';
+        const chosenText=cleanChosen.join(' / ');
+        const matched=chosenText===targetText;
+        const swapped=chosenText!==cleanBefore.join(' / ');
+        const badge=matched?'<em class="ref-badge match">命中优选</em>':swapped?'<em class="ref-badge swapped">已换车</em>':'<em class="ref-badge same">同 A</em>';
+        if(matched)return '<div><b>'+escape(chosenText)+'</b>'+badge+'</div>';
+        return '<div><small>优选：</small><b>'+escape(targetText)+'</b></div><div><small>选中：</small><b>'+escape(chosenText)+'</b>'+badge+'</div>';
+      };
       if(test.reference){
         const info=test.reference;
         const cases=info.cases?.length
@@ -1332,26 +1365,18 @@ const ComparisonLab=(()=>{
           :(info.helperCases||[]).map(c=>({...c,isHelper:true,row:{model:c.model,label:c.label,actual:c.actual}}));
         const bodyRows=[];
         for(const c of cases){
-          const targetParts=[],chosenParts=[],beforeParts=[];
+          const compareParts=[],beforeParts=[];
           for(const v of c.groups){
             const prefix=c.groups.length>1?'<i>'+escape(groupLabels[v.g]||v.g)+'</i> ':'';
             const cleanTarget=(v.target||[]).map(prettyRef);
             const cleanBefore=(v.before||[]).map(prettyRef);
             const cleanChosen=(v.chosen||[]).map(prettyRef);
             for(const name of new Set(cleanTarget))bump(name);
-            targetParts.push('<div>'+prefix+'<b>'+escape(cleanTarget.join(' / ')||'—')+'</b></div>');
-            beforeParts.push('<div>'+prefix+escape(cleanBefore.join(' / ')||'—')+'</div>');
-            if(cleanChosen.length){
-              const matched=cleanChosen.join('|')===cleanTarget.join('|');
-              const swapped=cleanChosen.join('|')!==cleanBefore.join('|');
-              const badge=matched?'<em class="ref-badge match">命中优选</em>':swapped?'<em class="ref-badge swapped">已换车</em>':'<em class="ref-badge same">同 A</em>';
-              chosenParts.push('<div>'+prefix+'<b>'+escape(cleanChosen.join(' / '))+'</b>'+badge+'</div>');
-            }else{
-              chosenParts.push('<div>'+prefix+'<span class="muted">沿用现行 A</span></div>');
-            }
+            compareParts.push('<div class="ref-pair-block">'+prefix+renderRefCell(cleanTarget,cleanBefore,cleanChosen)+'</div>');
+            beforeParts.push('<div class="ref-pair-block">'+prefix+escape(cleanBefore.join(' / ')||'—')+'</div>');
           }
           bodyRows.push('<tr><td>'+escape(c.row.model)+' <span class="sample-tag '+(c.isHelper?'helper':'train')+'">'+(c.isHelper?'借力':'训练')+'</span>'+
-            '<small>'+escape(c.row.label||'')+'</small></td><td>'+targetParts.join('')+'</td><td>'+chosenParts.join('')+'</td><td>'+beforeParts.join('')+'</td></tr>');
+            '<small>'+escape(c.row.label||'')+'</small></td><td>'+compareParts.join('')+'</td><td class="ref-col-base">'+beforeParts.join('')+'</td></tr>');
         }
         const valRows=[];
         for(const [index,id] of (test.validation?.ids||[]).entries()){
@@ -1363,9 +1388,8 @@ const ComparisonLab=(()=>{
           const swapped=Boolean(oldRef&&newRef&&oldRef!==newRef);
           const badge=swapped?'<em class="ref-badge swapped">已换车</em>':'<em class="ref-badge same">同 A</em>';
           valRows.push('<tr><td>'+escape(r.model)+' <span class="sample-tag val">独立验证</span><small>'+escape(r.label||'')+'</small></td>'+
-            '<td><span class="muted">留出验证（不事后选车）</span></td>'+
             '<td>'+(newRef?'<b>'+escape(formatRefKey(newRef))+'</b>'+badge:'—')+'</td>'+
-            '<td>'+(oldRef?escape(formatRefKey(oldRef)):'—')+'</td></tr>');
+            '<td class="ref-col-base">'+(oldRef?escape(formatRefKey(oldRef)):'—')+'</td></tr>');
         }
         if(!bodyRows.length&&!valRows.length)return '';
         const pill=info.compared
@@ -1374,7 +1398,8 @@ const ComparisonLab=(()=>{
         const chips=renderTopRefChips(counts,cases.length?'高频最优参考':'高频选中参考');
         return '<section class="search-ref-spotlight" data-ref-spotlight>'+
           '<div class="ref-spotlight-head"><strong>最优参考车型</strong>'+pill+'</div>'+chips+
-          '<div class="scroll"><table><thead><tr><th>车型</th><th>事后最优参考（主 / 辅）</th><th>权重实际选中（主 / 辅）</th><th>现行 A 参考</th></tr></thead>'+
+          '<div class="scroll"><table class="ref-spotlight-table"><colgroup><col style="width:24%"><col style="width:46%"><col style="width:30%"></colgroup>'+
+          '<thead><tr><th>车型</th><th>最优参考 → 权重选中</th><th>现行 A 参考</th></tr></thead>'+
           '<tbody>'+bodyRows.join('')+valRows.join('')+'</tbody></table></div></section>';
       }
       const directRows=[];
@@ -1388,15 +1413,16 @@ const ComparisonLab=(()=>{
           const swapped=Boolean(oldRef&&newRef&&oldRef!==newRef);
           const badge=swapped?'<em class="ref-badge swapped">已换车</em>':'<em class="ref-badge same">同 A</em>';
           directRows.push('<tr><td>'+escape(r.model)+' <span class="sample-tag '+cls+'">'+tag+'</span><small>'+escape(r.label||'')+'</small></td>'+
-            '<td>'+(oldRef?escape(formatRefKey(oldRef)):'—')+'</td>'+
-            '<td><b>'+escape(formatRefKey(newRef||oldRef))+'</b>'+badge+'</td></tr>');
+            '<td><b>'+escape(formatRefKey(newRef||oldRef))+'</b>'+badge+'</td>'+
+            '<td class="ref-col-base">'+(oldRef?escape(formatRefKey(oldRef)):'—')+'</td></tr>');
         }
       }
       if(!directRows.length)return '';
       return '<section class="search-ref-spotlight" data-ref-spotlight>'+
         '<div class="ref-spotlight-head"><strong>最优参考车型</strong><span class="ref-match-pill">直接调权结果</span></div>'+
         renderTopRefChips(counts,'高频选中参考')+
-        '<div class="scroll"><table><thead><tr><th>车型</th><th>现行 A 参考（主 / 辅）</th><th>寻优后选中（主 / 辅）</th></tr></thead>'+
+        '<div class="scroll"><table class="ref-spotlight-table"><colgroup><col style="width:24%"><col style="width:46%"><col style="width:30%"></colgroup>'+
+        '<thead><tr><th>车型</th><th>寻优后选中</th><th>现行 A 参考</th></tr></thead>'+
         '<tbody>'+directRows.join('')+'</tbody></table></div></section>';
     }
     function searchPanel(saved){
@@ -1435,10 +1461,13 @@ const ComparisonLab=(()=>{
         '<div class="comparison-tools">'+(saved?'<button data-manual>手动调参</button>':'')+
         '<button data-dismiss>关闭</button></div></div><div class="drawer-content">'+
         '<div class="search-scope"><strong>'+escape(label)+'</strong><span>'+escape([year||'全部年度',model].filter(Boolean).join(' · '))+'</span></div>'+
-        '<div class="search-selectors"><label>预测范围<select id="search-brand">'+
+        '<div class="search-top-row"><label class="search-brand-field">预测范围<select id="search-brand">'+
           (model?'<option value="'+escape(compatible?saved.brand||'':brand)+'">'+escape(model)+'</option>':
             '<option value="">鸿蒙智行全系</option>'+brands.map(b=>'<option value="'+escape(b)+'">'+escape(b)+'</option>').join(''))+
           '</select></label>'+
+        '<div class="search-adv-meta"><span id="search-adv-summary" class="search-adv-summary"></span></div></div>'+
+        '<details class="search-advanced" data-search-advanced><summary>高级设置</summary>'+
+        '<div class="search-selectors">'+
         '<label>评分任务<select id="search-group">'+groups.map(g=>'<option value="'+g+'">'+escape(groupName(g))+'</option>').join('')+'</select></label>'+
         '<label id="search-scope-mode-wrap" hidden>样本来源<select id="search-scope-mode"><option value="only">仅范围内样本</option><option value="boost">全系借力</option></select></label>'+
         '</div>'+
@@ -1447,7 +1476,7 @@ const ComparisonLab=(()=>{
           '<option value="direct">直接调权</option></select></label>'+
         '<label>优化目标<select id="search-objective"><option value="volume">销量加权</option><option value="equal">各场平权</option></select></label>'+
         (isSteadyStage?'':'<label>时点口径<select id="search-horizon"><option value="single">当前时点（'+escape(r.label)+'）</option><option value="key">关键时点联合（D1/3/7/14/21/28）</option></select></label>')+
-        '</div>'+
+        '</div></details>'+
         '<div id="search-summary"></div><div id="search-weights"></div></div>'+
         '<div class="drawer-end"><div id="search-progress" role="status"></div><div class="run-controls">'+
         '<button id="search-run" class="main">开始寻优</button>'+
@@ -1457,6 +1486,7 @@ const ComparisonLab=(()=>{
       const scopeMode=el('search-scope-mode'),scopeModeWrap=el('search-scope-mode-wrap');
       const objective=el('search-objective'),horizon=el('search-horizon');
       const strategy=el('search-strategy');
+      const advSummary=el('search-adv-summary');
       const useReverse=()=>group.value!=='steady.params'&&strategy.value==='reference';
       const technique=()=>useReverse()?'reference':'direct';
       const canInspect=typeof replay.inspect==='function';
@@ -1473,6 +1503,8 @@ const ComparisonLab=(()=>{
       let manualScopeMode=!!(compatible&&saved.scopeMode);
       let customRoles=compatible&&saved.customSamples?structuredClone(saved.customSamples):null;
       let manifestOpen=false;
+      let activeSearchTab='';
+      let lastResultKey='';
       let lastIsSteadyParams=selectedTasks(group.value).includes('steady.params');
       const weights=g=>Object.fromEntries(Object.entries(replay.schemas.get(g)?.defaults||{}).map(([k,w])=>[k,Math.round(w*100000)/1000]));
       let fullPool,trainingPool,source,split,reason,isSteadyParams,isJoint,obj,hKey,runScopeMode='only',isBoost=false,autoBoosted=false;
@@ -1636,12 +1668,52 @@ const ComparisonLab=(()=>{
           :'<div class="search-focus"><strong>本品牌专项 · '+escape(test.focus.brand)+'</strong><span>当前切分范围内暂未落入已结算的本品牌样本</span></div>'):'';
         const checkAcc=check?(obj==='equal'?(check.scoreAccuracy??check.equalAccuracy??check.accuracy):check.accuracy):null;
         const checkGain=check?(obj==='equal'?(check.scoreGain??check.equalGain??check.gain):check.gain):null;
+        const resultKey=test?key(test.group,test.brand||'',test.objective||'volume',test.horizon||'single',test.scopeMode||'only',test.strategy||'direct',sampleSigOf(test.customSamples)):'';
+        if(resultKey!==lastResultKey){
+          activeSearchTab='';
+          lastResultKey=resultKey;
+        }
+        if(advSummary){
+          const advParts=[
+            group.value==='steady.params'?'滚动参数寻优':(useReverse()?'参考车反推':'直接调权'),
+            group.value==='suite'?(isSteadyStage?'整套（参数+参考车）':'整套权重'):(groupLabels[group.value]||''),
+            isSteadyStage?'':(isJoint?'关键时点联合':'当前时点 '+r.label),
+            obj==='equal'?'各场平权':'销量加权',
+            isBoost?'全系借力':''
+          ].filter(Boolean);
+          advSummary.textContent=advParts.join(' · ');
+        }
         const wlHtml=number(checkAcc)?'<small class="check-wl"><span class="improved">改善 '+check.win+'</span> · 持平 '+check.tie+' · <span class="worse">恶化 '+check.loss+' '+unit+'</span></small>':'';
-        const summary=test?'<p>'+scope+(test.merged?' · 合并复算':' · 已试 '+test.tried+' 组')+(test.rounds>1?'（'+test.rounds+' 轮）':'')+(test.tied>1?' · 训练最优并列 '+test.tied+' 组':'')+
-          ' · '+metricLabel+'（现行 → 候选）</p><div class="search-check">'+block('训练',test.train)+block('独立验证',check,wlHtml)+'</div>'+
-          refSpotlightHtml(test)+focusCard+referenceEvidence(test)+comparison(test,after)+searchEvidence(test):
-          '<p>'+scope+' · '+sizes+(useReverse()?'':' · 首轮候选 '+candidateCount+' 组')+'</p>';
-        note.innerHTML='<div class="search-method">'+methodText+'</div>'+steadyWarn+boostNotice+customNotice+smallNotice+summary+sampleManifestHtml(omitted);
+        const weightsEl=el('search-weights');
+        if(test){
+          const refsHtml=refSpotlightHtml(test);
+          const hasRefs=Boolean(refsHtml);
+          const hasImpact=Boolean(focusCard);
+          const tabDefs=[
+            hasRefs?['refs','最优参考车']:null,
+            ['weights','权重变化'],
+            hasImpact?['impact','品牌影响']:null,
+            ['details','样本与明细']
+          ].filter(Boolean);
+          if(!tabDefs.some(([id])=>id===activeSearchTab))activeSearchTab=tabDefs[0][0];
+          const tabsHtml='<nav class="search-result-tabs" role="tablist" aria-label="寻优结果维度">'+
+            tabDefs.map(([id,name])=>'<button type="button" role="tab" data-search-tab="'+id+'" aria-selected="'+(id===activeSearchTab)+'" aria-pressed="'+(id===activeSearchTab)+'">'+name+'</button>').join('')+'</nav>';
+          const detailsPane='<div data-search-pane="details"'+(activeSearchTab==='details'?'':' hidden')+'>'+
+            sampleManifestHtml(omitted)+referenceEvidence(test)+comparison(test,after)+searchEvidence(test)+'</div>';
+          note.innerHTML='<div class="search-method">'+methodText+'</div>'+steadyWarn+boostNotice+customNotice+smallNotice+
+            '<p>'+scope+(test.merged?' · 合并复算':' · 已试 '+test.tried+' 组')+(test.rounds>1?'（'+test.rounds+' 轮）':'')+(test.tied>1?' · 训练最优并列 '+test.tied+' 组':'')+
+            ' · '+metricLabel+'（现行 → 候选）</p>'+
+            '<div class="search-check">'+block('训练',test.train)+block('独立验证',check,wlHtml)+'</div>'+
+            tabsHtml+
+            (hasRefs?'<div data-search-pane="refs"'+(activeSearchTab==='refs'?'':' hidden')+'>'+refsHtml+'</div>':'')+
+            (hasImpact?'<div data-search-pane="impact"'+(activeSearchTab==='impact'?'':' hidden')+'>'+focusCard+'</div>':'')+
+            detailsPane;
+          weightsEl.hidden=activeSearchTab!=='weights';
+        }else{
+          note.innerHTML='<div class="search-method">'+methodText+'</div>'+steadyWarn+boostNotice+customNotice+smallNotice+
+            '<p>'+scope+' · '+sizes+(useReverse()?'':' · 首轮候选 '+candidateCount+' 组')+'</p>'+sampleManifestHtml(omitted);
+          weightsEl.hidden=false;
+        }
         const detailsEl=note.querySelector('[data-sample-manifest]');
         if(detailsEl)detailsEl.ontoggle=()=>{manifestOpen=detailsEl.open};
         const slotStatusLines=[];
@@ -1668,7 +1740,7 @@ const ComparisonLab=(()=>{
             const format=v=>number(v)?num(v,3)+unit:escape(v);
             return '<tr'+(after&&cur!==nxt?' class="search-param-changed"':'')+'><td>'+escape(name)+'</td><td>'+format(cur)+'</td><td>'+(after?format(nxt):'—')+'</td></tr>';
           }).join('')+'</tbody></table>';
-        const sections=[...shown].map(k=>{
+        const sections=test?[...shown].map(k=>{
           let table;
           if(k==='steady.params'){
             table=parameterTable('平销参数',rollingFields(rawCandidate));
@@ -1683,8 +1755,8 @@ const ComparisonLab=(()=>{
           if(shown.size===1)return table;
           const changed=k==='steady.params'?hasRolling:rawCandidate?.scores?.[k];
           const tag=!selected.includes(k)?'合并保留':changed?'已调整':'沿用现行';
-          return '<details class="search-task"><summary>'+escape(groupLabels[k]||k)+'<small>'+(after?tag:'')+'</small></summary>'+table+'</details>';
-        });
+          return '<details class="search-task" open><summary>'+escape(groupLabels[k]||k)+'<small>'+(after?tag:'')+'</small></summary>'+table+'</details>';
+        }):[];
         const retained=rawCandidate?extraFields(rawCandidate):[];
         if(retained.length)sections.push(parameterTable('保留参数',retained));
         const suiteSlot=configuredSlot(tab);
@@ -1692,7 +1764,6 @@ const ComparisonLab=(()=>{
           (after?'<button type="button" data-export-candidate class="btn-subtle">导出候选清单</button>':'')+
           (suiteSlot?'<button type="button" data-export-suite="'+suiteSlot+'" class="btn-subtle">导出方案 '+codes[suiteSlot]+' 全阶段</button>':'')+
           '</div>':'';
-        const weightsEl=el('search-weights');
         weightsEl.innerHTML=exportBar+slotStatusHtml+sections.join('');
         if(after)weightsEl.querySelector('[data-export-candidate]').onclick=()=>exportWeights(rawCandidate,
           shown,title(),scopeName,
@@ -1703,6 +1774,8 @@ const ComparisonLab=(()=>{
         if(!test?.merged&&!test?.customSamples&&!test?.smallSample&&checkGain>0&&!check.stable&&check.largest)status.textContent+='。改善贡献最大的是'+check.largest;
         runBtn.disabled=!!reason;
         runBtn.textContent=test?'重新寻优':(split.customSamples?'按所选样本试算':split.smallSample?'开始小样本试算':'开始寻优');
+        runBtn.classList.toggle('main',!savable);
+        apply[0].classList.toggle('main',savable);
         apply.forEach((button,index)=>{
           const i=index+1,existing=current().searches[i]===test&&!!test;
           button.disabled=!savable||existing;
@@ -1742,6 +1815,20 @@ const ComparisonLab=(()=>{
         updateSampleRole(sel.dataset.sampleRole,sel.value);
       });
       note.addEventListener('click',e=>{
+        const tabBtn=e.target.closest('[data-search-tab]');
+        if(tabBtn){
+          activeSearchTab=tabBtn.dataset.searchTab;
+          for(const b of note.querySelectorAll('[data-search-tab]')){
+            const sel=b.dataset.searchTab===activeSearchTab;
+            b.setAttribute('aria-selected',String(sel));
+            b.setAttribute('aria-pressed',String(sel));
+          }
+          for(const pane of note.querySelectorAll('[data-search-pane]')){
+            pane.hidden=pane.dataset.searchPane!==activeSearchTab;
+          }
+          el('search-weights').hidden=activeSearchTab!=='weights';
+          return;
+        }
         const btn=e.target.closest('[data-sample-reset]');
         if(!btn||searchJob)return;
         customRoles=null;
@@ -1830,7 +1917,8 @@ const ComparisonLab=(()=>{
       editor.innerHTML='<form><div class="drawer-title"><h2 id="editTitle">'+escape(heading)+'</h2><button type="button" data-dismiss>关闭</button></div>'+
         '<div class="measure"><button type="button" data-trial="1" aria-pressed="'+(tab===1)+'">方案 B</button>'+
         '<button type="button" data-trial="2" aria-pressed="'+(tab===2)+'">方案 C</button></div>'+
-        '<div class="drawer-content">'+banner+'<section class="drawer-ref-live" data-drawer-refs hidden></section>'+fields(drafts[tab],stage,singleMode)+'</div>'+
+        '<section class="drawer-ref-live drawer-ref-sticky" data-drawer-refs hidden></section>'+
+        '<div class="drawer-content">'+banner+fields(drafts[tab],stage,singleMode)+'</div>'+
         '<div class="drawer-end"><p role="alert" class="high"></p><div class="comparison-tools drawer-links"><button type="button" data-default>恢复现行参数</button>'+
         (!singleMode?'<button type="button" data-export-plan>导出权重清单</button><button type="button" data-export-suite="'+tab+'">导出全阶段参数包</button>':'')+
         (removable?'<button type="button" data-drop class="danger-link">移除方案 '+codes[tab]+'</button>':'')+'</div>'+
@@ -1844,12 +1932,20 @@ const ComparisonLab=(()=>{
           const k=group.dataset.group,schema=replay.schemas.get(k);
           if(!schema)continue;
           const {defaults}=schema;
-          let changed=0;
+          let changed=0,total=0;
+          const items=[];
           for(const key of Object.keys(defaults)){
             const input=form.elements[k+'/'+key];
             if(!input)continue;
+            const numVal=Math.max(0,Number(input.value)||0);
+            total+=numVal;
+            items.push({input,numVal});
             const baselineVal=Math.round(defaults[key]*100000)/1000;
             if(Number(input.value)!==baselineVal)changed++;
+          }
+          for(const {input,numVal} of items){
+            const shareEl=input.closest('.weight-row')?.querySelector('.weight-share');
+            if(shareEl)shareEl.textContent=total>0?(Math.round(numVal*1000/total)/10)+'%':'0%';
           }
           const summary=group.querySelector('summary');
           let badge=summary?.querySelector('.drawer-changed-badge');
@@ -1866,8 +1962,43 @@ const ComparisonLab=(()=>{
             badge?.remove();
           }
         }
+        const otherDetails=form.querySelector('[data-other-params]');
+        if(otherDetails){
+          let otherChanged=0;
+          if(form.elements.auto?.value==='fixed')otherChanged++;
+          const calDefaults={workday:1,weekend:1.15,holiday:1.3};
+          for(const [ck,cv] of Object.entries(calDefaults)){
+            const inp=form.elements[ck];
+            if(inp&&otherDetails.contains(inp)&&Number(inp.value)!==cv)otherChanged++;
+          }
+          if(form.elements.cumulative&&otherDetails.contains(form.elements.cumulative)&&Number(form.elements.cumulative.value)!==50)otherChanged++;
+          for(const g of otherDetails.querySelectorAll('details[data-group]')){
+            const k=g.dataset.group,schema=replay.schemas.get(k);
+            if(!schema)continue;
+            for(const key of Object.keys(schema.defaults)){
+              const inp=form.elements[k+'/'+key];
+              if(inp&&Number(inp.value)!==Math.round(schema.defaults[key]*100000)/1000)otherChanged++;
+            }
+          }
+          const otherSummary=otherDetails.querySelector(':scope > summary');
+          let badge=otherSummary?.querySelector('.drawer-changed-badge');
+          if(otherChanged>0){
+            otherDetails.dataset.modified='true';
+            if(!badge&&otherSummary){
+              badge=document.createElement('span');
+              badge.className='drawer-changed-badge';
+              otherSummary.append(badge);
+            }
+            if(badge)badge.textContent='已改 '+otherChanged+' 项';
+          }else{
+            delete otherDetails.dataset.modified;
+            badge?.remove();
+          }
+        }
       };
       const drawerRefsEl=form.querySelector('[data-drawer-refs]');
+      let previewRow=focusRow;
+      const previewChoices=!singleMode?cohort.filter(r=>!r.skip&&!r.mismatch&&r.stage!=='steady'):[];
       const cohortRefHtml=()=>{
         if(singleMode)return '';
         const list=cohort.filter(r=>r.referenceKey||references(r,tab));
@@ -1884,11 +2015,12 @@ const ComparisonLab=(()=>{
       };
       const renderDrawerRefs=live=>{
         if(!drawerRefsEl)return;
-        if(!focusRow||focusRow.skip||focusRow.mismatch||focusRow.stage==='steady'){
+        const targetRow=previewRow||focusRow;
+        if(!targetRow||targetRow.skip||targetRow.mismatch||targetRow.stage==='steady'){
           drawerRefsEl.hidden=true;
           return;
         }
-        const baseRef=formatRefKey(focusRow.referenceKey),basePred=baseline(focusRow);
+        const baseRef=formatRefKey(targetRow.referenceKey),basePred=baseline(targetRow);
         let candHtml='<span class="muted">计算中…</span>';
         if(live?.invalid)candHtml='<span class="muted">请先补全有效参数</span>';
         else if(live?.error)candHtml='<span class="muted">'+escape(live.error)+'</span>';
@@ -1896,21 +2028,31 @@ const ComparisonLab=(()=>{
           const candRef=formatRefKey(live.entry.referenceKey);
           const candPred=live.entry.prediction;
           const diffPred=number(candPred)&&number(basePred)?candPred-basePred:null;
-          const swapped=Boolean(focusRow.referenceKey&&live.entry.referenceKey&&live.entry.referenceKey!==focusRow.referenceKey);
+          const swapped=Boolean(targetRow.referenceKey&&live.entry.referenceKey&&live.entry.referenceKey!==targetRow.referenceKey);
           const badge=swapped?'<em class="ref-badge swapped">已换车</em>':(candRef||baseRef)?'<em class="ref-badge same">同 A</em>':'';
           candHtml='<b>'+escape(candRef||baseRef||'—')+'</b>'+badge+
             '<small>预测 '+num(candPred)+' 台'+(diffPred===null?'':'（较 A '+delta(diffPred)+' 台）')+'</small>';
         }
+        const pickerHtml=previewChoices.length>1
+          ?'<select class="drawer-preview-select" data-preview-car aria-label="切换预览车型">'+
+            previewChoices.map(c=>'<option value="'+escape(c.id)+'"'+(c.id===targetRow.id?' selected':'')+'>'+escape(c.model)+'</option>').join('')+'</select>'
+          :'<small>'+escape(targetRow.label)+' · '+escape(targetRow.method)+'</small>';
         drawerRefsEl.hidden=false;
-        drawerRefsEl.innerHTML='<div class="drawer-ref-head"><strong>参考车型实时预览 · '+escape(focusRow.model)+'</strong>'+
-          '<small>'+escape(focusRow.label)+' · '+escape(focusRow.method)+'</small></div>'+
+        drawerRefsEl.innerHTML='<div class="drawer-ref-head"><strong>参考车型实时预览'+(previewChoices.length>1?'':' · '+escape(targetRow.model))+'</strong>'+
+          pickerHtml+'</div>'+
           '<div class="drawer-ref-rows">'+
             '<div><span>现行 A</span><div>'+escape(baseRef||'—')+'<small>预测 '+num(basePred)+' 台</small></div></div>'+
             '<div><span>方案 '+codes[tab]+' 草稿</span><div>'+candHtml+'</div></div>'+
           '</div>'+cohortRefHtml();
+        const picker=drawerRefsEl.querySelector('[data-preview-car]');
+        if(picker)picker.onchange=()=>{
+          previewRow=byId.get(picker.value)||focusRow;
+          refreshDrawerRefs(true);
+        };
       };
       const refreshDrawerRefs=(immediate=false)=>{
-        if(!drawerRefsEl||blocked||!focusRow||focusRow.skip||focusRow.mismatch||focusRow.stage==='steady'){
+        const targetRow=previewRow||focusRow;
+        if(!drawerRefsEl||blocked||!targetRow||targetRow.skip||targetRow.mismatch||targetRow.stage==='steady'){
           if(drawerRefsEl)drawerRefsEl.hidden=true;
           return;
         }
@@ -1922,10 +2064,10 @@ const ComparisonLab=(()=>{
         const runPreview=async()=>{
           previewTimer=null;
           try{
-            const res=await calculate(focusRow,cfg);
+            const res=await calculate(targetRow,cfg);
             if(token!==previewToken||!editor.open||!form.isConnected)return;
             if(res.failure)renderDrawerRefs({error:res.failure});
-            else renderDrawerRefs({entry:res[metricKey(focusRow)]||null});
+            else renderDrawerRefs({entry:res[metricKey(targetRow)]||null});
           }catch(err){
             if(token!==previewToken||!editor.open||!form.isConnected)return;
             renderDrawerRefs({error:err.message||'试算失败'});
@@ -1947,7 +2089,18 @@ const ComparisonLab=(()=>{
         updateGroupBadges();
         refreshDrawerRefs(false);
       };
-      form.oninput=()=>{ratio()};ratio();
+      form.oninput=e=>{
+        const t=e?.target;
+        if(t?.classList?.contains('weight-slider')){
+          const numInput=t.closest('.weight-row')?.querySelector('input[type="number"]');
+          if(numInput)numInput.value=t.value;
+        }else if(t?.type==='number'){
+          const slider=t.closest('.weight-row')?.querySelector('.weight-slider');
+          if(slider)slider.value=String(Math.min(100,Math.max(0,Number(t.value)||0)));
+        }
+        ratio();
+      };
+      ratio();
       refreshDrawerRefs(true);
       if(blocked){
         form.querySelector('[role=alert]').textContent=blocked;
@@ -2094,10 +2247,18 @@ const ComparisonLab=(()=>{
         selectRecord(pick);
       }
     });
+    document.addEventListener('click',e=>{
+      for(const menu of document.querySelectorAll('details[data-action-menu][open]')){
+        if(!menu.contains(e.target))menu.open=false;
+      }
+    });
     el('results').addEventListener('click',e=>{
       const btn=e.target.closest('button');
       if(!btn)return;
+      const menu=btn.closest('details[data-action-menu]');
+      if(menu&&btn.closest('.action-menu-pop'))menu.open=false;
       const d=btn.dataset,s=current();
+      if('cutoffMode' in d){showAllCutoffs=!showAllCutoffs;detail();return}
       if(fleet&&btn.closest('.fleet')){
         const pick=fleet.handle(btn);
         if(pick){s.selected=pick.id;s.column=pick.column}

@@ -31,6 +31,26 @@ class ResearchUITests(unittest.TestCase):
         page.goto('http://report.invalid/')
         return page
 
+    def open_action_menu(self, page):
+        menu = page.locator('details[data-action-menu]')
+        if menu.count() and not menu.evaluate('el=>el.open'):
+            menu.locator(':scope > summary').click()
+
+    def open_search_advanced(self, page):
+        adv = page.locator('details[data-search-advanced]')
+        if adv.count() and not adv.evaluate('el=>el.open'):
+            adv.locator(':scope > summary').click()
+
+    def open_search_tab(self, page, name):
+        tab = page.locator(f'[data-search-tab="{name}"]')
+        if tab.count() and tab.is_visible():
+            tab.click()
+
+    def open_other_params(self, page):
+        other = page.locator('details[data-other-params]')
+        if other.count() and not other.evaluate('el=>el.open'):
+            other.locator(':scope > summary').click()
+
     def test_verification_progress_keeps_polling(self):
         page = self.page("""<script>
           window.polls=0;
@@ -178,6 +198,7 @@ class ResearchUITests(unittest.TestCase):
         report_frame = page.frame_locator('iframe')
         active = report_frame.locator('.cutoff-pill[aria-pressed=true]')
         self.assertEqual(active.get_attribute('data-single-entry'), '3')
+        report_frame.locator('[data-cutoff-mode]').click()
         self.assertEqual(report_frame.locator('.cutoff-pill').count(), 69)
         page.evaluate("frames[0].postMessage({type:'forecast:section',section:'ledger'},location.origin)")
         report_frame.locator('[data-jump-single="11"]').click()
@@ -253,6 +274,7 @@ class ResearchUITests(unittest.TestCase):
             dialog = page.locator('#parameters')
             for slot in (1, 2):
                 dialog.locator(f'[data-trial="{slot}"]').click()
+                self.open_other_params(page)
                 self.assertTrue(dialog.locator('[name=auto]').is_visible())
                 self.assertNotIn('历史寻优', dialog.inner_text())
             dialog.locator('[data-dismiss]').click()
@@ -264,9 +286,11 @@ class ResearchUITests(unittest.TestCase):
     def test_inverse_search_shows_training_pairs_and_reopens_without_mixing_strategies(self):
         page = self.search_page(reverse=True)
         page.locator('[data-optimize]').click()
+        self.open_search_advanced(page)
         self.assertEqual(page.locator('#search-strategy').input_value(), 'reference')
         page.locator('#search-run').click()
         page.locator('#search-use:enabled').wait_for()
+        self.open_search_tab(page, 'details')
         review = page.locator('[data-reference-review]')
         review.locator('summary').click()
         self.assertNotIn('车12', review.inner_text())
@@ -276,13 +300,16 @@ class ResearchUITests(unittest.TestCase):
             page.set_viewport_size(dict(width=width, height=844))
             self.assertTrue(review.locator('.scroll').evaluate('e=>e.scrollWidth<=e.clientWidth+1'))
             self.assertTrue(page.locator('.drawer-content').evaluate('e=>e.scrollWidth<=e.clientWidth'))
+        self.open_search_advanced(page)
         page.select_option('#search-strategy', 'direct')
         self.assertEqual(page.locator('.search-check').count(), 0)
         page.select_option('#search-strategy', 'reference')
         page.locator('#search-use').click()
         page.locator('[data-config="1"]').click()
+        self.open_search_advanced(page)
         self.assertEqual(page.locator('#search-strategy').input_value(), 'reference')
         self.assertIn('通过独立验证', page.locator('#search-progress').inner_text())
+        self.open_search_tab(page, 'details')
         self.assertEqual(review.count(), 1)
 
     def test_search_respects_year_and_single_vehicle_even_when_borrowing(self):
@@ -294,9 +321,11 @@ class ResearchUITests(unittest.TestCase):
         page.select_option('#model', '车7')
         page.locator('[data-optimize]').click()
         self.assertIn('车7', page.locator('#parameters .search-scope').inner_text())
+        self.open_search_advanced(page)
         self.assertEqual(page.locator('#search-scope-mode').input_value(), 'boost')
         page.locator('#search-run').click()
         page.locator('#search-use:enabled').wait_for()
+        self.open_search_tab(page, 'details')
         self.assertEqual(page.locator('.search-evidence tbody tr').count(), 1)
         page.locator('.search-evidence summary').click()
         self.assertIn('车7', page.locator('.search-evidence').inner_text())
@@ -309,11 +338,13 @@ class ResearchUITests(unittest.TestCase):
         page = self.search_page(suite=True)
         page.select_option('#brand', '智界')
         page.locator('[data-optimize]').click()
+        self.open_search_advanced(page)
         self.assertEqual(page.locator('#search-group').input_value(), 'suite')
         self.assertNotIn('到锁单率', page.locator('#search-group').inner_text())
         self.assertEqual(page.locator('#search-horizon').input_value(), 'key')
         page.locator('#search-run').click()
         page.locator('#search-use:enabled').wait_for()
+        self.open_search_tab(page, 'impact')
         focus = page.locator('.brand-impact > .scroll tbody tr')
         self.assertEqual(focus.count(), 3)
         self.assertIn('+20', focus.nth(0).inner_text())
@@ -325,6 +356,7 @@ class ResearchUITests(unittest.TestCase):
             page.set_viewport_size(dict(width=width, height=860))
             self.assertTrue(page.locator('#parameters .drawer-content').evaluate('e=>e.scrollWidth<=e.clientWidth'))
             self.assertTrue(page.locator('#search-use-c').evaluate('e=>e.getBoundingClientRect().right<=innerWidth'))
+        self.open_search_tab(page, 'weights')
         with page.expect_download() as download:
             page.locator('[data-export-candidate]').click()
         with download.value.path().open(encoding='utf-8-sig', newline='') as file:
@@ -340,10 +372,12 @@ class ResearchUITests(unittest.TestCase):
         page = self.search_page(suite=True)
         page.select_option('#brand', '智界')
         page.locator('[data-optimize]').click()
+        self.open_search_advanced(page)
         page.select_option('#search-group', 'launch.small_progress')
         page.locator('#search-run').click()
         page.locator('#search-use:enabled').click()
         page.locator('[data-config="1"]').click()
+        self.open_search_advanced(page)
         page.select_option('#search-group', 'launch.direct_progress')
         page.locator('#search-run').click()
         page.once('dialog', lambda d: d.accept())
@@ -351,6 +385,7 @@ class ResearchUITests(unittest.TestCase):
         self.assertIn('未独立验证', page.locator('[data-plan="1"]').inner_text())
         page.locator('[data-config="1"]').click()
         self.assertIn('100%', page.locator('.search-check').inner_text())
+        self.open_search_tab(page, 'weights')
         summaries = page.locator('#search-weights .search-task summary')
         self.assertEqual(summaries.count(), 2)
         self.assertIn('合并保留', summaries.filter(has_text='小转大进度').inner_text())
@@ -358,16 +393,19 @@ class ResearchUITests(unittest.TestCase):
         page.locator('[data-manual]').click()
         for group in ('launch.small_progress', 'launch.direct_progress'):
             self.assertGreater(float(page.locator(f'input[name="{group}/tier"]').input_value()), 50)
+        self.open_other_params(page)
         self.assertEqual(page.locator('input[name="launch.lock/tier"]').input_value(), '50')
 
     def test_reversed_merge_keeps_validation_and_joint_details_follow_daily_columns(self):
         page = self.search_page(suite=True, both_days=True)
         page.select_option('#brand', '智界')
         page.locator('[data-optimize]').click()
+        self.open_search_advanced(page)
         page.select_option('#search-group', 'launch.direct_progress')
         page.locator('#search-run').click()
         page.locator('#search-use:enabled').click()
         page.locator('[data-config="1"]').click()
+        self.open_search_advanced(page)
         page.select_option('#search-group', 'suite')
         page.locator('#search-run').click()
         page.locator('#search-use:enabled').wait_for()
@@ -378,9 +416,12 @@ class ResearchUITests(unittest.TestCase):
         page.select_option('#point', 'D7 收盘')
         self.assertIn('D7 收盘', page.locator('.scope-label').inner_text())
         page.locator('[data-config="1"]').click()
+        self.open_search_advanced(page)
         self.assertEqual(page.locator('#search-horizon').input_value(), 'key')
         self.assertIn('通过独立验证', page.locator('#search-progress').inner_text())
+        self.open_search_tab(page, 'details')
         self.assertEqual(page.locator('.search-evidence tbody tr').count(), 16)
+        self.open_search_advanced(page)
         page.select_option('#search-horizon', 'single')
         self.assertEqual(page.locator('.search-check').count(), 0)
 
@@ -390,11 +431,13 @@ class ResearchUITests(unittest.TestCase):
         page.locator('[data-optimize]').click()
         page.locator('#search-run').click()
         page.locator('#search-use:enabled').wait_for()
+        self.open_search_tab(page, 'impact')
         self.assertIn('分品牌影响', page.locator('.brand-impact').inner_text())
         self.assertIn('4/4', page.locator('.brand-impact tr').filter(has_text='问界').inner_text())
         self.assertIn('0/0', page.locator('.brand-impact tr').filter(has_text='智界').inner_text())
         page.locator('#parameters [data-dismiss]').click()
         page.locator('.add-plan').click()
+        self.open_other_params(page)
         page.select_option('[name=auto]', 'fixed')
         page.fill('[name=main]', '0')
         page.fill('[name=weekend]', '1.22')
@@ -408,6 +451,7 @@ class ResearchUITests(unittest.TestCase):
     def test_fragile_candidate_is_a_flagged_trial_and_cannot_overwrite_b_silently(self):
         page = self.search_page(fragile=True)
         page.select_option('#brand', '智界')
+        self.open_action_menu(page)
         page.locator('[data-compare]').click()
         self.assertTrue(page.locator('[data-start-rules]').is_disabled())
         self.assertNotIn('固定 D1/D2', page.locator('.rule-picker').inner_text())
@@ -418,6 +462,7 @@ class ResearchUITests(unittest.TestCase):
         page.locator('#search-run').click()
         page.locator('#search-use-c:enabled').wait_for()
         self.assertIn('验证未通过', page.locator('#search-progress').inner_text())
+        self.open_search_tab(page, 'details')
         self.assertEqual(page.locator('.search-evidence tbody tr').count(), 8)
         page.locator('#search-use-c').click()
         self.assertIn('验证未通过', page.locator('[data-plan="2"]').inner_text())
@@ -442,6 +487,7 @@ class ResearchUITests(unittest.TestCase):
         self.assertIn('训练 5 场 · 独立验证 3 场', page.locator('#search-summary').inner_text())
         page.locator('#search-run').click()
         page.locator('#search-use:enabled').wait_for()
+        self.open_search_tab(page, 'details')
         self.assertEqual(page.locator('.search-evidence tbody tr').count(), 8)
         page.select_option('#search-brand', '问界')
         self.assertFalse(page.locator('#search-run').is_disabled())
@@ -455,6 +501,7 @@ class ResearchUITests(unittest.TestCase):
         page.locator('#search-run').click()
         page.locator('#search-use:enabled').wait_for()
         # Full line runs 2-round minimal-perturbation tie-break (tier=55); 问界 small-sample trial stays 1-round (tier=60).
+        self.open_search_tab(page, 'details')
         self.assertIn('与问界的候选权重不同', page.locator('.search-cross').inner_text())
         self.assertEqual(page.locator('.search-evidence tbody tr').count(), 12)
         page.locator('#search-use').click()
@@ -467,11 +514,13 @@ class ResearchUITests(unittest.TestCase):
         page.locator('[data-view=overview]').click()
         self.assertEqual(page.locator('.impacts tbody tr').count(), 4)
         self.assertEqual(page.locator('.impact-bar.improved').count(), 4)
-        page.locator('[data-validation]').click()
+        self.open_action_menu(page)
+        page.locator('.action-menu-pop [data-validation]').click()
         self.assertIn('可比 12/12', page.locator('[data-plan="1"]').inner_text())
         page.locator('[data-view=matrix]').click()
         self.assertEqual(page.locator('.matrix tbody').count(), 12)
-        page.locator('[data-validation]').click()
+        self.open_action_menu(page)
+        page.locator('.action-menu-pop [data-validation]').click()
         self.assertEqual(page.locator('.matrix tbody').count(), 4)
 
     def test_saved_plans_d3(self):
@@ -488,6 +537,7 @@ class ResearchUITests(unittest.TestCase):
             page.locator('[data-view=overview]').click()
             self.assertTrue(page.locator('.impact-context strong').evaluate(
                 'el=>el.getBoundingClientRect().right<=innerWidth'))
+            self.open_action_menu(page)
             page.locator('[data-compare]').click()
             page.locator('[name=planC]:enabled').wait_for()
             self.assertEqual(page.locator('[name=planC] option').count(), 3)
@@ -541,6 +591,7 @@ class ResearchUITests(unittest.TestCase):
             accuracy:()=>0,render,partial:()=>{}});
           render();
         }""")
+        self.open_action_menu(page)
         page.locator('[data-compare]').click()
         self.assertEqual(page.evaluate('calculated'), [])
         page.select_option('[name=planB]', '70')
@@ -548,6 +599,7 @@ class ResearchUITests(unittest.TestCase):
         page.locator('[data-start-rules]').click()
         page.wait_for_function("""()=>document.querySelectorAll('.job').length===2&&
           [...document.querySelectorAll('.job')].every(n=>n.innerText.includes('完成'))""")
+        self.open_action_menu(page)
         self.assertEqual(page.locator('[data-common]').get_attribute('aria-pressed'), 'true')
         # Source order is D3, D4. Both trials should start with the visible D4.
         for scoring in (70, 80):
@@ -562,11 +614,14 @@ class ResearchUITests(unittest.TestCase):
         self.assertEqual(page.locator('.terminal-lock b').all_text_contents(), ['100','120','110','100'])
         page.locator('.comparison-tools [data-config]').first.click()
         self.assertEqual(page.locator('[name=scoring]').count(), 0)
+        self.open_other_params(page)
         self.assertEqual(page.locator('[name=main]').input_value(), '80')
         self.assertEqual(page.locator('[data-group="launch.lock"][open]').count(), 1)
         page.locator('[data-trial="1"]').click()
+        self.open_other_params(page)
         self.assertEqual(page.locator('[name=main]').input_value(), '70')
         page.locator('[data-dismiss]').click()
+        self.open_action_menu(page)
         self.assertEqual(page.locator('[data-compare]').count(), 1)
 
     def steady_page(self, *, integrated=False):
@@ -726,16 +781,20 @@ class ResearchUITests(unittest.TestCase):
         marker = '<script>const engineVersion='
         page = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
         page.locator('[data-optimize]').click()
+        self.open_search_advanced(page)
         self.assertEqual(page.locator('#search-objective').input_value(), 'volume')
         page.locator('#search-run').click()
         page.locator('#search-use:enabled').wait_for()
         self.assertIn('换参考车', page.locator('#search-summary').inner_text())
+        self.open_search_tab(page, 'details')
         page.locator('.search-evidence summary').click()
         self.assertIn('老参考 → 高档位参考', page.locator('.search-evidence').inner_text())
+        self.open_search_advanced(page)
         page.select_option('#search-objective', 'equal')
         page.locator('#search-run').click()
         page.locator('#search-use:enabled').wait_for()
         self.assertIn('场均准确率', page.locator('#search-summary').inner_text())
+        self.open_search_tab(page, 'details')
         page.locator('.search-evidence summary').click()
         self.assertIn('老参考 → 低档位参考', page.locator('.search-evidence').inner_text())
 
@@ -776,21 +835,26 @@ class ResearchUITests(unittest.TestCase):
     def test_steady_suite_reports_zero_trend_as_adjusted(self):
         page = self.steady_search_page(zero=True)
         page.locator('[data-optimize]').click()
+        self.open_search_advanced(page)
         page.select_option('#search-group', 'suite')
         page.locator('#search-run').click()
         page.locator('#search-use:enabled').wait_for()
+        self.open_search_tab(page, 'weights')
         rolling = page.locator('.search-task').filter(has_text='趋势延续系数')
         self.assertIn('已调整', rolling.locator('summary').inner_text())
-        rolling.locator('summary').click()
+        if not rolling.evaluate('el=>el.open'):
+            rolling.locator('summary').click()
         self.assertEqual(rolling.locator('tbody tr').first.locator('td').last.inner_text(), '0%')
 
     def test_steady_search_defaults_to_rolling_params_and_commits_trend(self):
         page = self.steady_search_page()
         page.locator('[data-optimize]').click()
+        self.open_search_advanced(page)
         self.assertEqual(page.locator('#search-group').input_value(), 'steady.params')
         self.assertIn('不重叠 4 周窗口', page.locator('.search-method').inner_text())
         page.locator('#search-run').click()
         page.locator('#search-use:enabled').wait_for()
+        self.open_search_tab(page, 'weights')
         self.assertIn('45%', page.locator('.search-params').inner_text())
         page.locator('#search-use').click()
         page.wait_for_function("()=>document.querySelector('[data-job]')?.innerText.includes('完成')")
@@ -829,13 +893,17 @@ class ResearchUITests(unittest.TestCase):
         page = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
         page.select_option('#brand', '尊界')
         page.locator('[data-optimize]').click()
+        self.open_search_advanced(page)
         self.assertEqual(page.locator('#search-scope-mode').input_value(), 'boost')
         self.assertIn('已自动切换', page.locator('#search-summary').inner_text())
         page.locator('#search-run').click()
         page.locator('#search-use:enabled').wait_for()
+        self.open_search_tab(page, 'impact')
         self.assertIn('本品牌专项 · 尊界', page.locator('.search-focus').inner_text())
+        self.open_search_tab(page, 'details')
         page.locator('.search-evidence summary').click()
         self.assertIn('本品牌', page.locator('.search-evidence').inner_text())
+        self.open_search_advanced(page)
         page.select_option('#search-scope-mode', 'only')
         self.assertTrue(page.locator('#search-run').is_disabled())
         self.assertIn('不足 3 场', page.locator('#search-progress').inner_text())
@@ -904,6 +972,7 @@ class ResearchUITests(unittest.TestCase):
         self.assertTrue(page.locator('[data-group="small"]').evaluate('el=>el.open'))
         self.assertFalse(page.locator('[data-group="small.hourly"]').evaluate('el=>el.open'))
         self.assertFalse(page.locator('[data-group="small.daily"]').evaluate('el=>el.open'))
+        self.open_other_params(page)
         page.select_option('[name=auto]', 'fixed')
         page.fill('[name=main]', '100')
         page.locator('[value="single-quick"]').click()
@@ -966,6 +1035,7 @@ class ResearchUITests(unittest.TestCase):
         if rel_cell.count():
             page.locator('.matrix tbody td[data-col="结束前7天"]').first.click()
         page.locator('[data-optimize]').click()
+        self.open_search_advanced(page)
         self.assertEqual(page.locator('#search-horizon').input_value(), 'key')
         self.assertFalse(page.locator('#search-run').is_disabled())
         manifest = page.locator('[data-sample-manifest]')
@@ -979,6 +1049,7 @@ class ResearchUITests(unittest.TestCase):
         self.assertIn('时间重叠', text)
         # Switch to tiny brand: auto-boost keeps manifest open (or expands if closed) and shows borrowed helpers.
         page.select_option('#search-brand', '尊界')
+        self.open_search_advanced(page)
         self.assertEqual(page.locator('#search-scope-mode').input_value(), 'boost')
         if not manifest.evaluate('el=>el.open'):
             manifest.locator('summary').click()
@@ -1052,10 +1123,12 @@ class ResearchUITests(unittest.TestCase):
         # Save launch-stage B (small_progress only), then reopen suite to verify overlap preview.
         page.locator('[data-stage="launch"]').click()
         page.locator('[data-optimize]').click()
+        self.open_search_advanced(page)
         page.select_option('#search-group', 'launch.small_progress')
         page.locator('#search-run').click()
         page.locator('#search-use:enabled').click()
         page.locator('[data-config="1"]').click()
+        self.open_search_advanced(page)
         page.select_option('#search-group', 'suite')
         slot_text = page.locator('.search-slot-status').inner_text()
         self.assertIn('方案 B 已有', slot_text)
@@ -1124,6 +1197,7 @@ class ResearchUITests(unittest.TestCase):
         self.assertIn('按所选样本试算', page.locator('#search-run').inner_text())
         page.locator('#search-run').click()
         page.locator('#search-use:enabled').wait_for()
+        self.open_search_tab(page, 'details')
         self.assertIn('手动选样试算', page.locator('#search-progress').inner_text())
         self.assertEqual(page.locator('.search-evidence tbody tr').count(), 7)
         for width in (1440, 390):
@@ -1191,6 +1265,7 @@ class ResearchUITests(unittest.TestCase):
         self.assertIn('最优参考车型', dtext)
         self.assertIn('新优选车', dtext)
         self.assertIn('老参考A', dtext)
+        self.open_search_tab(dpage, 'details')
         dpage.locator('.search-evidence summary').click()
         self.assertIn('未换车 · 老参考A、老参考B', dpage.locator('.search-evidence').inner_text())
 
@@ -1252,4 +1327,75 @@ class ResearchUITests(unittest.TestCase):
         page.locator('[data-view="matrix"]').click()
         title = page.locator('.matrix .heat:not(.overall)').first.get_attribute('title')
         self.assertIn('参考车 新参考X', title)
+
+    def test_simplified_workbench_sticky_preview_sliders_and_search_tabs(self):
+        import json
+        import report
+        import study
+
+        version = study.version()
+        rows = []
+        for month in range(1, 9):
+            start = f'2025-{month:02d}'
+            rows.append(dict(
+                id=str(month), stage='launch', model=f'车{month}', activity=f'活动{month}',
+                brand='智界', start=start+'-01', end=start+'-20', cutoff=start+'-03', asOf=start+'-04',
+                settled=start+'-20', day=3, label='D3 收盘', method='进度法', metric='gross',
+                actual=100, prediction=120, baseline=120, error=20, params=version,
+                referenceKey='[["老参考A","老参考B"]]'
+            ))
+        data = dict(stages=report.STAGE, metrics=report.METRIC, rows=rows, archived=[], summary=[],
+                    inputs=dict(key='test', points={r['cutoff']: 1 for r in rows}))
+        mock = """<script>
+        ComparisonReplay.create=()=>({
+          schemas:new Map([
+            ['launch.small_progress',{defaults:{tier:.5,price:.5},labels:{tier:'档位',price:'价格'}}],
+            ['launch.lock',{defaults:{tier:.5,price:.5},labels:{tier:'档位',price:'价格'}}]
+          ]),
+          async calculate(r,cfg){
+            const tier=cfg.scores?.['launch.small_progress']?.tier;
+            const swapped=tier>60;
+            return {'进度法/gross':{prediction:swapped?100:120,
+              referenceKey:swapped?'[["新优选车X","老参考B"]]':r.referenceKey}};
+          }
+        });
+        </script>"""
+        marker = '<script>const engineVersion='
+        page = self.page(report.render_view('测试', '', json.dumps(data)).replace(marker, mock + marker))
+        # Overview toolbar keeps only 2 direct buttons + 1 action menu.
+        self.assertEqual(page.locator('.comparison-tools .run-controls > button').count(), 2)
+        self.assertEqual(page.locator('details[data-action-menu]').count(), 1)
+        # Filter bar places 品牌 first.
+        self.assertEqual(page.locator('#filters label:not([hidden]) select').first.get_attribute('id'), 'brand')
+        # Manual editor: sticky preview sits outside .drawer-content, inactive group is collapsed in other-params.
+        page.locator('.add-plan').click()
+        self.assertTrue(page.evaluate("""()=>{
+          const ref=document.querySelector('[data-drawer-refs]');
+          const content=document.querySelector('#parameters .drawer-content');
+          return ref && content && !content.contains(ref);
+        }"""))
+        self.assertFalse(page.locator('details[data-other-params]').evaluate('el=>el.open'))
+        # Dragging/updating weight slider syncs number input, share %, and live preview.
+        slider = page.locator('[data-group="launch.small_progress"] .weight-slider').first
+        slider.fill('80')
+        slider.dispatch_event('input')
+        self.assertEqual(page.locator('input[name="launch.small_progress/tier"]').input_value(), '80')
+        self.assertIn('61.5%', page.locator('[data-group="launch.small_progress"] .weight-share').first.inner_text())
+        page.wait_for_function("()=>document.querySelector('[data-drawer-refs]')?.innerText.includes('新优选车X')")
+        page.locator('#parameters [data-dismiss]').click()
+        # Historical search: advanced settings collapsed before run; 4 result tabs + non-clipping 3-col ref table after run.
+        page.locator('[data-optimize]').click()
+        self.assertFalse(page.locator('details[data-search-advanced]').evaluate('el=>el.open'))
+        page.locator('#search-run').click()
+        page.locator('#search-use:enabled').wait_for()
+        self.assertEqual(page.locator('[data-search-tab]').count(), 4)
+        self.assertTrue(page.locator('[data-ref-spotlight]').is_visible())
+        self.assertTrue(page.locator('.ref-spotlight-table').evaluate('e=>e.scrollWidth<=e.clientWidth+2'))
+        # Primary CTA shifts from 重新寻优 to 存为方案 B once savable.
+        self.assertTrue(page.locator('#search-use').evaluate("e=>e.classList.contains('main')"))
+        self.assertFalse(page.locator('#search-run').evaluate("e=>e.classList.contains('main')"))
+        for width in (1440, 390):
+            page.set_viewport_size(dict(width=width, height=860))
+            self.assertTrue(page.locator('#parameters .drawer-content').evaluate('e=>e.scrollWidth<=e.clientWidth+1'))
+            self.assertTrue(page.evaluate('document.documentElement.scrollWidth<=innerWidth+1'))
 

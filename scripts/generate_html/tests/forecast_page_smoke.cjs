@@ -146,7 +146,7 @@ async function checkResearchNav({page,frame},origin) {
         await mode('key').click();
         // D35 is also seven days before closing. Count the single prediction once.
         assert.equal(await embedded.locator('.matrix .heat[title*="D35 收盘"]').count(),2);
-        assert.match(await embedded.locator('.heat-title').first().innerText(),/有效记录 7 \/ 10/);
+        assert.match(await embedded.locator('.views small').first().innerText(),/有效 7\/10/);
         await mode('daily').click();
         assert.match(await axis.innerText(),/D10 收盘/);
         for(const state of ['实绩为零','未出数','待结算','缺实绩','0%'])assert((await cells.allTextContents()).includes(state));
